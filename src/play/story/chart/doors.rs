@@ -72,7 +72,7 @@ const PAST_DOOR: f64 = 0.8;
 /// of the wall that slides before the tunnels under the Open Hand Temple: a button outside (it opens with both buttons pressed,
 /// and once it was opened so, one of them let go and pressed again), a lever inside. Sent across it, the host was led by the engine
 /// up the tunnels' ladder instead, out of the cellar and into it again.
-const LEVERED: [(&str, &str, [&str; 2]); 2] = [
+const LEVERED: [(&str, &str, [&str; 2]); 3] = [
     (
         "WLD_Main_A",
         "S_CHA_FL1_MetalGateReplacement_1c9609ee-fc96-4826-bac1-856a609564ac",
@@ -83,7 +83,15 @@ const LEVERED: [(&str, &str, [&str; 2]); 2] = [
         "S_WYR_OpenHand_CellarSlidingWall_ede4a888-0e7e-4bfc-97e2-3da1e38f08d4",
         ["S_WYR_OpenHand_CellarButton_001_1fd64a84-c26c-4253-9655-945926ee2790", "S_WYR_OpenHand_SecretTunnelsLever_f5efd4db-0271-477a-b477-6f9afce9085b"],
     ),
+    // (The closet at the head of the ladder out of Mystic Carrion's lair, its lever within: up that ladder and led back down it by the game, twice over, 2026-12-27.)
+    (
+        "CTY_Main_A",
+        "S_AncientLairExitSlidingWall_A_445c246c-0d4a-4113-a853-88c118272ca5",
+        ["S_Lever_AncientLairExitSlidingWall_A_972994d6-61e0-4fb0-8afb-ec7c9255c1d9", "S_Lever_AncientLairExitSlidingWall_A_972994d6-61e0-4fb0-8afb-ec7c9255c1d9"],
+    ),
 ];
+/// How near a gate with its only lever on the far side the party has to be for the ways to go round it, in metres: from farther off it may come out by that side.
+const ABOUT_GATE: f64 = 200.0;
 /// What a levered gate has in its name that slides open by its lever, never locked.
 const SLIDING: &str = "SlidingWall";
 
@@ -199,13 +207,14 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
             continue;
         }
         let secret = door.contains(SECRET_DOOR) || door.contains(TALKING_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
+        let held = crate::play::story::explore::door_held(player, door) || closed && no_lever_here(player, door, at)?;
         let mut locked_to_us = || -> Result<bool, BridgeError> {
             let judged = openable(player, door, began.elapsed() < JUDGING)?;
             unjudged |= judged.is_none();
             // (Not judged yet: taken to stand shut until it is.)
             Ok(!judged.unwrap_or(false))
         };
-        if to_camp(door) || closed && !door.starts_with(MOVING_WALL) && (secret || (flag(2) && locked_to_us()?)) {
+        if to_camp(door) || held || closed && !door.starts_with(MOVING_WALL) && (secret || (flag(2) && locked_to_us()?)) {
             player.travel.chart.shut.insert(door.clone(), (at, Instant::now()));
             barred.insert(door.clone());
         }
@@ -327,6 +336,16 @@ fn key_held(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
     let party = crate::play::story::party(player)?;
     let answers = player.bridge.batch(&asks)?;
     Ok(answers.iter().filter_map(|a| a.pointer("/args/1").and_then(Value::as_str)).any(|holder| party.iter().any(|member| same(member, holder))))
+}
+
+/// Whether the shut `door` has a lever on one side alone, and the party stands before the other.
+fn no_lever_here(player: &Player, door: &str, at: Pos) -> Result<bool, BridgeError> {
+    if !LEVERED.iter().any(|g| same(g.1, door) && g.2[0] == g.2[1]) {
+        return Ok(false);
+    }
+    let Some(host) = player.story.host() else { return Ok(false) };
+    let near = player.bridge.position(host)?.is_some_and(|here| flat_distance(here, at) < ABOUT_GATE);
+    Ok(near && lever_of(player, host, door)?.is_none())
 }
 
 /// The lever of the levered gate `door` on the side of it `who` stands on; None for any other door.

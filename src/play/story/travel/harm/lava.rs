@@ -26,6 +26,8 @@ const LOOKED: (f64, f64) = (22.0, 1.0);
 const ANEW: (f64, Duration) = (6.0, Duration::from_secs(20));
 /// How near a spot dangerous ground makes it lava, and how wide the ways keep of it, in metres.
 const BERTH: (f64, f64) = (0.4, 1.0);
+/// How long after a fight what burns may be what the fight set alight, which burns out, and no lava.
+const BURNT_OUT: Duration = Duration::from_secs(30);
 /// How near a landing ground that hurts may lie, in metres, and how many other spots about it are asked for one that is clear.
 const LANDING: (f64, usize) = (1.0, 40);
 
@@ -41,12 +43,34 @@ pub(crate) struct Lava {
     spots: Vec<Pos>,
     /// where it was last looked for from, and when
     looked: Option<(Pos, Instant)>,
+    /// when the last fight was won, till what it set alight has burnt out and all is looked at afresh
+    fought: Option<Instant>,
 }
 
 impl Lava {
     /// The spots the ways keep off.
     pub(crate) fn kept(&self) -> impl Iterator<Item = Kept> + '_ {
         self.spots.iter().map(|at| (*at, BERTH.1))
+    }
+
+    /// A fight is won: what burns now may be its fires.
+    pub(super) fn fought(&mut self) {
+        self.fought = Some(Instant::now());
+    }
+
+    /// Has it looked for afresh where some of it may be the fires of the fight just won; whether some may. (The mephits by the Ancient Forge died in flames, 170 spots of them were taken for
+    /// lava, and the mithral vein and the forge's hall were given up for good twenty seconds after the fight, 2026-12-27.)
+    pub(in crate::play::story::travel) fn doubted(&mut self) -> bool {
+        let may = !self.spots.is_empty() && self.fought.is_some_and(|at| at.elapsed() < BURNT_OUT);
+        if may {
+            self.looked = None;
+        }
+        may
+    }
+
+    /// Whether the fires of the last fight have burnt out since: told once.
+    fn burnt_out(&mut self) -> bool {
+        self.fought.take_if(|at| at.elapsed() >= BURNT_OUT).is_some()
     }
 
     /// What was asked from `here`: `hot` hurts, of all that were `asked`. Whether any of it is news.
@@ -75,6 +99,11 @@ pub(super) fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if player.loaded_at.zip(player.story.lava.looked).is_some_and(|(loaded, (_, at))| at < loaded) {
         player.story.lava = Lava::default();
         player.story.ground = super::Ground::default();
+        player.travel.chart.forget_way();
+    }
+    // (Nor do the fires of a fight won a while ago: all of it is looked for anew.)
+    if player.story.lava.burnt_out() {
+        player.story.lava = Lava::default();
         player.travel.chart.forget_way();
     }
     if player.story.lava.looked.is_some_and(|(from, at)| super::super::distance3(from, here) < ANEW.0 && at.elapsed() < ANEW.1) {
@@ -140,6 +169,19 @@ mod tests {
         assert_eq!(lava.kept().count(), 2, "what was not asked about again stays");
         assert!(!lava.learn(&[hall, by_it], Vec::new()));
         assert_eq!(lava.kept().map(|(at, _)| at).collect::<Vec<_>>(), [far]);
+    }
+
+    #[test]
+    fn what_burns_after_a_fight_is_doubted_till_it_has_burnt_out() {
+        let fire = [-570.0, -1.0, 274.0];
+        let mut lava = Lava { looked: Some((fire, Instant::now())), ..Lava::default() };
+        lava.learn(&[fire], vec![fire]);
+        assert!(!lava.doubted() && lava.looked.is_some(), "no fight: lava");
+        lava.fought();
+        assert!(lava.doubted() && lava.looked.is_none(), "looked at afresh");
+        assert!(!lava.burnt_out());
+        lava.fought = Instant::now().checked_sub(BURNT_OUT);
+        assert!(!lava.doubted() && lava.burnt_out() && !lava.burnt_out(), "told once");
     }
 
     #[test]

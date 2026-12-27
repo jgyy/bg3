@@ -36,6 +36,9 @@ const NEAR: f64 = 90.0;
 const AT_HAND: (f64, f64) = (5.0, 25.0);
 /// How near the way being walked somebody stands to be spoken to in passing, in metres.
 const IN_PASSING: f64 = 4.0;
+/// How near the host is before it sets off to somebody by its way who only passes the time of day, in metres. (Gone to from twenty metres, the guards of Wyrm's Rock had walked off by the time the
+/// party came, and it walked back to its way, 2026-12-27. The way leads there in any case.)
+const PASSED: f64 = 8.0;
 /// How much longer than the straight line the walk up to somebody may be to be made in passing: so many times it, and so
 /// many metres more.
 const ROUND: (f64, f64) = (1.3, 5.0);
@@ -494,6 +497,9 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
         let d = flat_distance(at, here);
         if !camp && d > AT_HAND.0 && !story::chart::passes_by(player, here, at, IN_PASSING) {
             player.story.talkers.later.insert(guid(&who).to_string(), at);
+            continue;
+        }
+        if !camp && d > PASSED {
             continue;
         }
         others.push((d, who));

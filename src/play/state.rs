@@ -57,6 +57,8 @@ pub struct Cast {
     pub spell: String,
     /// whether the game refused it
     pub refused: bool,
+    /// when it was heard of
+    pub at: std::time::Instant,
 }
 
 /// Set when the brain is claimed for somebody's own (or for Bhaal) and not ended: the credits roll then and there.
@@ -136,8 +138,8 @@ pub struct GameState {
     pub casts: BTreeMap<String, Vec<Cast>>,
     /// the event at which the game last took up an order to cast of each character's (GUIDs): told at once, long before the cast
     pub taken_up: BTreeMap<String, i64>,
-    /// the last spell or blow each character was seen to begin, and the event that told of it (by GUID)
-    pub begun: BTreeMap<String, (i64, String)>,
+    /// the last spell or blow each character was seen to begin, the event that told of it and when it was heard of (by GUID)
+    pub begun: BTreeMap<String, (i64, String, std::time::Instant)>,
     /// when the events were last read
     pub heard_at: Option<std::time::Instant>,
     /// the event at which each caster was last counterspelled (GUIDs)
@@ -175,7 +177,7 @@ pub struct GameState {
     pub door: (bool, Option<std::time::Instant>),
     /// when the game last told that an elixir was drunk
     pub drunk: Option<std::time::Instant>,
-    /// when the game last told that each had come to the end of a walk ordered in a fight
+    /// when the game last told that each had come to the end of a walk ordered in a fight, or of one it was called back by
     pub arrived: BTreeMap<String, std::time::Instant>,
     /// the round of the fight each of the Foundry's motivators was dropped in
     pub dropped: BTreeMap<String, i64>,
@@ -482,7 +484,7 @@ impl GameState {
             "CastedSpell" | "CastSpellFailed" => {
                 let made = e.args.get(4).is_some_and(|id| self.loosed.get(guid(e.s(0))) == Some(id));
                 let kept = self.casts.entry(guid(e.s(0)).to_string()).or_default();
-                kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" && !made });
+                kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" && !made, at: std::time::Instant::now() });
                 if kept.len() > CASTS_KEPT {
                     kept.remove(0);
                 }
@@ -491,7 +493,7 @@ impl GameState {
                 self.taken_up.insert(guid(e.s(0)).to_string(), e.seq);
             }
             "UsingSpell" => {
-                self.begun.insert(guid(e.s(0)).to_string(), (e.seq, e.s(1).to_string()));
+                self.begun.insert(guid(e.s(0)).to_string(), (e.seq, e.s(1).to_string(), std::time::Instant::now()));
             }
             // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says it failed.)
             "UsingSpellOnTarget" if e.s(2).contains("Counterspell_Success") => {
@@ -508,7 +510,7 @@ impl GameState {
                 }
             }
             "EntityEvent" if e.s(1) == "bg3bot_elixir" => self.drunk = Some(std::time::Instant::now()),
-            "EntityEvent" if e.s(1) == "bg3bot_close_in" => {
+            "EntityEvent" if matches!(e.s(1), "bg3bot_close_in" | "bg3bot_follow") => {
                 self.arrived.insert(guid(e.s(0)).to_string(), std::time::Instant::now());
             }
             "EntityEvent" if e.s(1) == "LOW_SteelWatchFoundry_SwitchDropped" => {
@@ -535,6 +537,7 @@ impl GameState {
                 }
             }
             "DroppedBy" => self.fell(e.s(0)),
+            "TemplateRemovedFrom" if e.s(0).contains("CriticalExecution") => self.fell(e.s(1)), // (taken out of a vanishing double's pack, not dropped)
             // (What the Adamantine Forge has cast lies on its anvil.)
             "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
@@ -596,7 +599,7 @@ impl GameState {
     /// (A refusal the ordered one's beginning follows was not the order's: the game ends whatever blow the character was still aiming before it takes up the one ordered, and says so with the
     /// same words. Taken for a refusal, the order was given again, which ended the blow just begun, 2026-12-18. Nor is one of the cast just made, by its number: loosed all the same, 2026-12-26.)
     pub fn outcome(&self, who: &str, seq: i64, ordered: impl Fn(&str) -> bool) -> Option<bool> {
-        let begun = self.begun.get(guid(who)).filter(|(_, spell)| ordered(spell)).map_or(0, |(at, _)| *at);
+        let begun = self.begun.get(guid(who)).filter(|(_, spell, _)| ordered(spell)).map_or(0, |(at, ..)| *at);
         let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell) && !(c.refused && c.seq < begun));
         // (One counterspelled was no refusal.)
         let countered = self.countered.get(guid(who)).is_some_and(|&at| at > seq);

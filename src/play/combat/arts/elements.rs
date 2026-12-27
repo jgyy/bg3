@@ -58,9 +58,16 @@ const PROOF: [(&str, &[Element]); 14] = [
 const LENT: (&str, [(&str, Element); 4]) =
     ("LOW_Lorroakan_", [("FireMyrmidon", Element::Fire), ("WaterMyrmidon", Element::Cold), ("AirMyrmidon", Element::Lightning), ("EarthMyrmidon", Element::Poison)]);
 
-/// Whether `spell` does the enemy called `foe` any harm, with `foes` in the fight.
+/// Parts of the names of those fought beside powder with a captive tied over it: no fire is thrown at any of them. (Two fireballs at the mob about Volo's cart, eight barrels of smokepowder
+/// under him and twelve hit points left to him: he was dead at the fight's end, and the save loaded, 2026-12-27.)
+const BY_POWDER: [&str; 1] = ["S_LOW_VoloFate_"];
+
+/// Whether `spell` does the enemy called `foe` any harm, and nobody the party is there to save, with `foes` in the fight.
 pub(in crate::play::combat) fn harms(spell: &str, foe: &str, foes: &[Foe]) -> bool {
     let Some((_, element)) = TOLD_BY.iter().find(|(part, _)| spell.contains(part)) else { return true };
+    if *element == Element::Fire && BY_POWDER.iter().any(|name| foe.contains(name)) {
+        return false;
+    }
     let proof = PROOF.iter().any(|(name, against)| foe.contains(name) && against.contains(element));
     let lent = foe.contains(LENT.0) && LENT.1.iter().any(|(lender, what)| what == element && foes.iter().any(|f| f.name.contains(lender)));
     !proof && !lent
@@ -83,6 +90,13 @@ mod tests {
     /// An enemy of this name.
     fn foe(name: &str) -> Foe {
         Foe { name: name.into(), distance: 5.0, hp: 60, seen: true, at: [5.0, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
+    }
+
+    #[test]
+    fn no_fire_is_thrown_beside_volo_s_powder() {
+        let mob = [foe("S_LOW_VoloFate_Thug_Ranged_01_x")];
+        assert!(!harms("Projectile_Fireball", &mob[0].name, &mob) && !harms("Projectile_ScorchingRay", &mob[0].name, &mob));
+        assert!(harms("Projectile_RayOfFrost", &mob[0].name, &mob) && harms("Projectile_Fireball", "S_LOW_Thug_x", &mob));
     }
 
     #[test]

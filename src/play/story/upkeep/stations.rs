@@ -106,10 +106,11 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
     player.story.upkeep.stations.walking = Some((station.clone(), since));
     if !travel::walk_up(player, host, &station, USE_AT.0, USE_AT.1, "restore the party")? {
         if picking {
-            (player.travel.no_way, player.travel.nearing) = (0, None);
+            player.travel.no_way = 0;
+            player.travel.nearing.drop_it();
             return Ok(Some(Step::Acted(format!("opening the way to the restoration station {station}"))));
         }
-        if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, host, &station) {
+        if player.travel.no_way >= NO_WAY || travel::in_vain(player, host, &station) {
             return leave(player, host, station);
         }
         return Ok(Some(Step::Acted(format!("walking to the restoration station {station}"))));
@@ -138,7 +139,8 @@ fn leave(player: &mut Player, host: &str, station: String) -> Result<Option<Step
     stations.out_of_reach.push((station, Instant::now(), off, times));
     stations.walking = None;
     // (The looks it was no nearer in are forgotten with it: kept, they had the next walk there, forty metres through a gate open by then, given up as it was ordered, 2026-12-24.)
-    (player.travel.walk, player.travel.nearing, player.travel.no_way) = (None, None, 0);
+    (player.travel.walk, player.travel.no_way) = (None, 0);
+    player.travel.nearing.drop_it();
     Ok(None)
 }
 

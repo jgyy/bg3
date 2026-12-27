@@ -195,7 +195,7 @@ fn fetch_shovel(player: &mut Player, who: &str, level: &str, from: Pos, name: &s
         player.story.explore.treasure.digs.fetching = Some((id.clone(), Instant::now()));
     }
     if !travel::walk_up(player, who, &id, 2.0, 3.0, name)? {
-        if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, who, &id) {
+        if player.travel.no_way >= NO_WAY || travel::in_vain(player, who, &id) {
             log_info!(LOG, "{name}: no walk leads nearer the shovel {id}: left");
             player.story.explore.treasure.digs.shovels_left.insert(id);
             player.story.explore.treasure.digs.fetching = None;
@@ -332,7 +332,7 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         return Ok(Some(Step::Waited(format!("{name}: digging"))));
     }
     if !travel::walk_up(player, who, &id, 1.5, 3.0, name)? {
-        if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, who, &id) {
+        if player.travel.no_way >= NO_WAY || travel::in_vain(player, who, &id) {
             log_info!(LOG, "{name}: no walk leads nearer the mound {id}: left");
             leave(player, id);
             player.story.explore.extra_failed(name);

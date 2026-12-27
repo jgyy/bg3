@@ -27,6 +27,8 @@ static LOG: Logger = Logger::new("bg3bot.rollback");
 
 /// The story's flag of the Emperor's tadpole eaten (by the host, on the astral shore or out of the pack): nobody else has it then.
 const GIFT_EATEN: &str = "GLO_Tadpole_Event_AstralTouchedTadpoleEaten_249a47a8-7c31-8360-7d93-197a3c6b4057";
+/// The level of Rivington, where the companions are given the Emperor's gift.
+const RIVINGTON: &str = "BGO_Main_A";
 /// What the save from before the Emperor's gift is kept under, and how many times it is loaded for a gift eaten.
 const GIFT: (&str, u32) = ("the Emperor's gift", 2);
 
@@ -658,19 +660,20 @@ impl Player {
     }
 
     /// The Emperor's gift, the Astral-Touched Tadpole, is never eaten (the user, 2026-12-20: "it got eaten up revert save such that every party member use
-    /// it"): opened to, it evolves the host and stays in the pack for every companion who will have it; eaten, it is gone (`GLO_Tadpole_PostEA.txt`). While
-    /// the party is on the astral shore with his scene yet to come, the newest save is kept as the one from before it; with the gift found eaten, that save is
-    /// loaded, at most [`GIFT`]`.1` times (`dialog::allies` has the words that open the mind to it instead).
+    /// it"): opened to, it evolves the host and stays in the pack for every companion who will have it; eaten, it is gone (`GLO_Tadpole_PostEA.txt`). From
+    /// the astral shore till Rivington is left the newest save made with it whole is kept in mind; with the gift found eaten, that save is loaded, at most
+    /// [`GIFT`]`.1` times (`dialog::allies` has the words that open the mind to it instead). (It was the save from before his scene, and the fourth companion's
+    /// slip took three others' talks and two fights with it, 2026-12-27 17:01.)
     pub(super) fn never_eat_the_gift(&mut self) -> Result<Option<Step>, BridgeError> {
         if self.reload || self.branches.under.is_some() || self.state.in_combat() || self.state.in_dialog() || self.kept.gift_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
         self.kept.gift_looked = Some(Instant::now());
         if !self.bridge.flag(GIFT_EATEN, super::story::NULL_GUID)? {
-            let ahead = self.state.level.as_deref() == Some(walkthrough::interlude::INTERLUDE) && !self.bridge.flag(walkthrough::interlude::SCENE_OVER, super::story::NULL_GUID)?;
+            let about = self.state.level.as_deref().is_some_and(|level| level == walkthrough::interlude::INTERLUDE || level == RIVINGTON);
             // (Not kept for good: the game keeps its last saves, and the gift is looked at four times a minute. Nor one of a timeline gone back from, newer
             // by the clock as it is: the gift is eaten in that one.)
-            if let Some(save) = ahead.then(gate::newest_save).flatten().filter(|save| !self.aside.saves.contains(&(save.0, save.1))) {
+            if let Some(save) = about.then(gate::newest_save).flatten().filter(|save| !self.aside.saves.contains(&(save.0, save.1))) {
                 self.story.explore.visits.before.insert(GIFT.0.to_string(), save);
             }
             return Ok(None);
@@ -680,7 +683,7 @@ impl Player {
             return Ok(None);
         }
         *self.story.explore.visits.reloads.entry(GIFT.0.to_string()).or_insert(0) += 1;
-        log_warning!(LOG, "the Emperor's tadpole was eaten, and no companion can have it: going back to the save from before his gift ({} {number})", if quick { "quicksave" } else { "autosave" });
+        log_warning!(LOG, "the Emperor's tadpole was eaten, and no companion can have it: going back to the last save with it whole ({} {number})", if quick { "quicksave" } else { "autosave" });
         self.load_numbered(quick, number);
         Ok(Some(Step::Acted("the Emperor's gift is taken back".into())))
     }

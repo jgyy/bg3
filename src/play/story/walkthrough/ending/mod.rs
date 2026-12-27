@@ -21,9 +21,9 @@ const ORPHEUS: &str = "S_GLO_Orpheus_47c90728-af68-4cbc-baaa-6497eebd8d7e";
 /// The two crystals his chains hang on: a blow with his hammer in hand breaks each (Act3c_END_IllithidOptions.txt).
 const SHACKLES: (&str, &str) = ("S_END_CrystalShakle_001_ce41cb70-e763-460c-a368-61011365e589", "S_END_CrystalShakle_002_75024e98-273c-4967-826c-470ca7ca7879");
 /// The blow that breaks them.
-const BLOW: &str = "Target_MainHandAttack";
+pub(in crate::play::story::walkthrough) const BLOW: &str = "Target_MainHandAttack";
 /// The things a plain blow breaks only with something in hand, and what that is.
-pub(in crate::play::story) const STRUCK_WITH: [(&str, &str); 2] = [(SHACKLES.0, HAMMER), (SHACKLES.1, HAMMER)];
+pub(in crate::play::story) const STRUCK_WITH: [(&str, &str); 3] = [(SHACKLES.0, HAMMER), (SHACKLES.1, HAMMER), (super::undone::artist::PORTRAIT, super::allies::errands::REVOCATION)];
 /// The way out of the prism is open, or the party is through it.
 const WAY_OUT: Done = Done::Either(&Done::Flag("END_IllithidOptions_State_ExitPortalAvailable_b97872a1-59cc-40cd-8963-e06be614adc0"), &Done::Flag(LEFT_PRISM));
 /// The Emperor was refused, and is the brain's.

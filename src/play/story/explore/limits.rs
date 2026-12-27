@@ -28,7 +28,7 @@ const CAZADORS: &str = "look into the cellars by Gortash's people";
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 12] = [
+pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 13] = [
     // (The Nautiloid's helm, west of its door at [-22, -389]: the last fight begins as it is walked into, and the ship crashes with it. The explorer
     // went for ground beyond that door with nineteen parts of the ship not seen yet, and nothing leads back to them, 2026-12-23. The torn deck lies beneath it.)
     ("TUT_Avernus_C", [-300.0, -23.0, -460.0, -368.0, 13.5, 1.0e9], HELM),
@@ -60,7 +60,27 @@ pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 12] = [
     ("CTY_Main_A", [-786.0, -686.0, 1016.0, 1116.0, -10.0, 100.0], CAZADORS),
     ("CTY_Main_A", [-914.0, -814.0, 966.0, 1137.0, -60.0, 105.0], CAZADORS),
     ("CTY_Main_A", [-1996.0, -1836.0, 789.0, 1089.0, -60.0, 50.0], CAZADORS),
+    // (Gortash's rooms at the top of Wyrm's Rock: whoever is seen there fights him, his bodyguards and a Steel Watcher. Gone into for the safe behind the picture, by a party of level 10 with
+    // its spells half spent and the Iron Throne and the Foundry still to come, 2026-12-27.)
+    ("BGO_Main_A", [-50.0, 14.5, 178.0, 236.0, 72.0, 80.0], GORTASHS),
 ];
+
+/// The objective whose coming opens Gortash's rooms to the party.
+const GORTASHS: &str = "go up to Gortash's office";
+/// Who keeps them: with it dead, nobody is left there to fight. (Come upon all the same, the guards fell in three rounds, and the rooms are the party's to search.)
+const GORTASHS_WATCHER: &str = "S_WYR_KillDirectorGortash_SteelWatcher_5967b1c5-8e3c-4064-83e3-5219aa204c3d";
+/// The doors not to be opened until an objective is reached: a part of the name, the level, and that objective. (Other ways than theirs are found, or none.)
+const HELD_DOORS: [(&str, &str, &str); 1] = [("S_DOOR_WyrmRockUpperExterior_", "BGO_Main_A", GORTASHS)];
+
+/// Whether `door` is not to be opened yet for what lies behind it.
+pub(crate) fn door_held(player: &Player, door: &str) -> bool {
+    HELD_DOORS.iter().any(|(named, level, until)| door.contains(named) && not_yet(player, level, until) && kept(player, until))
+}
+
+/// Whether whoever keeps the ground that `until` opens is there still (asked of the game for Gortash's rooms alone).
+fn kept(player: &Player, until: &str) -> bool {
+    until != GORTASHS || !player.bridge.is("IsDead", GORTASHS_WATCHER).unwrap_or(false)
+}
 
 /// Ground that is no more once the story has set a flag: the level, the flag, and the boxes (as in [`OFF_LIMITS`]). The Steel Watch's
 /// Foundry, its yard, and the lab below it, blown up. (Its places were walked to from eight hundred metres off, one after another, to
@@ -87,7 +107,9 @@ fn held_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
     let ruins = RUINS.2.into_iter().filter(|_| level == RUINS.0 && player.story.explore.ruined.is_some_and(|(_, gone)| gone));
     OFF_LIMITS
         .iter()
-        .filter(|(of, _, until)| *of == level && super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)))
+        .filter(|(of, _, until)| {
+            *of == level && super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)) && kept(player, until)
+        })
         .map(|(_, boxed, _)| *boxed)
         .chain(ruins)
         .collect()

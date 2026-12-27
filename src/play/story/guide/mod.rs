@@ -80,6 +80,33 @@ pub(crate) fn name(level: &str, key: [i32; 3]) -> Option<String> {
     points(level).into_iter().find(|p| p.0.round() as i32 + APART == key[0] && p.1.round() as i32 + APART == key[1]).map(|Point(_, _, kind, name, _)| format!("{name} ({kind})"))
 }
 
+/// Whether the guide's place of `level` that a spot with this `key` stands for is a mere way in: nothing is had there, and what it leads into has places of its own.
+pub(crate) fn a_way_in(level: &str, key: [i32; 3]) -> bool {
+    /// The ways in, by level, by the first two numbers of their spots' keys.
+    static WAYS_IN: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    WAYS_IN.get_or_init(|| of_kinds(&["entrance"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
+}
+
+/// Whether the guide's place of `level` that a spot with this `key` stands for is a chest: nothing is seen there but what the chest holds.
+pub(crate) fn a_chest(level: &str, key: [i32; 3]) -> bool {
+    /// The chests, by level, by the first two numbers of their spots' keys.
+    static CHESTS: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    CHESTS.get_or_init(|| of_kinds(&["chest"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
+}
+
+/// The guides' places of `kinds`, by level, by the first two numbers of their spots' keys.
+fn of_kinds(kinds: &[&str]) -> BTreeMap<String, BTreeSet<(i32, i32)>> {
+    let mut by_level: BTreeMap<String, BTreeSet<(i32, i32)>> = BTreeMap::new();
+    for text in FILES {
+        let Ok(file) = serde_json::from_str::<BTreeMap<String, Vec<Point>>>(text) else { continue };
+        for (level, points) in file {
+            let found = points.into_iter().filter(|Point(_, _, kind, ..)| kinds.contains(&kind.as_str()));
+            by_level.entry(level).or_default().extend(found.map(|Point(east, north, ..)| (east.round() as i32 + APART, north.round() as i32 + APART)));
+        }
+    }
+    by_level
+}
+
 /// Where on the route through `level` each of its places comes, by the first two numbers of its spots' keys.
 pub(crate) fn route(level: &str) -> BTreeMap<(i32, i32), usize> {
     let mut route = BTreeMap::new();
@@ -102,17 +129,7 @@ const PAYING: [&str; 5] = ["quest", "fight", "npc", "secret", "lever"];
 pub(crate) fn pays(level: &str, key: [i32; 3]) -> bool {
     /// The places that pay, by level, by the first two numbers of their spots' keys.
     static PAYING_PLACES: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
-    let places = PAYING_PLACES.get_or_init(|| {
-        let mut by_level: BTreeMap<String, BTreeSet<(i32, i32)>> = BTreeMap::new();
-        for text in FILES {
-            let Ok(file) = serde_json::from_str::<BTreeMap<String, Vec<Point>>>(text) else { continue };
-            for (level, points) in file {
-                let paying = points.into_iter().filter(|Point(_, _, kind, ..)| PAYING.contains(&kind.as_str()));
-                by_level.entry(level).or_default().extend(paying.map(|Point(east, north, ..)| (east.round() as i32 + APART, north.round() as i32 + APART)));
-            }
-        }
-        by_level
-    });
+    let places = PAYING_PLACES.get_or_init(|| of_kinds(&PAYING));
     places.get(level).is_some_and(|set| set.contains(&(key[0], key[1])))
 }
 

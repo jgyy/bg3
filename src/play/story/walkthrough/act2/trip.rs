@@ -48,6 +48,18 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
 
 /// The Gauntlet's steps above the Nightsong's door are done: the door is open and the Silent Library's spear had (or the library given up).
 pub(in crate::play::story::walkthrough) const STEPS_DONE: Done = Done::Both(&Done::Flag(NIGHTSONG_OPEN), &Done::Either(&HAS_SPEAR, &NO_LIBRARY));
+/// The same way down by the map, where the party has found the waypoint by the Gauntlet's shaft. (From the inn it ran 600 m through the cursed streets to the mausoleum and took the
+/// teleporter, 2026-12-27.)
+pub(in crate::play::story::walkthrough) const DOWN_BY_THE_MAP: Objective = Objective {
+    optional: true,
+    needs: Some(&Done::Both(&grown!("grow to level 8 for the Shadowfell", 8), &Done::Waypoint("Gauntlet of Shar"))),
+    ..plain(
+        "travel to the Gauntlet's waypoint for the Nightsong's door",
+        "SCL_Main_A",
+        Goal::Travel("Gauntlet of Shar"),
+        Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&NO_DISC, &BACK_DOWN)),
+    )
+};
 /// The way down by the teleporter once the surface errands are done (the toll collector, the traders, the level): to the disc and the Nightsong's door. Before them
 /// the party went down, 900 m up again for the toll collector and down again after it, 2026-12-19.
 pub(in crate::play::story::walkthrough) const DOWN_AGAIN: Objective = Objective {

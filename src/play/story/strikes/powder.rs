@@ -77,7 +77,7 @@ pub(in crate::play::story) fn way_in(player: &mut Player, who: &str, obj: &str) 
 }
 
 /// The party member who holds `item`, if one does.
-fn holder(player: &Player, item: &str) -> Result<Option<String>, BridgeError> {
+pub(super) fn holder(player: &Player, item: &str) -> Result<Option<String>, BridgeError> {
     let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
     match holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
         Some(h) if player.bridge.in_party(&h)? => Ok(Some(h)),

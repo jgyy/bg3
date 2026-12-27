@@ -1,11 +1,10 @@
 //! A campaign played for its quests: every quest of the journal is done and every fight on the way fought, the nearest first, and no land is walked over for the sake of having seen it.
 //!
-//! "make the run as efficient as possible while doing all quests, no cheating this time" (the user, 2026-12-24). What is left out is what brings neither: the sweeps of a land for its unseen
-//! ground, the camps and waypoints stood in for having stood in them, and the caches no quest leads to. The sweeps a land ends with, and those caches, are gone for all the same by a party
-//! that is short of the level the next land asks: what they hold is experience then. The prologue's ship is walked to its last corner, as nothing leads back to it ("i wanted prologue to be
-//! fully explored thanks and maximise exp gain", the user, the same day).
+//! "make the run as efficient as possible while doing all quests, no cheating this time" (the user, 2026-12-24). The quests and fights come first, and each map is then walked over once, to its
+//! last corner, before its land is left: "make sure every single map in all acts are fully explored" (the user, 2026-12-27). What is left out is what shows nothing new: the first looks round a
+//! land that its last sweep repeats, and the camps and waypoints stood in for having stood in them.
 
-use super::super::act1::side::{boosters, forge, hidden};
+use super::super::act1::side::forge;
 use super::super::interlude::INTERLUDE;
 use super::super::{act2, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::urge::{for_its_own_sake, Lead};
@@ -37,26 +36,13 @@ impl Questing {
     }
 }
 
-/// The sweeps that stand at the end of what a land holds, each with the level the party is to leave with: walked while its least member is short of it. (The wild country is left at the sixth:
-/// with its quests and fights done, 1,133 spots of unseen ground stood before the Mountain Pass and the crèche, where the seventh level is had by fighting: "still a lot of walking back and
-/// forth fix it", the user, 2026-12-25.)
-const LAST_SWEEPS: [(&str, i64); 8] = [
-    ("explore what is left of the wild country", 6),
-    ("explore all of Moonrise's prison", 9),
-    ("explore all of the mind flayer colony", 9),
-    ("explore what is left of the shadow-cursed lands", 9),
-    ("explore Rivington", 10),
-    ("explore the Lower City", 12),
-    ("look into the Lower City's depths", 12),
-    ("look into the cellars by Gortash's people", 12),
-];
+/// The first looks round a land, gone by: its last sweep, once its quests are done, walks over all they would have shown, and in one round. (Every other sweep of a map is walked in full whatever
+/// the party's level: "make sure every single map in all acts are fully explored", the user, 2026-12-27. Until then a sweep ended with the level its land was to be left with.)
+const FIRST_LOOKS: [&str; 2] = ["explore the wild country", "explore the shadow-cursed lands"];
 
 /// The journeys back from the cursed lands into the first act's for what was left there: such a campaign goes down with those lands' quests done, and what it gave up there was tried as often as
 /// it is worth. (The journeys for the prison's level stay, for a party that is short of it.)
 const TRIPS_BACK: [&str; 2] = [act2::QUESTS_TRIP, act2::TRIP];
-
-/// The level the first act's caches are left at.
-const CACHES_UNTIL: i64 = 6;
 
 /// Whether the party of `lead`, in a campaign played for its quests, goes by the step `o` at the level it has.
 pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
@@ -73,10 +59,9 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
         return true;
     }
     if o.goal == Goal::Explore {
-        return !LAST_SWEEPS.iter().any(|(name, until)| *name == o.name && lead.level < *until);
+        return FIRST_LOOKS.contains(&o.name);
     }
-    let cache = [boosters::LINE, hidden::forest::LINE, hidden::deep::LINE].iter().any(|line| line.iter().any(|m| m.name == o.name));
-    for_its_own_sake(o) || o.name == OUT_ON_FOOT || TRIPS_BACK.contains(&o.name) || cache && lead.level >= CACHES_UNTIL
+    for_its_own_sake(o) || o.name == OUT_ON_FOOT || TRIPS_BACK.contains(&o.name)
 }
 
 /// The walk out of the crèche's halls before the road down: the map takes the party from inside them to the road as well.
@@ -173,10 +158,12 @@ mod tests {
     }
 
     #[test]
-    fn a_land_is_swept_only_at_its_end_and_only_for_the_level() {
-        assert!(passes(3, "explore the wild country"), "the quests first");
-        assert!(!passes(5, "explore what is left of the wild country") && passes(6, "explore what is left of the wild country"));
-        assert!(LAST_SWEEPS.iter().all(|(name, until)| !passes(until - 1, name) && passes(*until, name)));
+    fn every_map_is_swept_once_whatever_the_level() {
+        assert!(FIRST_LOOKS.iter().all(|name| passes(3, name)), "the quests first");
+        for land in ["WLD_Main_A", "CRE_Main_A", "SCL_Main_A", "BGO_Main_A", "CTY_Main_A"] {
+            let walked = |level: i64| MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Explore && !passes(level, o.name)).count();
+            assert!(walked(1) > 0 && walked(1) == walked(12), "{land}");
+        }
     }
 
     #[test]

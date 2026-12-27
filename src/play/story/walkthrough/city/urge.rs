@@ -151,7 +151,7 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     if urge || quests {
         // (Not of what they have summoned, which the game counts among the player's characters.)
         for member in player.story.host().map(str::to_string).into_iter().chain(player.story.companions()) {
-            if GUESTS.iter().any(|guest| member.contains(guest)) || !player.bridge.in_party(&member)? {
+            if GUESTS.iter().any(|guest| member.contains(guest)) || crate::play::story::roster::fetched_for_a_step(player, &member) || !player.bridge.in_party(&member)? {
                 continue;
             }
             let of = player.bridge.level(&member)?.unwrap_or(0);
@@ -274,7 +274,7 @@ pub(super) fn for_its_own_sake(o: &Objective) -> bool {
 /// Gauntlet it walked half a kilometre for the meenlocks under the Last Light Inn, 63 sacks and bottles by the way: "character roaming around fix it" (the user, 2026-12-23).
 /// The road itself has the experience: Minthara's torturers, the prison's and the docks' guards, the storming of the towers and the colony.
 fn strays(o: &Objective) -> bool {
-    let errand = o.optional && (matches!(o.goal, Goal::Hunt | Goal::Shop(_)) || matches!(o.done, Done::Waypoint(_)) || STRAYS.contains(&o.name));
+    let errand = o.optional && (matches!(o.goal, Goal::Hunt | Goal::Shop(_) | Goal::Prizes) || matches!(o.done, Done::Waypoint(_)) || STRAYS.contains(&o.name));
     // (The lifting of the curse too, whose steps the line does not call optional: Halsin is of the party's company without it. It set out for his portal, 560 m, 2026-12-24.)
     o.level == "SCL_Main_A" && (errand || curse::LINE.iter().any(|step| step.name == o.name))
 }
@@ -386,7 +386,7 @@ const FIRST_ACT: [&str; 2] = ["WLD_Main_A", "CRE_Main_A"];
 
 /// Whether `o` is left once the party has [`enough`]: the side matters, the hunts and the shops, but for what is under way and what an ally hangs on.
 pub(in crate::play::story::walkthrough) fn left(player: &Player, o: &Objective) -> bool {
-    if matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+    if matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes) {
         return true;
     }
     let under_way = player.story.current().is_some_and(|current| current.name == o.name);
@@ -426,7 +426,7 @@ fn to_the_feast(player: &mut Player, host: &str, level: &str) -> Result<Option<&
 
 /// Whether the step under way may be left for the way to Karlach: the roaming always, a side matter while the party is far from where it is done.
 fn may_be_left(player: &Player, host: &str, step: &Objective) -> Result<bool, BridgeError> {
-    if matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+    if matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes) {
         return Ok(true);
     }
     if !step.optional || step.stays || step.passage {
@@ -507,7 +507,7 @@ mod tests {
         assert!(TO_THE_FEAST.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "in the line's order");
         for name in TO_THE_FEAST {
             let step = &MAIN_LINE[at(name)];
-            assert!(step.level == "WLD_Main_A" && !matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)), "{name}");
+            assert!(step.level == "WLD_Main_A" && !matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes), "{name}");
         }
         let night = &MAIN_LINE[at("sleep for the night of the tieflings' feast")];
         assert!(night.goal == Goal::Nights && night.undo == [TIEFLINGS_GONE], "missed, it is slept again from the save before");

@@ -585,7 +585,8 @@ fn call(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Op
     if player.combat.used.contains(&called) {
         return Ok(None);
     }
-    let Some((skill, cost)) = payable(player, who, t, |m| m.kind == Kind::Call)?.into_iter().filter(|(_, cost)| cost.action).max_by_key(|(_, cost)| cost.slot) else { return Ok(None) };
+    let callable = |m: &Move| m.kind == Kind::Call && !crate::play::story::upkeep::day::helper(&m.spell);
+    let Some((skill, cost)) = payable(player, who, t, callable)?.into_iter().filter(|(_, cost)| cost.action).max_by_key(|(_, cost)| cost.slot) else { return Ok(None) };
     let near = foes.iter().filter(|e| e.seen).min_by(|a, b| a.distance.total_cmp(&b.distance));
     let (Some(from), Some(enemy)) = (player.bridge.position(who)?, near) else { return Ok(None) };
     let at = before(from, enemy.at);

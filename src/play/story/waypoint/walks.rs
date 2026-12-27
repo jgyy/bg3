@@ -73,10 +73,24 @@ pub(super) struct Searched {
 /// stands it a while: judged by a search's weighted cost, it once seemed shorter than the walk from the very same spot). Those of the land the party stands in alone, where its shrines are
 /// known: the lands' maps lie over one another, and the party went out of Moonrise's prison to rest "towards Underdark - Myconid Colony", 2026-12-24.
 pub(super) fn elsewhere(player: &mut Player, host: &str) -> Result<Vec<(String, Pos)>, BridgeError> {
+    farther_than(player, host, TRAVELLED)
+}
+
+/// How near a waypoint is the one the party stands at, on a walk to it, in metres.
+const UNDER_FOOT: f64 = 3.0;
+
+/// The waypoints to walk to, out of where the game lets nobody travel or go to camp from: the near ones too. (Left out within thirty metres, as for a journey, the towers' own was walked
+/// towards up to there, then the inn's 400 m off until it was thirty-one metres away again, to and fro for two minutes before Ketheric's roof, 2026-12-27.)
+pub(super) fn ways_out(player: &mut Player, host: &str) -> Result<Vec<(String, Pos)>, BridgeError> {
+    farther_than(player, host, UNDER_FOOT)
+}
+
+/// The waypoints known and shown farther than `least` metres from `host`, those of the land it stands in alone where its shrines are known.
+fn farther_than(player: &mut Player, host: &str, least: f64) -> Result<Vec<(String, Pos)>, BridgeError> {
     let here = player.bridge.position(host)?;
     let level = player.state.level.clone().unwrap_or_default();
     let (of_the_land, others): (Vec<_>, Vec<_>) =
-        player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > TRAVELLED)).partition(|(name, _)| player.story.shrines.place(&level, name).is_some());
+        player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > least)).partition(|(name, _)| player.story.shrines.place(&level, name).is_some());
     Ok(if of_the_land.is_empty() { others } else { of_the_land })
 }
 

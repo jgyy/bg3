@@ -82,6 +82,37 @@ pub(crate) fn came_back(player: &mut Player) {
     }
 }
 
+/// How near another of the party (along the ground, and in height) one who was sent over a gap by itself is back by them, in metres.
+const BACK_BY: (f64, f64) = (8.0, 3.0);
+
+/// Whether one who stands at `at` is back by one of the `others`.
+fn back_by(at: Pos, others: &[Pos]) -> bool {
+    others.iter().any(|other| flat_distance(at, *other) <= BACK_BY.0 && (at[1] - other[1]).abs() <= BACK_BY.1)
+}
+
+/// Links whoever was sent over a gap by itself to the party again once they are back by the others and what they went over for is done. (Lae'zel came out of the bibberbang field past the
+/// three who had waited, went on alone to the scholar Blurg, and was sent back for them over a hundred metres when the time for it was out, 2026-12-27.)
+fn rejoined(player: &mut Player) -> Result<(), BridgeError> {
+    use crate::play::story::walkthrough::Goal;
+    let over: Vec<String> = player.travel.seen.over.iter().map(|(who, _)| who.clone()).collect();
+    if over.is_empty() || player.story.current().is_none_or(|o| o.alone || matches!(o.goal, Goal::Vanish(_) | Goal::Throw(..) | Goal::Forge)) {
+        return Ok(());
+    }
+    let (away, stayed): (Vec<String>, Vec<String>) = crate::play::story::party(player)?.into_iter().partition(|member| over.iter().any(|who| same(who, member)));
+    let mut others = Vec::new();
+    for member in &stayed {
+        others.extend(player.bridge.position(member)?);
+    }
+    for member in &away {
+        if player.bridge.position(member)?.is_some_and(|at| back_by(at, &others)) {
+            log_info!(LOG, "{member} is back by the others: they go on together");
+            came_back(player);
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// What the watch remembers: where each member was last seen, and when.
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
@@ -191,6 +222,7 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
     }
     player.travel.seen.looked = Some(Instant::now());
     note_walls(player);
+    rejoined(player)?;
     // (Not while the game is being saved, loaded, ridden through a shaft or timed anew: the positions then tell nothing.)
     let quiet = player.saved_at.is_some_and(|t| t.elapsed() < Duration::from_secs(8)) || super::riding(player) || chart::jumping(player) || player.reload;
     for member in crate::play::story::party(player)? {
@@ -295,14 +327,20 @@ const LED_IN_VAIN: u32 = 3;
 const SAME_END: (f64, f64) = (1.0, 0.3);
 /// How long such orders are remembered.
 const LED_AGE: Duration = Duration::from_secs(20);
+/// How long at least orders to one end bring nobody nearer before they are in vain: four of them are given within a second. (Astarion, creeping at the game's own pace, had eight spots of
+/// the way before it shut in a minute, 2026-12-27.)
+const VAIN_FOR: Duration = Duration::from_millis(1800);
+
+/// When the first and the last of a run of orders were given.
+type Span = (Instant, Instant);
 
 /// How near the ends of their walks the walkers have come.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Closings {
     /// the host, to the end of the walk under way
     host: Option<Closing>,
-    /// those who are led, to the ends of their orders of late: each with how many orders brought them no nearer, and when the last was
-    led: BTreeMap<String, Vec<(Closing, u32, Instant)>>,
+    /// those who are led, to the ends of their orders of late: each with how many orders brought them no nearer, and when the first and the last of these were
+    led: BTreeMap<String, Vec<(Closing, u32, Span)>>,
     /// those who are led, on the walk under way: where to, and how near its end they have come
     under_way: BTreeMap<String, (Pos, Option<Closing>)>,
 }
@@ -311,19 +349,19 @@ impl Closings {
     /// Notes that `who`, standing at `at`, is about to be ordered to `spot`; whether the orders there are in vain.
     fn ordered(&mut self, who: &str, at: Pos, spot: Pos) -> bool {
         let ends = self.led.entry(who.to_string()).or_default();
-        ends.retain(|(_, _, when)| when.elapsed() < LED_AGE);
+        ends.retain(|(_, _, (_, last))| last.elapsed() < LED_AGE);
         let away = flat_distance(at, spot);
-        let Some((closing, times, when)) = ends.iter_mut().find(|(c, ..)| flat_distance(c.to, spot) < SAME_END.0) else {
-            ends.push((Closing { to: spot, least: away, at }, 1, Instant::now()));
+        let Some((closing, times, (first, last))) = ends.iter_mut().find(|(c, ..)| flat_distance(c.to, spot) < SAME_END.0) else {
+            ends.push((Closing { to: spot, least: away, at }, 1, (Instant::now(), Instant::now())));
             return false;
         };
-        *when = Instant::now();
+        *last = Instant::now();
         if away < closing.least - SAME_END.1 {
-            (*closing, *times) = (Closing { to: spot, least: away, at }, 1);
+            (*closing, *times, *first) = (Closing { to: spot, least: away, at }, 1, *last);
             return false;
         }
         *times += 1;
-        *times > LED_IN_VAIN
+        *times > LED_IN_VAIN && first.elapsed() >= VAIN_FOR
     }
 }
 
@@ -383,6 +421,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_sent_over_a_gap_is_back_once_beside_another() {
+        // (The field's edge, where the three waited: come out of it, and in it still; and on the rim, ten metres above them.)
+        let waiting = [[-13.9, 25.1, -89.5], [-14.5, 25.3, -88.9]];
+        assert!(back_by([-18.0, 25.0, -84.0], &waiting));
+        assert!(!back_by([-25.8, 24.2, -62.2], &waiting));
+        assert!(!back_by([-12.3, 34.7, -92.0], &waiting));
+        assert!(!back_by([-18.0, 25.0, -84.0], &[]));
+    }
+
+    #[test]
     fn a_walker_that_turns_away_from_its_end_is_led_round() {
         // (The cellar of the Open Hand Temple: to a sack behind the wall, and off to the ladder.)
         let (to, mut closing) = ([23.75, -7.6, -1006.75], None);
@@ -400,7 +448,11 @@ mod tests {
         assert!(!closings.ordered("shadowheart", [-171.1, 2.6, -145.1], corner), "farther");
         assert!(!closings.ordered("gale", [-171.1, 2.6, -145.1], corner), "somebody else");
         assert!(!closings.ordered("shadowheart", [-171.7, 2.6, -142.3], corner), "farther still");
-        assert!(closings.ordered("shadowheart", [-171.1, 2.6, -145.8], corner), "back where it was");
+        assert!(!closings.ordered("shadowheart", [-171.1, 2.6, -145.8], corner), "back where it was, but all within a moment");
+        for (.., (first, _)) in closings.led.values_mut().flatten() {
+            *first = first.checked_sub(VAIN_FOR).unwrap();
+        }
+        assert!(closings.ordered("shadowheart", [-171.1, 2.6, -145.8], corner), "and for two seconds");
         // (One walking there is ordered to the same corner at every look, each time from nearer.)
         for z in [-141.0, -142.5, -144.0, -145.5, -147.0] {
             assert!(!closings.ordered("laezel", [-168.75, 2.6, z], corner));

@@ -8,11 +8,12 @@
 //! an armour class or a weapon's dice. Each is bought where it is sold, when a round of the shops comes by it ([`super::tour`]),
 //! and worn by the one it is for ([`meant`]).
 //!
-//! Body armour is not on the list: every armourer sells every tier that fits the party's level, and what is worth buying of it is
-//! told by its class. Nor is what is better left alone (the Risky Ring), or lies free somewhere on the party's way.
+//! Plain body armour is not on the list: every armourer sells every tier that fits the party's level, and what is worth buying of it is
+//! told by its class. Nor is what lies free somewhere on the party's way ([`crate::play::story::gear::prizes`]). The Risky Ring is for the rogue alone, whose sneak attack wants the
+//! advantage it gives on every attack; its price in saving throws is too high for the others.
 
 use crate::bridge::osi::same;
-use crate::play::story::walkthrough::{KARLACH, LAEZEL, SHADOWHEART, WYLL};
+use crate::play::story::walkthrough::{ASTARION, KARLACH, LAEZEL, SHADOWHEART, WYLL};
 
 /// A ware worth its gold by name.
 pub(crate) struct Wish {
@@ -37,9 +38,11 @@ pub(crate) struct Wish {
 
 /// The game's number for the place of a ring: there are two of them, and a ring wished for leaves the other hand's to any other.
 const RING: i64 = 7;
+/// The game's number for body armour: a plain one of the next tier is bought all the same where one is wished for by name.
+const BODY: i64 = 1;
 
 /// The wishes, act by act, the most wanted and the cheapest first.
-pub(crate) const WISHES: [Wish; 51] = [
+pub(crate) const WISHES: [Wish; 62] = [
     // Act 1.
     Wish { stat: "UNI_MassHealRing", who: SHADOWHEART, slot: 7, act: 1, rank: 1, worth: 42, trader: "3c9f9d17-835c-46bf-929d-240e3b4adb55", name: "The Whispering Promise" },
     Wish { stat: "MAG_Safeguard_Shield", who: WYLL, slot: 4, act: 1, rank: 1, worth: 54, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Safeguard Shield" },
@@ -65,10 +68,14 @@ pub(crate) const WISHES: [Wish; 51] = [
     Wish { stat: "MAG_Gish_TempHPWhileConcentrating_Boots", who: WYLL, slot: 9, act: 1, rank: 3, worth: 240, trader: "ffb0ec61-5739-4b34-8d27-e61b1f4500ad", name: "Vital Conduit Boots" },
     Wish { stat: "ARM_CircletOfBlasting", who: WYLL, slot: 0, act: 1, rank: 3, worth: 300, trader: "db424bf6-81ad-463d-8974-f73f1df5af09", name: "Circlet of Blasting" },
     Wish { stat: "MAG_Colossal_Greatsword", who: LAEZEL, slot: 3, act: 1, rank: 3, worth: 384, trader: "473ae3b0-d8e9-428d-9129-bbffe449b8ec", name: "Jorgoral's Greatsword" },
+    Wish { stat: "UNI_ARM_OfArchery_Gloves", who: ASTARION, slot: 10, act: 1, rank: 2, worth: 58, trader: "3c9f9d17-835c-46bf-929d-240e3b4adb55", name: "Gloves of Archery" },
+    Wish { stat: "MAG_Duergar_Sword_KingsKnife", who: ASTARION, slot: 3, act: 1, rank: 2, worth: 480, trader: "ffb0ec61-5739-4b34-8d27-e61b1f4500ad", name: "Knife of the Undermountain King" },
     // Act 2.
     Wish { stat: "MAG_PHB_CloakOfProtection_Cloak", who: SHADOWHEART, slot: 2, act: 2, rank: 1, worth: 202, trader: "f769815c-d437-4a45-9ae4-aebd53ec8f7c", name: "Cloak of Protection" },
     Wish { stat: "MAG_PoR_OfVigilance_Halberd", who: LAEZEL, slot: 3, act: 2, rank: 1, worth: 960, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Halberd of Vigilance" },
     Wish { stat: "MAG_BarbMonk_Cloth_Hat_A_1_Late", who: SHADOWHEART, slot: 0, act: 2, rank: 2, worth: 72, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Fistbreaker Helm" },
+    // (Clothes: with the Gloves of Dexterity on, no hide protects a barbarian as well, and her blows gain with every turn of her rage.)
+    Wish { stat: "MAG_Barbarian_Magic_Armor_1", who: KARLACH, slot: 1, act: 2, rank: 2, worth: 800, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Enraging Heart Garb" },
     Wish { stat: "MAG_Evasive_Shoes", who: WYLL, slot: 9, act: 2, rank: 2, worth: 96, trader: "e1fda08b-45d4-41db-84b5-20e9931ba5af", name: "Evasive Shoes" },
     Wish { stat: "MAG_PHB_OfFreeAction_Ring", who: LAEZEL, slot: 7, act: 2, rank: 2, worth: 156, trader: "511c9413-25fe-449c-a81d-4b09bc20745a", name: "Ring of Free Action" },
     Wish { stat: "MAG_BG_Harmonium_Halberd", who: KARLACH, slot: 3, act: 2, rank: 2, worth: 384, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Harmonium Halberd" },
@@ -87,7 +94,12 @@ pub(crate) const WISHES: [Wish; 51] = [
     },
     Wish { stat: "MAG_PHB_Defender_Greataxe", who: KARLACH, slot: 3, act: 2, rank: 3, worth: 384, trader: "f769815c-d437-4a45-9ae4-aebd53ec8f7c", name: "Defender Greataxe" },
     Wish { stat: "MAG_PHB_Sentinel_Shield", who: WYLL, slot: 4, act: 2, rank: 3, worth: 562, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Sentinel Shield" },
+    Wish { stat: "MAG_RiskyAttack_Ring", who: ASTARION, slot: 7, act: 2, rank: 2, worth: 192, trader: "511c9413-25fe-449c-a81d-4b09bc20745a", name: "Risky Ring" },
+    Wish { stat: "MAG_Shadow_FogOfCloudDisengage_Cloak", who: ASTARION, slot: 2, act: 2, rank: 3, worth: 72, trader: "e1fda08b-45d4-41db-84b5-20e9931ba5af", name: "Cloak of Cunning Brume" },
     // Act 3.
+    Wish { stat: "MAG_Stalker_Gloves", who: ASTARION, slot: 10, act: 3, rank: 2, worth: 156, trader: "b0caa965-537c-4d10-a672-4943825b73ea", name: "Stalker Gloves" },
+    Wish { stat: "MAG_DeadShot_Longbow", who: ASTARION, slot: 5, act: 3, rank: 1, worth: 768, trader: "3c4ebba4-d2ba-4f07-98ed-bc523845ce3b", name: "The Dead Shot" },
+    Wish { stat: "MAG_Critical_HidingCritical_Cloak", who: ASTARION, slot: 2, act: 3, rank: 2, worth: 360, trader: "3352a47c-4259-464d-8047-65bc8a2adff9", name: "Shade-Slayer Cloak" },
     Wish { stat: "MAG_PHB_CloakOfDisplacement_Cloak", who: LAEZEL, slot: 2, act: 3, rank: 1, worth: 192, trader: "3570c049-effb-4839-aaae-c628b5d01456", name: "Cloak of Displacement" },
     Wish { stat: "MAG_Warlock_Quickened_Gloves", who: WYLL, slot: 10, act: 3, rank: 1, worth: 292, trader: "7929fdf5-73f4-43e4-9375-13c965685af2", name: "Quickspell Gloves" },
     Wish { stat: "MAG_EndGameCaster_Cloak", who: WYLL, slot: 2, act: 3, rank: 1, worth: 292, trader: "299a1c00-ff53-415e-ad8e-9bcbbae55597", name: "Cloak of The Weave" },
@@ -98,6 +110,10 @@ pub(crate) const WISHES: [Wish; 51] = [
     Wish { stat: "MAG_PHB_OfRegeneration_Ring", who: KARLACH, slot: 7, act: 3, rank: 2, worth: 360, trader: "7929fdf5-73f4-43e4-9375-13c965685af2", name: "Ring of Regeneration" },
     Wish { stat: "MAG_OfRevivify_Gloves", who: SHADOWHEART, slot: 10, act: 3, rank: 2, worth: 562, trader: "32ec6ad3-c085-4fc5-943b-e2e3a05d9f2b", name: "The Reviving Hands" },
     Wish { stat: "MAG_EndGame_Metal_Boots", who: LAEZEL, slot: 9, act: 3, rank: 2, worth: 1280, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Boots of Persistence" },
+    Wish { stat: "MAG_Barbarian_BoneSpike_Armor", who: KARLACH, slot: 1, act: 3, rank: 2, worth: 1600, trader: "b0caa965-537c-4d10-a672-4943825b73ea", name: "Bonespike Garb" },
+    Wish { stat: "MAG_EndGame_HalfPlate", who: SHADOWHEART, slot: 1, act: 3, rank: 3, worth: 2880, trader: "dc7d1866-a206-4029-81a4-ad18ffbcf3ea", name: "Armour of Agility" },
+    // (Until Raphael's own is had.)
+    Wish { stat: "MAG_EndGame_Plate_Armor", who: LAEZEL, slot: 1, act: 3, rank: 3, worth: 6400, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Armour of Persistence" },
     Wish { stat: "MAG_EndGameCaster_Hood", who: WYLL, slot: 0, act: 3, rank: 2, worth: 1440, trader: "b003409c-364f-4065-94bf-7436001d890e", name: "Hood of the Weave" },
     Wish { stat: "MAG_Barbarian_BoneSpike_Helmet", who: KARLACH, slot: 0, act: 3, rank: 3, worth: 450, trader: "f4039bb7-7456-4c35-a45a-20aa2f23ccf5", name: "Bonespike Helmet" },
     Wish { stat: "MAG_Warlock_Twinned_Gloves", who: WYLL, slot: 10, act: 3, rank: 3, worth: 450, trader: "299a1c00-ff53-415e-ad8e-9bcbbae55597", name: "Gemini Gloves" },
@@ -117,9 +133,30 @@ pub(crate) fn points(wish: &Wish) -> f64 {
 }
 
 /// What the party comes by on its way that does more for one of it than its numbers tell: its entry in the game's stats, whom it is for, and what it is worth to them.
-const FOUND: [(&str, &str, f64); 1] = [
+const FOUND: [(&str, &str, f64); 12] = [
     // (The Blood of Lathander: a beam of 6d8 a day, its bearer raised once a day, and a light that blinds the undead of the second act.)
     ("CRE_BloodOfLathander", SHADOWHEART, 6.5),
+    // (Killer's Sweetheart: a kill makes the next blow a critical one, once a rest; with a greatsword the most.)
+    ("MAG_Critical_CriticalExecution_Ring", LAEZEL, 6.0),
+    // The last act's, off those the party beats (bg3.wiki, "Legendary items"): Ansur's greatsword, that adds its bearer's strength to every blow twice; ...
+    ("MAG_Giantslayer_Greatsword", LAEZEL, 9.0),
+    // ... Raphael's armour, worn by anybody; ...
+    ("MAG_Infernal_Plate_Armor", LAEZEL, 9.0),
+    // ... Sarevok's helmet, whose wearer strikes true more often and fears nothing; ...
+    ("UNI_ARM_Sarevok_Horned_Helmet", LAEZEL, 7.0),
+    // ... Viconia's shield, that throws spells back; ...
+    ("MAG_TheBulwark_Shield", SHADOWHEART, 9.0),
+    // ... the devout's amulet, two points on every spell nobody of Shar's house withstands; ...
+    ("MAG_OfTheDevout_Amulet", SHADOWHEART, 8.0),
+    // ... the amulet of the House of Hope, a constitution of 23: her life and, unarmoured, her armour; ...
+    ("MAG_ofGreaterHealth_Amulet", KARLACH, 8.0),
+    // ... Balduran's helmet, whose wearer heals every turn and is neither stunned nor struck critically; ...
+    ("MAG_WYRM_OfBalduran_Helmet", KARLACH, 7.5),
+    // ... Cazador's dagger, stronger with each kill; ...
+    ("UNI_Cazador_RitualDagger", ASTARION, 8.5),
+    // ... Orin's shortsword, and the mask that sees every blow come.
+    ("MAG_TheCrimson_Shortsword", ASTARION, 8.0),
+    ("MAG_Monk_SoulPerception_Hat", ASTARION, 6.0),
 ];
 
 /// Whom of `party` the thing of this entry is meant for, and what it is worth to them: None where it is on no list, or the one it is
@@ -141,7 +178,7 @@ fn act(land: &str) -> u8 {
 /// Whether something is wished for by name, and wanted, for `member`'s `slot` in the act of this `land`: nothing else is bought for the
 /// place then (a staff bought for its numbers at the first trader, 2026-12-18, and the one wished for two traders on).
 pub(crate) fn spoken_for(land: &str, member: &str, slot: i64) -> bool {
-    slot != RING && WISHES.iter().any(|w| w.act == act(land) && w.rank <= 2 && w.slot == slot && same(w.who, member))
+    ![BODY, RING].contains(&slot) && WISHES.iter().any(|w| w.act == act(land) && w.rank <= 2 && w.slot == slot && same(w.who, member))
 }
 
 /// What the things wanted most that `traders` sell in the act of this `land`, for those of `party`, are worth together in gold: what is kept for them while
@@ -160,7 +197,7 @@ mod tests {
         for (i, w) in WISHES.iter().enumerate() {
             assert!(WISHES[..i].iter().all(|other| other.stat != w.stat), "{} is wished for twice", w.name);
             assert!((1..=3).contains(&w.act) && (1..=3).contains(&w.rank), "{}", w.name);
-            assert!([WYLL, SHADOWHEART, LAEZEL, KARLACH].contains(&w.who), "{}", w.name);
+            assert!([WYLL, SHADOWHEART, LAEZEL, KARLACH, ASTARION].contains(&w.who), "{}", w.name);
         }
     }
 

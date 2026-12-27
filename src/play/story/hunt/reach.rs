@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 
 use super::super::chart::Walks;
 use super::super::walkthrough::Ground;
-use super::super::{explore, waypoint};
-use super::{Hunt, DETOUR_ADD, DETOUR_TIMES, FIRST_BLOW, LOG, RANGED, SHOTS, WALK_SHORT};
+use super::super::{explore, travel, waypoint};
+use super::{to_the_last, together, Hunt, DETOUR_ADD, DETOUR_TIMES, FIRST_BLOW, LOG, RANGED, SHOTS, WALK_SHORT};
 use crate::bridge::osi::{flat_distance, same, Pos, Sighting};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -21,6 +21,12 @@ const LITTLE: i64 = 2;
 const FOR_LITTLE: f64 = 60.0;
 /// See [`FOR_LITTLE`].
 const FOR_THE_REST: f64 = 300.0;
+
+/// How fast the party walks in the doubled game, in metres a second, and what a fight takes: its beginning and end, and each foe, in seconds.
+const PACE: (f64, f64, f64) = (5.9, 20.0, 4.0);
+/// The least experience a second a group has to pay for the hunt to go to it while the party is short of no gate's level: a lone creature of the sixth level is worth 600 m, one of
+/// the third 240.
+const LEAST_PAY: f64 = 0.8;
 
 /// How long the host stands about one spot on its way to its prey before the way is taken to have ended there, and how far about it, in metres.
 const STOOD: (Duration, f64) = (Duration::from_secs(5), 1.5);
@@ -40,7 +46,14 @@ impl Hunt {
     }
 }
 
-/// Whether the hunt `name` has a ground of its own with no enemy alive on it, `who` looking from wherever it stands: nothing is there to walk to. (The Blighted Village, cleared, was a stop
+impl Hunt {
+    /// Whether the prey set out after is among those seen last, alive.
+    pub(super) fn in_sight(&self) -> bool {
+        self.prey.as_deref().is_some_and(|prey| self.sightings.iter().any(|s| s.name == prey && !s.dead))
+    }
+}
+
+/// Whether the hunt `name` has a ground of its own with no prey left on it that the party would take on, `who` looking from wherever it stands: nothing is there to walk to. (The Blighted Village, cleared, was a stop
 /// of the round once more with each level gained, 435 m off: "try to be more efficient in roaming around", the user, 2026-12-26.)
 pub(crate) fn empty(player: &mut Player, who: &str, name: &str) -> Result<bool, BridgeError> {
     let ground = super::super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
@@ -49,7 +62,24 @@ pub(crate) fn empty(player: &mut Player, who: &str, name: &str) -> Result<bool, 
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
     super::survey(player, who, from, name, ground)?;
-    Ok(player.story.hunt.foes(&player.state.dead).is_empty())
+    let (level, party) = (player.bridge.level(who)?.unwrap_or(1), super::strength(player)?);
+    let hunt = &player.story.hunt;
+    Ok(hunt.fair_ones(level, party, &player.state.dead, hunt.bold()).is_empty())
+}
+
+/// Sets out by the map for the prey `target` where the walk to it is long and one from a waypoint far shorter; whether it does. (Nine hundred metres were set out on through the goblins' camp
+/// for hook horrors that stand by the waypoint of the Underdark's beach, 2026-12-27.)
+pub(super) fn by_the_map(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
+    if player.story.hunt.travelled_for.contains(target) || !travel::together(player, who) {
+        return Ok(false);
+    }
+    let waypoint::Reach::Travel(place) = waypoint::reach(player, who, target, true)? else { return Ok(false) };
+    let gone = waypoint::travel(player, &place);
+    if gone {
+        log_info!(LOG, "{name}: a long walk to {target}: by the map to {place}");
+        player.story.hunt.travelled_for.insert(target.to_string());
+    }
+    Ok(gone)
 }
 
 /// Whether prey of `level`, a walk of `walk` metres off, is worth it to a party that hunts to grow, its host of level `growing` (None: any is).
@@ -57,17 +87,36 @@ fn worth_the_walk(growing: Option<i64>, level: i64, walk: f64) -> bool {
     growing.is_none_or(|host| walk <= if level <= host - LITTLE { FOR_LITTLE } else { FOR_THE_REST })
 }
 
-/// The nearest of `prey` by the walk from `from` to it where the level's walks are known, those a walk leads to before the others (one no walk reaches counts as a detour's length away),
-/// else as the crow flies; for a party that hunts to grow (`growing`: its host's level) none that is not worth its walk.
-pub(super) fn by_walk(prey: Vec<Sighting>, from: Pos, walks: Option<&Walks>, growing: Option<i64>) -> Option<Sighting> {
+/// What a kill of `level` pays each of the party, roughly (a common enemy's: 250 at the tenth level, a quarter more or less with each).
+fn pays(level: i64) -> f64 {
+    250.0 * 1.25_f64.powi(i32::try_from(level - 10).unwrap_or(0))
+}
+
+/// The experience a second a group of these levels pays, `walk` metres off: over the walk to it and the fight.
+fn pay(group: &[i64], walk: f64) -> f64 {
+    let foes = f64::from(u32::try_from(group.len()).unwrap_or(1));
+    group.iter().map(|level| pays(*level)).sum::<f64>() / (walk / PACE.0 + PACE.1 + PACE.2 * foes)
+}
+
+/// The one of `prey` whose group pays the most experience for the time its walk (from `from`, where the level's walks are known, else as the crow flies) and its fight take, those a walk
+/// leads to before the others (one no walk reaches counts as a detour's length away); none that pays next to nothing unless the hunt is `thorough`, and for a party that hunts to grow
+/// (`growing`: its host's level) none that is not worth its walk. (The nearest was gone to before, whatever it was: a lone kuo-toa before a dozen of them; "help farm the exp faster",
+/// 2026-12-27.)
+pub(super) fn by_walk(prey: Vec<Sighting>, from: Pos, walks: Option<&Walks>, growing: Option<i64>, thorough: bool) -> Option<Sighting> {
+    let group = |s: &Sighting| -> Vec<i64> { prey.iter().filter(|o| o.name == s.name || o.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|o| o.level).collect() };
+    let groups: Vec<Vec<i64>> = prey.iter().map(group).collect();
     let spots: Vec<(Pos, f64)> = prey.iter().map(|s| (s.at.unwrap_or(from), WALK_SHORT)).collect();
     let lengths = walks.map_or_else(|| vec![None; spots.len()], |w| w.within(&spots));
     let far = |s: &Sighting, walk: Option<f64>| {
         let straight = flat_distance(from, s.at.unwrap_or(from));
         walk.unwrap_or(DETOUR_TIMES * straight + DETOUR_ADD).max(straight)
     };
-    let reached = prey.into_iter().zip(lengths).map(|(s, walk)| (walk.is_none(), far(&s, walk), s));
-    reached.filter(|(_, walk, s)| worth_the_walk(growing, s.level, *walk)).min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(_, _, s)| s)
+    let reached = prey.into_iter().zip(lengths).zip(groups).map(|((s, walk), group)| {
+        let metres = far(&s, walk);
+        (walk.is_none(), metres, pay(&group, metres), s)
+    });
+    let worth = |(_, walk, pay, s): &(bool, f64, f64, Sighting)| worth_the_walk(growing, s.level, *walk) && (thorough || *pay >= LEAST_PAY || to_the_last(&s.name));
+    reached.filter(worth).min_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)).then(a.1.total_cmp(&b.1))).map(|(_, _, _, s)| s)
 }
 
 /// Strikes at `prey`, which no walk leads up to, from where the party stands with a cantrip one of it knows, the host `who` first (the fight that starts brings the prey, or the party,
@@ -206,7 +255,27 @@ mod tests {
     #[test]
     fn with_no_walks_known_the_nearest_as_the_crow_flies_is_chosen() {
         let prey = vec![enemy("far", 3, 80.0), enemy("near", 3, 20.0)];
-        assert_eq!(by_walk(prey, [0.0; 3], None, None).map(|s| s.name), Some("near".to_string()));
+        assert_eq!(by_walk(prey, [0.0; 3], None, None, false).map(|s| s.name), Some("near".to_string()));
+    }
+
+    #[test]
+    fn a_nest_is_gone_to_before_a_lone_creature_nearer_by() {
+        let mut prey = vec![enemy("lone", 6, 40.0)];
+        prey.extend((0..8).map(|i| enemy(&format!("nest{i}"), 6, 200.0 + f64::from(i))));
+        assert!(by_walk(prey, [0.0; 3], None, None, false).is_some_and(|s| s.name.starts_with("nest")));
+        let far = || vec![enemy("lone", 3, 900.0)];
+        assert!(by_walk(far(), [0.0; 3], None, None, false).is_none(), "one of little worth is left across the land");
+        assert!(by_walk(far(), [0.0; 3], None, None, true).is_some(), "but not by a party short of its level");
+    }
+
+    #[test]
+    fn the_prey_set_out_after_is_kept_while_it_is_in_sight() {
+        let mut hunt = Hunt { sightings: vec![enemy("horror", 4, 600.0), enemy("goblin", 2, 100.0)], ..Hunt::default() };
+        assert!(!hunt.in_sight(), "none chosen yet");
+        hunt.prey = Some("horror".into());
+        assert!(hunt.in_sight(), "however near another is");
+        hunt.sightings[0].dead = true;
+        assert!(!hunt.in_sight());
     }
 
     #[test]

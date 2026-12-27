@@ -775,8 +775,8 @@ pub(super) fn spend_scroll(player: &mut Player, who: &str, doing: &Doing) {
     }
 }
 
-/// Words in the names of the spells that bring the fallen back into a fight.
-const RAISES: [&str; 5] = ["RiseUndead", "AnimateDead", "Revivify", "Resurrect", "RaiseDead"];
+/// Words in the names of the spells that bring the fallen back into a fight, or new ones out of them (the Masters of Souls': necromites round after round, 2026-12-27).
+const RAISES: [&str; 6] = ["RiseUndead", "AnimateDead", "Revivify", "Resurrect", "RaiseDead", "SpawnDeathBloom"];
 
 /// The enemies to strike down first: whoever was seen in this fight to raise the fallen (while one of those stands,
 /// every enemy felled stands up again: the death shepherds of the Mountain Pass raised their ghouls, and their

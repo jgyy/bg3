@@ -20,6 +20,7 @@ pub mod levels;
 pub mod loot;
 mod orders;
 pub mod path;
+pub(crate) mod pocket;
 mod roster;
 pub mod shrines;
 mod sides;
@@ -63,6 +64,8 @@ const VEIL: &str = "Shout_PassWithoutTrace";
 const VEILED: &str = "PASS_WITHOUT_TRACE";
 /// The status of the veil's caster.
 const VEIL_AURA: &str = "PASS_WITHOUT_TRACE_AURA";
+/// How far from the host one of the party is somewhere else, in metres.
+const ELSEWHERE: f64 = 200.0;
 /// The potion of invisibility.
 const INVISIBILITY_POTION: &str = "CONS_Potion_Invisible_A_809d5026-4896-4b3a-986e-95da58da77e2";
 /// How often at most the host is told to drink a potion of invisibility before it hides instead.
@@ -72,7 +75,7 @@ const HIDE_EVERY: Duration = Duration::from_secs(3);
 /// How long after one order the next of an objective there is no moment to lose over is given.
 const HURRIED: Duration = Duration::from_millis(1500);
 /// How long an objective past watchers waits for them to look away before the light is crossed, and the Soft-Step trial's (a Stealth check of 10, bg3.wiki).
-const BOLD_AFTER: (Duration, Duration) = (Duration::from_secs(3 * 60), Duration::from_secs(20));
+const BOLD_AFTER: (Duration, Duration) = (Duration::from_secs(3 * 60), Duration::from_secs(45));
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
@@ -321,6 +324,8 @@ pub struct Story {
     pub(crate) boost: crate::play::dialog::checks::Checks,
     /// when the roll's window was first seen or last clicked, and how long the dice are left after it
     pub(crate) dice: Option<(Instant, std::time::Duration)>,
+    /// the pocket being picked
+    pub(crate) pocket: pocket::Pocket,
     /// when the host was last told to hide
     hid: Option<Instant>,
     /// how often the host was told to drink a potion of invisibility (a drink that does not take is not asked for
@@ -403,10 +408,15 @@ impl Story {
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
             // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
             // which sent the bot back over lands it had seen.)
-            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes) {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
+    }
+
+    /// Since when that objective is pursued.
+    pub(crate) fn current_since(&self) -> Option<Instant> {
+        self.current.map(|(_, since)| since)
     }
 
     /// The objective pursued now, if any.
@@ -454,12 +464,15 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Ride(t, _)
         | Goal::Socket(t, ..)
         | Goal::Vanish(&walkthrough::Gap { shrine: t, .. })
+        | Goal::Throw(_, t, _)
+        | Goal::Pocket(t, _)
+        | Goal::Empty(t)
         | Goal::Camp(t) => Some(t),
         Goal::Play(games) => games.first().and_then(|g| g.moves.first()).map(|m| m.piece),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
         // (The first place things are laid in: journeyed to by the map where no walk leads there, as to the Abbots' stands, 184 m of air from the pass's trail, 2026-12-20.)
         Goal::Lay(things) => things.first().map(|(_, place, _)| *place),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Busk | Goal::Forge => None,
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Prizes | Goal::Busk | Goal::Forge => None,
     }
 }
 
@@ -515,7 +528,8 @@ pub(super) fn stalker(player: &mut Player, host: &str) -> Result<String, BridgeE
         if soft_step && crate::play::story::walkthrough::SHADOWHEART == member.as_str() {
             continue;
         }
-        if player.bridge.has_spell(&member, VEIL)? && !player.bridge.is("IsDead", &member)? {
+        // (Not one who is elsewhere: the djinni throws the host into his jungle alone.)
+        if player.bridge.has_spell(&member, VEIL)? && !player.bridge.is("IsDead", &member)? && player.bridge.distance(&member, host)?.is_some_and(|d| d < ELSEWHERE) {
             return Ok(member);
         }
     }
@@ -808,6 +822,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             }
         }
     }
+    if let Some(step) = travel::burns_out(player, o.name) {
+        return Ok(step);
+    }
     // (Never by the map where leaving loses what is pursued.)
     if let Some(goal_target) = target(&o.goal).filter(|_| !o.stays) {
         // (A host that waits for watchers to look away is not stuck: it is not sent elsewhere for it.)
@@ -877,7 +894,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
                     // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17; nor by the forge, which waits for all.)
-                    let by_design = matches!(o.goal, Goal::Nights | Goal::Forge) || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
+                    let by_design = matches!(o.goal, Goal::Nights | Goal::Forge | Goal::Pocket(..)) || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
                     if waited && !by_design && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;
@@ -901,7 +918,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // A fight hands control to each party member in turn: it goes back to the host (the party follows who is under
     // control, and the game's menus act for them; the camera keeps to it too, see `bridge::camera`). (Asked of the
     // one selected: with the freed brain selected, the host walked back to it after every ladder, up and down for ever.)
-    if !player.bridge.controlled(&host)? && player.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0) {
+    if !player.story.pocket.busy() && !player.bridge.controlled(&host)? && player.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0) {
         log_info!(LOG, "taking the host back under control");
         player.bridge.control(&host)?;
     }

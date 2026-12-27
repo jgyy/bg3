@@ -72,6 +72,8 @@ pub(crate) struct Climb {
     pub(crate) reached: bool,
     /// the height its climber was last seen at
     pub(crate) height: f64,
+    /// whether its climber was told since to use or open something, which the game walks it to on a way of its own
+    pub(crate) called: bool,
 }
 
 /// How long a climb ordered is given to begin with the game running `speed` times as fast as its own clock.
@@ -151,16 +153,17 @@ const LED_BACK: Duration = Duration::from_secs(45);
 /// none then. (The Elfsong's roof, 2026-12-16: five climbs in a minute for the mugs up there, each taken for an order the game had
 /// dropped and given again, uncounted.)
 pub(crate) fn led_back(player: &Player, who: &str, ladder: &str) -> Result<bool, BridgeError> {
-    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.reached && c.since.elapsed() < LED_BACK) else { return Ok(false) };
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.reached && !c.called && c.since.elapsed() < LED_BACK) else { return Ok(false) };
     let Some(at) = player.bridge.position(who)? else { return Ok(false) };
     Ok(at_the_foot(at, climb.foot, climb.far))
 }
 
 /// Notes that `who` is told to open something near by, which the game walks it to on a way of its own, over the ladder it has just taken too:
-/// found at its foot after that, it was not led back (see [`led_back`]).
+/// found at its foot after that, it was not led back (see [`led_back`]). (Seen at the ladder's end once more a moment later, it counted as led back all the same: a basket and a
+/// backpack below were opened from its head, and the only way to the smugglers' cave was shut for half an hour, 2026-12-27.)
 pub(crate) fn called_off(player: &mut Player, who: &str) {
     if let Some(climb) = player.travel.ladders.get_mut(guid(who)) {
-        climb.reached = false;
+        (climb.reached, climb.called) = (false, true);
         climb.since = climb.since.checked_sub(LADDER_BUSY).unwrap_or(climb.since);
     }
 }
@@ -175,6 +178,30 @@ fn at_the_foot(at: Pos, foot: Pos, far: f64) -> bool {
 /// somebody at its head, into the three who came down after it, and down again: three climbs, and the ladder shut to it.)
 pub(crate) fn turned_back(player: &Player, who: &str, ladder: &str, name: &str) -> bool {
     ERRANDS.contains(&name) && player.travel.ladders.get(guid(who)).is_some_and(|c| c.ladder == ladder && c.name != name && c.since.elapsed() < TURN_BACK)
+}
+
+/// How long after one of the party set foot on a ladder the next of those linked is on it by itself, in the game's time: a climb of twelve metres, and a moment.
+const NEXT_CLIMB: Duration = Duration::from_millis(5500);
+
+/// Whether another is on a ladder that was set foot on `ago`, or off it only now, at this `speed` of the game.
+fn next_is_on(ago: Duration, speed: f64) -> bool {
+    ago < NEXT_CLIMB.div_f64(speed.max(1.0))
+}
+
+/// Whether the party is taking a ladder now, one after another.
+pub(super) fn queues(player: &Player) -> bool {
+    player.state.climbs.values().any(|(_, _, begun)| next_is_on(begun.elapsed(), player.speed))
+}
+
+/// How long after its own climb the host waits at most, at a gap's edge, for those behind it to be off the ladder, in the game's time.
+const OFF_THE_LADDER: Duration = Duration::from_secs(20);
+
+/// Whether others of the party are still at the ladder the host has just come by (one after another they climb it by themselves), and the jump ahead waits for them: over the gap already, the
+/// host has them unlinked, and each was called down on its own. (Ten seconds at the monastery's roots, and one jumped after the host from the top of them, 2026-12-27.)
+pub(crate) fn at_the_ladder(player: &mut Player, host: &str, from: Pos) -> Result<bool, BridgeError> {
+    let climbs = &player.state.climbs;
+    let lately = climbs.get(guid(host)).is_some_and(|(_, _, begun)| begun.elapsed() < OFF_THE_LADDER.div_f64(player.speed.max(1.0)));
+    Ok(lately && queues(player) && !player.travel.solo && !super::all_down(player, host, from, true)?)
 }
 
 /// Who of the party climbs now, by the game's word. One who has climbed for longer than any climb takes is on a ladder
@@ -282,7 +309,10 @@ pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, Br
 pub(crate) fn note(player: &mut Player, who: &str, ladder: &str, foot: Pos, far: f64, name: &str) {
     let again = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY).map_or(0, |c| c.again);
     log_info!(LOG, "{name}: {who} takes the {ladder} (from a height of {:.1} to one of {far:.1})", foot[1]);
-    player.travel.ladders.insert(guid(who).to_string(), Climb { foot, far, since: Instant::now(), ladder: ladder.to_string(), name: name.to_string(), again, reached: false, height: foot[1] });
+    player
+        .travel
+        .ladders
+        .insert(guid(who).to_string(), Climb { foot, far, since: Instant::now(), ladder: ladder.to_string(), name: name.to_string(), again, reached: false, height: foot[1], called: false });
 }
 
 /// Notes that the climb last ordered of `who` came to nothing and is ordered again.
@@ -295,6 +325,13 @@ pub(crate) fn again(player: &mut Player, who: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_on_a_ladder_comes_right_after_the_last() {
+        let ms = Duration::from_millis;
+        assert!(next_is_on(ms(2140), 2.0), "one off it after two seconds, the next on it 60 ms later");
+        assert!(!next_is_on(ms(2140), 4.0) && !next_is_on(ms(6000), 1.0), "nobody comes by it any more");
+    }
 
     #[test]
     fn a_climb_is_not_broken_off_half_way() {

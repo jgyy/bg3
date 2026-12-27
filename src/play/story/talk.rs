@@ -51,6 +51,40 @@ pub(super) fn by_them(player: &mut Player, who: &str, o: &Objective, obj: &str) 
     Ok(Step::Waited(format!("{}: by them", o.name)))
 }
 
+/// Who is to speak to somebody that is an animal, or what is done first.
+pub(super) enum Tongue {
+    /// it is no animal
+    NoAnimal,
+    /// this one of the party speaks to it
+    Of(String),
+    /// this is done first
+    Step(Step),
+}
+
+/// Readies one of the party to speak to `npc`, whom `who` has come up to for `o`, where it is an animal: `who`, if it has the tongue of animals or can come by it, else whoever of the others does,
+/// walked right up too. (The walkthrough's talks were the host's alone, and the blue jay of the monastery's trail, which answers nobody else, was left out of three campaigns with a barbarian of
+/// the wild heart in the party, 2026-12-27.)
+pub(super) fn to_an_animal(player: &mut Player, o: &Objective, who: &str, npc: &str) -> Result<Tongue, BridgeError> {
+    use crate::play::talkers::{animal, ready_for_animal, Ready};
+    if !animal(player, npc)? {
+        return Ok(Tongue::NoAnimal);
+    }
+    let mut members = super::party(player)?;
+    members.sort_by_key(|member| !same(member, who));
+    let speaker = match ready_for_animal(player, &members)? {
+        Ready::First(step) => return Ok(Tongue::Step(step)),
+        Ready::Speaker(speaker) => speaker,
+    };
+    if !same(&speaker, who) && !super::travel::walk_up(player, &speaker, npc, super::TALK_NEAR, super::TALK_RANGE, o.name)? {
+        if !super::travel::walk_up_stalled(player, &speaker, npc) {
+            return Ok(Tongue::Step(Step::Acted(format!("walking {speaker}, who speaks with animals, up to {npc}"))));
+        }
+        log_info!(LOG, "{}: {speaker} gets no nearer {npc}: {who} speaks to it", o.name);
+        return Ok(Tongue::Of(who.to_string()));
+    }
+    Ok(Tongue::Of(speaker))
+}
+
 /// How often the party goes to camp for one objective's talk with somebody waiting there.
 const CAMP_TALKS: usize = 2;
 /// How far off somebody out of the party stands to be taken as waiting in camp (each level's camp lies off its map, hundreds of metres

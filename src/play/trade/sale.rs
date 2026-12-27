@@ -56,6 +56,8 @@ const ABOUT: f64 = 50.0;
 const MERCHANT_STOCK: usize = 10;
 /// How many things it takes to make a sale worth the walk.
 const LEAST_SALE: usize = 4;
+/// What a sale to a trader passed by brings at least to be worth its ten seconds, in gold (four things were sold for nine, 2026-12-27).
+const LEAST_WORTH: i64 = 60;
 /// How long after a sale the next is not begun (what it brought is spent first).
 const SALE_AGAIN: Duration = Duration::from_secs(6 * 60);
 /// How long what the host holds to be sold is taken to be as it was looked at.
@@ -174,7 +176,7 @@ pub(super) fn begin(player: &mut Player, host: &str, region: &str, purse: i64, f
     // (Short of gold anything is sold; with gold, what is worth the walk to a trader, or what a trader passed by takes.)
     let worth_it = worth >= SELL_WORTH && (purse < RICH && !player.story.lead.quests || beside(here, at, ABOUT));
     let short_of_gold = purse < SELL_BELOW && worth as f64 >= if player.story.lead.quests { WORTH_A_METRE_ON_THE_ROUND } else { WORTH_A_METRE } * flat_distance(here, at);
-    if !(passing || short_of_gold || worth_it) {
+    if !(passing && worth >= LEAST_WORTH || short_of_gold || worth_it) {
         return Ok(None);
     }
     let place = match waypoint::reach(player, host, &trader, true)? {

@@ -69,15 +69,6 @@ pub(in crate::play::story::walkthrough) const AFTER: &[Objective] = &[
         needs: Some(&Done::Flag(BOOKCASE_OPENED)),
         ..plain("read Balthazar's secret book behind the bookcase", "SCL_Main_A", Goal::Use(SECRET_BOOK), Done::Either(&Done::Flag(SECRET_KNOWN), &PAST))
     },
-    // (The circle: Gale, if he stands in the party, is asked "What is its purpose?" and the answer that destroys the thing, Mystra noting his service; any other
-    // speaker is offered "Erase the shadow sigils". Never the lantern: the Shadow Weave, and a failed Arcana roll that blows the circle up.)
-    Objective {
-        optional: true,
-        needs: Some(&Done::Opened(LAB_INNER)),
-        prefer: &["what is its purpose", "destroy this foul thing", "erase the shadow sigils", "very well. destroy the circle"],
-        avoid: &["craft", "lantern", "go for it", "pick up", "leave it be", "leave the thing", "yourself", "deal with the circle", "my own way", "attempt", "pull rank"],
-        ..plain("erase the sigils of Balthazar's ritual circle", "SCL_Main_A", Goal::Use(CIRCLE), Done::Either(&Done::Flag(CIRCLE_RUINED), &PAST))
-    },
     // (The Masons' treasure map, read, marks the hidden wall of the towers' cellar (`Act2_MOO_HiddenTreasure.txt`): setting foot on the marked spot is a Perception
     // roll, repeated by every later visit, and the wall that is found is broken with a blow.)
     Objective {
@@ -101,6 +92,32 @@ pub(in crate::play::story::walkthrough) const AFTER: &[Objective] = &[
         optional: true,
         ground: Ground::Lair(ROOF_DOOR, LAIR_REACH),
         ..plain("clear Moonrise Towers of what is left", "SCL_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp("clear Moonrise Towers of what is left"), &PAST))
+    },
+];
+
+/// Balthazar's ritual circle, with Gale fetched for it: nobody but he, or somebody with him at their side, gets a word out of it (`Act2_ORI_Gale.txt`,
+/// `QRY_ORI_Gale_BalthazarLab_Circle_GaleDialog`). Used by a party without him it was given up twice, in Karlach's run and in Lae'zel's, 2026-12-27. So once the colony is behind the party,
+/// before it leaves these lands.
+pub(in crate::play::story::walkthrough) const WITH_GALE: &[Objective] = &[
+    // (Looked over first and left as it is: only so does the journal open "Balthazar's Experiment", whose end the erasing is (`Act2_ORI_Gale.txt:770-812`). Erased in the first talk, as in
+    // four campaigns, the quest was never heard of.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Opened(LAB_INNER), &Done::Flag(KETHERIC_DEAD))),
+        with: &[GALE],
+        prefer: &["leave it", "leave the thing", "leave alone"],
+        avoid: &["craft", "lantern", "go for it", "pick up", "erase", "destroy", "yourself", "deal with the circle", "my own way", "attempt", "pull rank"],
+        ..plain("look over Balthazar's ritual circle with Gale", "SCL_Main_A", Goal::Use(CIRCLE), Done::Either(&Done::Step("ORI_COM_Gale", "FoundCircle"), &Done::Flag(CIRCLE_RUINED)))
+    },
+    // (Gale is asked "What is its purpose?" and given the answer that destroys the thing, Mystra noting his service. Never the lantern: the Shadow Weave, and a failed Arcana roll that blows
+    // the circle up.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Opened(LAB_INNER), &Done::Flag(KETHERIC_DEAD))),
+        with: &[GALE],
+        prefer: &["what is its purpose", "destroy this foul thing", "erase the shadow sigils", "very well. destroy the circle"],
+        avoid: &["craft", "lantern", "go for it", "pick up", "leave it be", "leave the thing", "yourself", "deal with the circle", "my own way", "attempt", "pull rank"],
+        ..plain("erase the sigils of Balthazar's ritual circle with Gale", "SCL_Main_A", Goal::Use(CIRCLE), Done::Flag(CIRCLE_RUINED))
     },
 ];
 

@@ -47,7 +47,8 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
     }
     // (The map knows no thin wall: what it holds for open is asked of the game, and one who sees nothing from an open spot goes nearer.)
     let walled = open_line(player, from, at) == Some(false);
-    if !walled && player.bridge.sees(who, obj)? {
+    let balked = player.story.shot.walled.as_deref().is_some_and(|thing| same(thing, obj));
+    if !walled && !balked && player.bridge.sees(who, obj)? {
         return Ok(None);
     }
     let nearer = if walled { f64::MAX } else { flat_distance(from, at) - NEARER };
@@ -191,7 +192,22 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
     let mut caster = None;
     for member in &able {
         if caster.is_none() && player.bridge.has_spell(member, super::FORCE)? {
-            caster = Some(member.clone());
+            caster = Some((member.clone(), super::FORCE.to_string()));
+        }
+    }
+    // (Nobody knows the blast: whoever's shot or cantrip harms it most, where the blows by hand did nothing. The crystal of the first barrier before the Blood of Lathander was struck at from
+    // behind the barrier six times over, each blow refused at once, and the Blood was given up, 2026-12-27.)
+    if caster.is_none() && (!by_hand || vain > 0) {
+        let mut most = 0.0;
+        for member in &able {
+            let shot = things::way(player, member, obj, (false, true), |player, spell| player.story.shot.useless(spell, obj))?;
+            let Some((way, does)) = shot.filter(|(_, does)| *does > most) else { continue };
+            let order = match way {
+                Way::Hand => continue,
+                Way::Shot => crate::play::combat::tactics::SHOT.to_string(),
+                Way::Spell(spell) => spell.order.clone(),
+            };
+            (most, caster) = (does, Some((member.clone(), order)));
         }
     }
     player.story.shot.breaking = caster.is_some().then(|| (who.to_string(), obj.to_string(), spots.to_vec(), name.to_string(), Instant::now()));
@@ -200,7 +216,7 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
         return Ok(true);
     }
     match caster {
-        Some(caster) if vain % 3 != 2 || !by_hand => {
+        Some((caster, order)) if vain % 3 != 2 || !by_hand => {
             let Some(before) = spots.get((vain / 2) as usize % spots.len().max(1)).copied() else { return Ok(false) };
             // (Up to it first, by the map's way: over a jump, where the spot is on a ledge. Nobody calls it back meanwhile.)
             let off = player.bridge.position(&caster)?.map_or(0.0, |at| flat_distance(at, before).max((at[1] - before[1]).abs()));
@@ -211,7 +227,7 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
                 }
                 if player.story.shot.sent.as_ref().is_none_or(|(member, at)| !same(member, &caster) || at.elapsed() >= ORDERED_ON) {
                     player.story.shot.sent = Some((caster.clone(), Instant::now()));
-                    if chart::lead(player, &caster, before)? != Some(true) {
+                    if same(&caster, who) || chart::lead(player, &caster, before)? != Some(true) {
                         travel::walk_to(player, &caster, before, "bg3bot_stand")?;
                     }
                 }
@@ -227,8 +243,12 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
                 (0..2).for_each(|_| player.story.shot.struck(obj, life));
                 return Ok(true);
             }
-            log_info!(LOG, "{name}: {caster} casts {} at {obj} ({life:?} hit points)", super::FORCE);
-            player.bridge.use_spell(&caster, super::FORCE, obj)?;
+            log_info!(LOG, "{name}: {caster} casts {order} at {obj} ({life:?} hit points)");
+            if order == super::FORCE {
+                player.bridge.use_spell(&caster, &order, obj)?;
+            } else {
+                player.bridge.use_spell_here(&caster, &order, obj)?;
+            }
         }
         _ => {
             able.retain(|member| same(member, who) || player.bridge.distance(member, obj).ok().flatten().is_some_and(|d| d <= BESIDE.0 + BESIDE.1));

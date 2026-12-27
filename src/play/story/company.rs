@@ -560,7 +560,7 @@ impl super::Story {
     /// Takes up again the steps of the main line left within the last `within` for want of a way to them: the party stood in a trap then, and the save from before it is being loaded. (The
     /// colony's lift and the door to its last hall were left from the vault's sunken floor, and out of it again the party had nowhere to go, 2026-12-25.)
     pub(crate) fn out_of_the_trap(&mut self, within: Duration) {
-        let line = |name: &str| super::walkthrough::MAIN_LINE.iter().any(|o| o.name == name && !o.optional && !o.once && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)));
+        let line = |name: &str| super::walkthrough::MAIN_LINE.iter().any(|o| o.name == name && !o.optional && !o.once && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes));
         self.given_up.retain(|name, (at, _)| at.elapsed() >= within || !line(name));
     }
 }

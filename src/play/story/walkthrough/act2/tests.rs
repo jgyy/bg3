@@ -188,7 +188,6 @@ fn balthazars_rooms_the_hidden_wall_and_the_towers_beasts_are_gone_over_between_
         "take the heart from Balthazar's rooms",
         "set the heart on Balthazar's altar",
         "read Balthazar's secret book behind the bookcase",
-        "erase the sigils of Balthazar's ritual circle",
         "go to the spot the Masons' map marks in Moonrise's cellar",
         "break the hidden wall in Moonrise's cellar",
         "clear Moonrise Towers of what is left",
@@ -204,7 +203,8 @@ fn balthazars_rooms_the_hidden_wall_and_the_towers_beasts_are_gone_over_between_
     }
     // (Never the trapped books: the safe one only, and the circle's answers never craft the lantern.)
     assert!(MAIN_LINE.iter().all(|o| !matches!(o.goal, Goal::Use(item) | Goal::UseOnce(item) if item.contains("TrapBook_002") || item.contains("TrapBook_003") || item.contains("TrapBook_004"))));
-    let circle = &MAIN_LINE[at("erase the sigils of Balthazar's ritual circle")];
+    let circle = &MAIN_LINE[at("erase the sigils of Balthazar's ritual circle with Gale")];
+    assert!(circle.with == [GALE], "it is mute to a party without him");
     assert!(circle.avoid.contains(&"craft") && circle.avoid.contains(&"lantern") && circle.prefer.contains(&"destroy this foul thing"));
     // (The towers' hunt is the one kept to the towers: within reach of the roof's door.)
     let hunt = &MAIN_LINE[at("clear Moonrise Towers of what is left")];

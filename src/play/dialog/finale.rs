@@ -193,6 +193,8 @@ const FINALE: &[Scene] = &[
     (
         "BrainBattle_CombatOver",
         &[
+            "i will take up your cause",
+            "slay vlaakith and free our people",
             "you deserve to live",
             "you don't deserve to die",
             "no intention of killing you",

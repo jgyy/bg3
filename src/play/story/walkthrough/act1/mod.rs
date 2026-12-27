@@ -943,8 +943,8 @@ pub(super) const EXIT_B: &[Objective] = &[
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
     Objective {
         optional: true,
-        prefer: &["here is the egg", "have the egg", "i have it", "githyanki egg", "egg"],
-        avoid: &["destroyed", "owlbear", "keep it", "not giving", "attack", "crush", "kick", "upfront", "up front"],
+        prefer: side::creche::ESTHER_TOLD.0,
+        avoid: side::creche::ESTHER_TOLD.1,
         ..plain("hand Lady Esther the githyanki egg", "CRE_Main_A", Goal::Talk(ESTHER), Done::Either(&EGG_DELIVERED, &Done::Lacks(GITH_EGG)))
     },
     Objective { optional: true, ..plain("buy from the trader of the monastery's trail", "CRE_Main_A", Goal::Shop(shops::TRAIL), Done::GivenUp("buy from the trader of the monastery's trail")) },

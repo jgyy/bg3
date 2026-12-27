@@ -32,23 +32,22 @@ mod cut_off;
 mod felt;
 mod flood;
 mod group;
-pub(in crate::play::story) use group::linked;
-pub(in crate::play::story) use group::look_again;
-pub(crate) use group::{before_the_gap, comes_no_more, holds_for_others, make_room, to_follow, waits_for_others, Across};
+pub(crate) use group::{before_the_gap, clear_the_landing, comes_no_more, holds_for_others, make_room, to_follow, waits_for_others, Across};
 use group::{comes, left_behind};
-pub(in crate::play::story) use group::{gather, goes_alone, muster, mustered_in_vain};
-pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
+pub(in crate::play::story) use group::{gather, goes_alone, linked, look_again, muster, mustered_in_vain};
+pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing};
 pub(crate) mod ladder;
 mod leaps;
-pub(crate) use leaps::{came_back, leave_behind, may_be_a_wall, over, scatter, sent_over};
+mod nearing;
+pub(crate) use leaps::{came_back, leave_behind, led_ones_turned_away, may_be_a_wall, over, scatter, sent_over};
+pub use nearing::{in_vain, walk_up_stalled};
 pub(crate) mod ride;
 
-pub use cut_off::{by_nearest, by_the_next, look_afresh, still_cut_off, stranded, to_the_ablest};
+pub use cut_off::{burns_out, by_nearest, by_the_next, look_afresh, still_cut_off, stranded, to_the_ablest};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_worth};
-pub(crate) use ladder::cut_a_looping_climb;
-pub(crate) use leaps::led_ones_turned_away;
+pub(crate) use ladder::{at_the_ladder, cut_a_looping_climb};
 pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
 pub(crate) mod harm;
 pub(in crate::play::story) use ride::{call_stone, ride, riding};
@@ -313,11 +312,10 @@ pub struct Travel {
     chain_looked: Option<Instant>,
     /// the companion the host goes back for (it did not come when called)
     pub(crate) fetch: Option<String>,
-    /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
-    /// now and then)
+    /// when the walking last told the log where it goes (of the several a second it hears of one now and then)
     said: Option<Instant>,
-    /// the walk up to something under way
-    pub(in crate::play::story) nearing: Option<group::Nearing>,
+    /// the walks up to things
+    pub(in crate::play::story) nearing: nearing::Walks,
     /// how many hops in a row found no way on, the map's way ending far short of the target
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
@@ -368,6 +366,10 @@ impl Travel {
         self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_LAND)
     }
 
+    /// Notes that something was got where the walker is: its steps about there were no walk in vain.
+    pub(crate) fn got_something(&mut self) {
+        self.hemmed = None;
+    }
     /// Tells the log where the walking goes, now and then (not at every walk ordered).
     pub(crate) fn say(&mut self, what: String) {
         if self.said.is_none_or(|t| t.elapsed() >= SAY_EVERY) {
@@ -776,16 +778,17 @@ fn on_the_ledge(player: &mut Player, host: &str, p: Pos, at: Pos) -> Result<bool
     Ok((p[1] - at[1]).abs() < SAME_LEDGE || super::chart::one_ground(player, host, p, at)?)
 }
 
-/// Whether nobody of the party still stands up on a ledge above `at` (one given up on for a while aside, and one down:
-/// it cannot follow, and the party waited at the next drop for it, walking back and forth, for good).
-pub(super) fn all_down(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError> {
-    for member in super::party(player)? {
+/// Whether nobody of the party still stands up on a ledge above `at`, or `below` it either (one given up on for a while aside, and one down: it cannot follow, and the party waited at the next
+/// drop for it, walking back and forth, for good). One sent out alone waits for nobody (Lae'zel stood over the djinni's chest for those left at the circus, 2 km off, 2026-12-27).
+pub(super) fn all_down(player: &mut Player, host: &str, at: Pos, below: bool) -> Result<bool, BridgeError> {
+    let others = if player.travel.solo { Vec::new() } else { super::party(player)? };
+    for member in others {
         let left = player.travel.recalls.get(&member).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND));
         if same(&member, host) || left || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
         }
         let Some(p) = player.bridge.position(&member)? else { continue };
-        if p[1] > at[1] && !on_the_ledge(player, host, p, at)? {
+        if (below || p[1] > at[1]) && !on_the_ledge(player, host, p, at)? {
             return Ok(false);
         }
     }
@@ -831,6 +834,10 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         let Some(stands) = player.bridge.position(&member)? else { continue };
         // (One beyond a trap the party has spotted is led right across: the following walked it back from the trap's edge each time.)
         // (Nor one on the far side of the gap the host has just jumped, however near: they come over one at a time.)
+        // (One who jumps after the host by itself, called by nobody, is neither called nor waited for.)
+        if !player.travel.recalls.contains_key(&member) && super::chart::mid_jump(player, &member) {
+            continue;
+        }
         if group::let_be(player, host, &member, stands)? {
             called = true;
             continue;
@@ -881,15 +888,11 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         called = true;
         // (A hop is walked the sooner the faster the game runs: the next is ordered as soon.)
-        if recall.called.elapsed() < if at_the_gap { AT_THE_GAP } else { RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST) } {
+        if recall.called.elapsed() < group::next_call(recall, player.state.arrived.get(crate::bridge::osi::guid(&member)), at_the_gap, player.speed) {
             continue;
         }
-        recall.called = now;
-        // (One whose turn to jump has not come, another being in the air, is called again as soon as it has.)
-        if super::chart::in_the_air(player) {
-            if let Some(recall) = player.travel.recalls.get_mut(&member) {
-                recall.called = now.checked_sub(RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST).saturating_sub(NEXT_JUMP)).unwrap_or(now);
-            }
+        if group::comes_by_itself(player, &member, together, now)? {
+            continue;
         }
         log_info!(LOG, "calling {member} back to the party ({d:.0} m off)");
         let perched = player.travel.recalls.get(&member).is_some_and(|r| r.walked.1.elapsed() > PERCHED);
@@ -911,10 +914,10 @@ const NO_NEARER_LOOKS: u32 = 3;
 pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64, name: &str) -> Result<bool, BridgeError> {
     let Some(d) = player.bridge.distance(who, target)? else { return Ok(false) };
     if d <= near && !behind_a_door(player, who, target)? {
-        player.travel.nearing = None;
+        player.travel.nearing.there(who, target);
         return Ok(true);
     }
-    let looks = group::looked(player, who, target, d)?;
+    let looks = nearing::looked(player, who, target, d)?;
     if d <= far && looks >= NO_NEARER_LOOKS && !behind_a_door(player, who, target)? {
         return Ok(true);
     }
@@ -928,9 +931,7 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
     };
     // (A walk that could not even be ordered, a locked door in its way, is soon taken for none.)
     if !walks {
-        if let Some(nearing) = player.travel.nearing.as_mut() {
-            nearing.looks += 2;
-        }
+        player.travel.nearing.not_ordered();
     }
     // (No way on at all, and near enough to reach out: from here, then.)
     Ok(!walks && d <= far && !behind_a_door(player, who, target)?)

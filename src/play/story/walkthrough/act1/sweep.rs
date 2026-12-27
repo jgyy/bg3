@@ -166,7 +166,7 @@ pub(crate) fn account_for_act_one(player: &mut Player) -> Result<(), BridgeError
     let Some(host) = host(player)? else { return Ok(()) };
     for act in [1, 2] {
         let mut states: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
-        for o in MAIN_LINE.iter().filter(|o| act_of(o.level) == act && (act == 1 || o.optional) && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Travel(_))) {
+        for o in MAIN_LINE.iter().filter(|o| act_of(o.level) == act && (act == 1 || o.optional) && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes | Goal::Travel(_))) {
             if done(player, &host, o.level, o)? {
                 continue;
             }

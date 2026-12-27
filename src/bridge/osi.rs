@@ -51,6 +51,10 @@ fn f(args: &[Value], i: usize) -> f64 {
     args.get(i).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// How far beyond the radius asked about an answer of the game's lies that is of another place, in metres.
+const ELSEWHERE: f64 = 3.0;
+/// Nobody, as the story's scripts name them.
+const NOBODY: &str = "NULL_00000000-0000-0000-0000-000000000000";
 /// The tag the player's own characters (the avatars) carry.
 const AVATAR_TAG: &str = "AVATAR_306b9b05-1057-4770-aa17-01af21acd650";
 
@@ -435,8 +439,24 @@ impl Bridge {
         Ok(self.query("IsPartyMember", &[json!(character), json!(0), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
     }
 
-    /// The nearest position within `radius` of `at` where `character` can stand (None when there is none).
+    /// The nearest position within `radius` of `at` where `character` can stand (None when there is none). One the game answers for with a spot of its own (see [`Bridge::left_behind`]) is asked for as
+    /// nobody.
     pub fn valid_position(&self, at: Pos, radius: f64, character: &str) -> Result<Option<Pos>, BridgeError> {
+        match self.position_for(at, radius, character)? {
+            Some(found) if flat_distance(found, at) > radius + ELSEWHERE => self.position_for(at, radius, NOBODY),
+            found => Ok(found),
+        }
+    }
+
+    /// Whether the game answers for `character` as if it still stood where it does not: asked where it can stand about its own feet, it names the spot it was taken from by the map. (Lae'zel, taken by
+    /// the map off a walk to a torch, was told of that spot 75 m away wherever she asked: no landing for a jump of two metres and a half, and the party stood there for minutes, 2026-12-27.)
+    pub fn left_behind(&self, character: &str) -> Result<bool, BridgeError> {
+        let Some(at) = self.position(character)? else { return Ok(false) };
+        Ok(self.position_for(at, 1.0, character)?.is_some_and(|found| flat_distance(found, at) > 1.0 + ELSEWHERE))
+    }
+
+    /// What the game answers when asked where within `radius` of `at` `character` can stand.
+    fn position_for(&self, at: Pos, radius: f64, character: &str) -> Result<Option<Pos>, BridgeError> {
         let args = [json!(at[0]), json!(at[1]), json!(at[2]), json!(radius), json!(character), json!(0), Value::Null, Value::Null, Value::Null];
         Ok(self.query("FindValidPosition", &args)?.map(|a| [f(&a, 6), f(&a, 7), f(&a, 8)]))
     }

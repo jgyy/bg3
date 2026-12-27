@@ -240,6 +240,36 @@ pub fn pocket(grid: &Grid, from: Pos, most: usize) -> bool {
     grid.nearest(from, 4.0).is_some_and(|start| ground_about(grid, start, f64::MAX, most + 1).len() <= most)
 }
 
+/// How much ground is a sliver, in the map's cells (three square metres), how far off the ground about it is looked for, in metres, and how much of it there is to be.
+const SLIVER: (usize, f64, usize) = (12, 3.0, 60);
+
+/// Where a way from `start` begins: there, or on the nearest wide ground at its height where it is a sliver no walk leads off and a jump by it did not land. (A walker comes to stand on such
+/// a patch between a room's crates, where the map has no ground and the game has: the way out was taken for a jump through the wall, the game refused it, and the party left the House of
+/// Healing by the map for the inn and walked the 550 m back, 2026-12-27. The game finds the walk to the wide ground by itself.)
+pub fn off_a_sliver(grid: &Grid, start: Node, missed: &[Pos]) -> Node {
+    let at = grid.position(start);
+    if !missed.iter().any(|m| flat_distance(*m, at) <= SLIVER.1) || ground_about(grid, start, f64::MAX, SLIVER.0 + 1).len() > SLIVER.0 {
+        return start;
+    }
+    let wide = |n: Node| (grid.position(n)[1] - at[1]).abs() <= 1.0 && ground_about(grid, n, f64::MAX, SLIVER.2).len() >= SLIVER.2;
+    grid.nearest_of(at, SLIVER.1, wide).map_or(start, |(_, node)| node)
+}
+
+/// The most ground a door's own patch is, in the map's cells (a hundred square metres), how far off its wide ground is looked for, in metres, and how much higher or lower that may lie.
+const PATCH: (usize, f64, f64) = (400, 2.0, 1.0);
+
+/// The wide ground beside the patch `on` that a door leading elsewhere, at `door`, stands on; None where it stands on wide ground itself, or none is about. (The ground under a doorway is a
+/// piece of its own on some maps, a wall's breadth from the room before it: the stairs up to Wyrm's Rock's upper floors, the hatches of the windmill and of the Sundries, the door of the crypt by
+/// the beach and that of the goblins' feast were passages no way came to, and what lies behind them was seen in none of five playthroughs, 2026-12-27. The game walks up to the door by itself.)
+pub fn beside_a_patch(grid: &Grid, on: Node, door: Pos) -> Option<Node> {
+    let own = ground_about(grid, on, f64::MAX, PATCH.0 + 1);
+    if own.len() > PATCH.0 {
+        return None;
+    }
+    let wide = |n: Node| !own.contains(&n) && ground_about(grid, n, f64::MAX, PATCH.0 + 1).len() > PATCH.0.min(own.len());
+    grid.nearest_of(door, PATCH.1, |n| (grid.position(n)[1] - door[1]).abs() <= PATCH.2 && wide(n)).map(|(_, node)| node)
+}
+
 /// The one jump down of `reach` metres across at the most, no deeper than [`SHORT_DROP`], from the edge of the ground `from` stands on to that `to` lies on, which makes the shortest way there,
 /// neither end by a spot of `banned`; None where there is none.
 pub fn short_drop(grid: &Grid, from: Pos, to: Pos, reach: f64, banned: &[Pos]) -> Option<(Pos, Pos)> {
@@ -320,6 +350,18 @@ mod tests {
     }
 
     #[test]
+    fn a_door_on_a_patch_of_its_own_is_gone_through_from_the_room_before_it() {
+        // A room of ten metres by ten, half a metre of nothing, and the two square metres under the doorway.
+        let grid = Grid::of(rock(0, 0, 20, 5.0).chain(rock(21, 8, 3, 5.0)).collect::<Vec<_>>());
+        let door = [11.25, 5.0, 4.75];
+        let on = grid.nearest(door, 1.0).expect("the ground under the door");
+        let beside = beside_a_patch(&grid, on, door).expect("the room before it");
+        assert!(grid.position(beside)[0] < 10.0 && flat_distance(grid.position(beside), door) <= PATCH.1);
+        assert!(beside_a_patch(&grid, beside, door).is_none(), "a door on wide ground is as it is");
+        assert!(beside_a_patch(&grid, on, [11.25, 9.0, 4.75]).is_none(), "nor is the floor below it before it");
+    }
+
+    #[test]
     fn an_upper_floor_with_no_ladder_left_is_jumped_off() {
         // An upper floor of six metres by six, 3.9 m over a yard that goes on under it and about it, and a pit nine metres down beside the yard.
         let cells: Vec<(i32, i32, f32)> = rock(10, 10, 12, 11.4).chain(rock(0, 0, 40, 7.5)).chain(rock(45, 0, 12, -1.6)).collect();
@@ -332,6 +374,18 @@ mod tests {
         assert!(short_drop(&grid, under, up, 4.5, &[]).is_none(), "nor is there one up");
         assert!(short_drop(&grid, up, under, 4.5, &[high]).is_some_and(|(other, _)| flat_distance(other, high) > BANNED), "where one failed, another edge");
         assert!(pocket(&grid, up, 200) && !pocket(&grid, under, 200), "shut in on the upper floor, not in the yard");
+    }
+
+    #[test]
+    fn a_way_off_a_sliver_begins_on_the_ground_beside_it_once_no_jump_leads_off() {
+        // Two cells of ground between the crates of a room, a metre and a half from its floor.
+        let cells: Vec<(i32, i32, f32)> = (0..2).map(|e| (e, 5, 1.0)).chain((4..20).flat_map(|e| (0..10).map(move |n| (e, n, 1.0)))).collect();
+        let grid = Grid::of(cells);
+        let on = grid.nearest([0.25, 1.0, 2.75], 0.5).unwrap();
+        assert_eq!(off_a_sliver(&grid, on, &[]), on, "a jump may lead off it");
+        let wide = off_a_sliver(&grid, on, &[[0.25, 1.0, 2.75]]);
+        assert!(wide.0 == 4, "the room's own floor: {wide:?}");
+        assert_eq!(off_a_sliver(&grid, wide, &[[0.25, 1.0, 2.75]]), wide, "wide ground is started from as it is");
     }
 
     #[test]

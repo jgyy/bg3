@@ -59,8 +59,15 @@ const BY_THE_WAY: f64 = 30.0;
 /// go, a little way off while the larder is not full (ten nights), and no farther than anything else once it is (0).
 pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeError> {
     let supplies = crate::play::trade::supplies(player)?;
+    if player.story.lead.quests && supplies >= NIGHTS_ENOUGH {
+        return Ok(0.0);
+    }
     Ok(reach_for(supplies, afield, if player.story.lead.quests { FEW_NIGHTS } else { HUNGRY }))
 }
+
+/// The stock from which a party that plays for its quests leaves food where it lies: ten nights. (Two dozen mugs and bottles of an inn's bar were picked up one by one, half a minute long, with
+/// eleven nights in hand, 2026-12-27.)
+const NIGHTS_ENOUGH: i64 = 400;
 
 /// The stock under which a party that plays for its quests goes after food: three nights. (Two bottles of the goblins' were gone 29 m for, and back, with four nights in hand: "still quite a
 /// lot of wasted walking fix it", the user, 2026-12-24.)

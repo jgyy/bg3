@@ -6,6 +6,7 @@
 //! takes the first of the shortest round through those that can be done.
 
 use super::super::city::urge::Lead;
+use super::super::undone::{artist, brewer::DRINKS};
 use super::super::{act2, branches, Objective};
 
 /// The rounds over a land: its errands, and where in the line they are done.
@@ -34,6 +35,16 @@ struct Haul {
 /// for its tower and down again to Orin, twice more to Sundries, twice to the docks, and with Mol's contract from the Devil's Fee into the sewers and out again: "try to make the game as
 /// efficient as possible lesser back and forth", the user, 2026-12-25.)
 const THROUGH_THE_CITY: &[Haul] = &[
+    // (The Elfsong's cellar is gone down into once: the githyanki behind its cask are among the best paid fights of the city, and were left for a second visit with the party 3,900 points short of
+    // the eleventh level. "getting close to level 11 faster farm the exp thanks", the user, 2026-12-27.)
+    Haul {
+        before: "come back up from the Elfsong's cellar",
+        stretches: &[
+            ("open the Elfsong's wine cask", "fight the githyanki behind the Elfsong's wine cask"),
+            ("take Balduran's old sword from the Emperor's hideout", "take Balduran's old sword from the Emperor's hideout"),
+        ],
+    },
+    Haul { before: "take the parasite from the Mermaid's cellar", stretches: &[("tell the Elfsong's cook that his rats are dead", "tell the Elfsong's cook that his rats are dead")] },
     Haul {
         before: "go back to Wyrm's Rock for Gortash",
         stretches: &[
@@ -61,7 +72,6 @@ const THROUGH_THE_CITY: &[Haul] = &[
             ("let Gale read the Annals of Karsus", "let Gale read the Annals of Karsus"),
             ("tell Dame Aylin of Lorroakan", "sleep until Dame Aylin is back from the tower"),
             ("hear Elminster out for Gale", "hear Elminster out for Gale"),
-            ("have Dammon mend Karlach's heart", "have Dammon finish Karlach's heart"),
             // (Szarr Palace, and with Astarion along still the Gur, who camp by Mystra's altar and the way to the bridge.)
             ("talk past the guards of the Central Watch Tower", "ride the dais down to Cazador's dungeon"),
             ("find the waypoint Cazador's Dungeon", "find the waypoint Cazador's Dungeon"),
@@ -71,7 +81,7 @@ const THROUGH_THE_CITY: &[Haul] = &[
     },
     // (The House of Hope after Gortash: what is wanted of it is told by Raphael in Sharess' Caress, over the same bridge, and Helsik leads nobody there who does not know it. Before the
     // last shopping, which makes up for what the house costs.)
-    Haul { before: "grow strong enough for the brain", stretches: &[("promise Helsik the gauntlets for a way into the House of Hope", "step back out of the House of Hope")] },
+    Haul { before: "grow strong enough for the brain", stretches: &[("promise Helsik the gauntlets for a way into the House of Hope", "settle up with Helsik for the gauntlets")] },
     // (Voss and Mol are in the sewers, on the way down to the boat.)
     Haul {
         before: "take the boat to the Morphic Pool",
@@ -104,7 +114,7 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
         legs: &[Leg {
             before: "explore the shadow-cursed lands",
             stretches: &[act2::side::LINE, branches::orchid::ON_THE_LINE],
-            steps: &["face the toll collector of Reithwin", "hear He Who Was out", "take the Harpers' ledger from The Waning Moon", "hand He Who Was the ledger and judge Madeline"],
+            steps: &["face the toll collector of Reithwin", "hear He Who Was out", "take the Harpers' ledger from The Waning Moon", DRINKS.name, "hand He Who Was the ledger and judge Madeline"],
         }],
         elsewhere: &[
             "tell Arabella in camp her parents are dead",
@@ -143,6 +153,8 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                     "pick up the apple the strange ox turned into",
                     "hear the Gur's leader out",
                     "be let into the circus",
+                    "pick Akabi's pocket for the djinni's ring",
+                    "spin the djinni's wheel with the djinni's ring in hand",
                     "buy from the circus's traders",
                     "go on stage for the circus's clown",
                     "tell the ringmaster of her clown",
@@ -186,6 +198,10 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
         elsewhere: &[],
         after: &[
             ("take the parasites aboard the smugglers' ship", "take the smugglers' parasite at Rivington's beach"),
+            ("pick Akabi's pocket for the djinni's ring", "be let into the circus"),
+            ("spin the djinni's wheel with the djinni's ring in hand", "pick Akabi's pocket for the djinni's ring"),
+            // (A spin costs 500 gold: the traders have what is left of the purse.)
+            ("buy from the circus's traders", "pick Akabi's pocket for the djinni's ring"),
             ("buy from the circus's traders", "be let into the circus"),
             ("go on stage for the circus's clown", "be let into the circus"),
             ("tell the ringmaster of her clown", "go on stage for the circus's clown"),
@@ -206,8 +222,17 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
         level: "CTY_Main_A",
         legs: &[Leg {
             before: "take the murderers' list from Rainforest's home",
-            stretches: &[],
+            stretches: &[artist::LINE],
             steps: &[
+                // (He keeps the forge by the first round's shops: he was traded with, the iron in the pack, and left for a second coming, 2026-12-27.)
+                "have Dammon mend Karlach's heart",
+                "sleep until Karlach's heart can be mended further",
+                "have Dammon finish Karlach's heart",
+                "face the sahuagin on the Strand's beach",
+                "meet the hag's survivors at Old Garlow's Place",
+                "break the doll that hexes Mayrina",
+                "strike down the hag's spy",
+                "hear Mayrina out on the hag",
                 "free Volo from the mob at the docks",
                 "see through the trunks on the foundry's ship",
                 "take the parasites of the foundry's shipment",
@@ -222,11 +247,9 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 "break the other boards of Crimson Draughts",
                 "break the boards of Peartree's house",
                 "meet the gremlin in the Baldur's Mouth's press",
+                "take the piece that praises the party off the press's shelf",
+                "load the press with the piece that praises the party",
                 "walk into the Bhaalists' ambush in Bloomridge Park",
-                "open the Elfsong's wine cask",
-                "fight the githyanki behind the Elfsong's wine cask",
-                "take Balduran's old sword from the Emperor's hideout",
-                "tell the Elfsong's cook that his rats are dead",
                 "win a pass to the Counting House's vaults",
                 "show the pass at the Counting House's stairs",
                 "show the pass before the Counting House's vaults",
@@ -236,8 +259,12 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 "give Mystic Carrion's door its word",
                 "put Mystic Carrion in his grave",
                 "read what Mystic Carrion drew of his jars",
+                // (It lies in Carrion's lair. Ahead of the line, it had the party out of there again 44 m short of his drawings, and the long rest on the way raised him, 2026-12-27.)
+                "take the forsaken skull from the sewers",
+                "set the forsaken skull on its skeleton",
                 "have Thrumbo bring up Carrion's heart",
                 "break the jar with Carrion's heart",
+                "lay Mystic Carrion to rest for good",
                 "open Carrion's gilded chest",
                 "take the Torch of Revocation from Carrion's chest",
                 "bring Jaheira home to her children",
@@ -257,15 +284,16 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
         elsewhere: &[],
         after: &[
             ("take the parasites of the foundry's shipment", "see through the trunks on the foundry's ship"),
+            ("take the piece that praises the party off the press's shelf", "meet the gremlin in the Baldur's Mouth's press"),
+            ("load the press with the piece that praises the party", "take the piece that praises the party off the press's shelf"),
             ("tell the Mortarch of Nina", "hear what Nina Dortmell is at in the graveyard"),
             ("hear the Mortarch and Nina out", "tell the Mortarch of Nina"),
-            ("fight the githyanki behind the Elfsong's wine cask", "open the Elfsong's wine cask"),
-            ("take Balduran's old sword from the Emperor's hideout", "fight the githyanki behind the Elfsong's wine cask"),
-            ("tell the Elfsong's cook that his rats are dead", "open the Elfsong's wine cask"),
             ("open the gates of the Counting House's checkpoint", "show the pass before the Counting House's vaults"),
             ("give Mystic Carrion's door its word", "read Mystic Carrion's letter"),
             ("put Mystic Carrion in his grave", "give Mystic Carrion's door its word"),
             ("open Carrion's gilded chest", "put Mystic Carrion in his grave"),
+            ("take the forsaken skull from the sewers", "read what Mystic Carrion drew of his jars"),
+            ("set the forsaken skull on its skeleton", "take the forsaken skull from the sewers"),
             ("take the Torch of Revocation from Carrion's chest", "open Carrion's gilded chest"),
             ("take Dribbles' arm from Peartree's cellar", "break the boards of Peartree's house"),
         ],
@@ -385,6 +413,13 @@ mod tests {
         let city = over(Lead { quests: true, ..Lead::default() }, "CTY_Main_A").expect("it has a round").ordered(line("CTY_Main_A"));
         let at = |name: &str| place(&city, name).unwrap_or_else(|| panic!("{name}: in the city's line"));
         let way = [
+            "go down into the Elfsong's cellar",
+            "open the Elfsong's wine cask",
+            "fight the githyanki behind the Elfsong's wine cask",
+            "take Balduran's old sword from the Emperor's hideout",
+            "come back up from the Elfsong's cellar",
+            "tell the Elfsong's cook that his rats are dead",
+            "buy from the Lower City's shops",
             "take Sarevok's amulet",
             "break Valeria's chain",
             "stop the Bhaalists who shoot at refugees",

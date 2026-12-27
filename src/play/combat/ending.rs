@@ -184,6 +184,13 @@ fn called_off(player: &mut Player, who: &str, t: &mut Turn, settled: bool) -> Re
         }
         EndTurn::Ended | EndTurn::Shut if t.pressed.is_none() && since < CALLED => Ok((Some(Step::Waited("the turn's end: the summon's is over".into())), false)),
         EndTurn::Open(_) if since < BY_HAND => Ok((Some(Step::Waited("the turn's end: the summon's is over".into())), false)),
+        // (The engine has told of no end: a summon in a fight by itself, its owner out of it, is not heard by the call. Selected, and End Turn pressed, as a player would. "Us" held a fight in
+        // the djinni's jungle so for three minutes, its owner off on an errand meanwhile, 2026-12-27.)
+        _ if t.asked.is_none() && player.state.running.iter().any(|running| same(running, who)) => {
+            log_info!(LOG, "{who}'s turn runs on though it was called off: ended on the HUD");
+            (t.called, t.selected, t.pressed) = (None, None, None);
+            Ok((Some(Step::Waited("the turn's end: the summon's is to be ended on the HUD".into())), false))
+        }
         _ => Ok((Some(over(player, who)), true)),
     }
 }
@@ -354,7 +361,7 @@ pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
         player.bridge.call("EndTurn", &[json!(s)])?;
         // (The story's call did not end it, look after look: its turn is ended as a player ends it. The HUD offers End Turn only to one whose turn runs; the owner's, shown
         // while the summon is not, is ended already.)
-        if looks > CALLS {
+        if looks > CALLS || player.state.running.iter().any(|running| same(running, &s)) {
             player.bridge.control(&s)?;
             std::thread::sleep(SUMMON_SHOWN);
             if press_end_turn(player)? {

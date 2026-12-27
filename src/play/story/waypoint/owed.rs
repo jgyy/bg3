@@ -111,9 +111,10 @@ impl Owed {
         self.left.iter().any(|(left, at)| left == place && at.elapsed() < BACK_AFTER)
     }
 
-    /// Forgets all of it (a game loaded: the party stands where the save has it).
+    /// Forgets it (a game loaded: the party stands where the save has it), but for the side matter whose journey had leave: what sent the party there does so still. (Forgotten, the way to
+    /// the kuo-toa's cove was put off after each fall on it, and the party went to the goblins' camp by the map for a hunt and straight back, 2026-12-27.)
     pub(super) fn loaded(&mut self) {
-        *self = Self::default();
+        *self = Self { released: self.released, ..Self::default() };
     }
 }
 
@@ -126,7 +127,7 @@ pub(super) fn may_wait(o: &Objective) -> bool {
 /// Whether `o` is a step of the main story, before which whatever is owed a journey is gone to: it may lead out of the land for good.
 /// Exploring, hunting and shopping are not: they go on where the party stands.
 pub(crate) fn main_story(o: &Objective) -> bool {
-    !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))
+    !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes)
 }
 
 /// The waypoint of `places` nearest `from`, where one stands within [`LEFT_NEAR`]: the one a journey begun at `from` leaves.
@@ -151,8 +152,9 @@ mod tests {
         assert!(!owed.owes("ask the owlbear's cub to the camp from the goblins' pen"), "weighed afresh where the party is set down");
         assert!(!owed.released("ask the owlbear's cub to the camp from the goblins' pen"));
         assert!(owed.just_left("Underdark - Grymforge") && !owed.just_left("Goblin Camp"), "the waypoint left is not gone back to at once");
+        owed.release("recruit Karlach");
         owed.loaded();
-        assert!(!owed.just_left("Underdark - Grymforge"));
+        assert!(!owed.just_left("Underdark - Grymforge") && owed.released("recruit Karlach"), "leave given outlasts a load");
     }
 
     #[test]

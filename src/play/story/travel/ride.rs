@@ -175,6 +175,13 @@ pub(in crate::play::story) fn riding(player: &Player) -> bool {
     player.story.riding.is_some_and(|t| t.elapsed() < RIDE_TIME.div_f64(player.speed.max(1.0)))
 }
 
+/// Whether one who stands at `from` is by the platform's lever at `at`, its last steps left to take: near it, and on its floor. (Told by the flat distance alone, the host stopped on the road
+/// under the cable car's station, six metres below the lever, its walk of 200 m broken off for a step aboard that is none, and the others ran up to the car and back down to it for two minutes:
+/// "characters not moving", the user, 2026-12-27.)
+fn by_the_lever(from: Pos, at: Pos) -> bool {
+    flat_distance(from, at) <= BOARD_FROM && (from[1] - at[1]).abs() <= ABOARD
+}
+
 /// Rides a platform by the lever on it: where the platform stands at another station (its lever is far off, or far
 /// above or below), the nearest of the levers that call it is walked up to and used; else every party member is
 /// brought to stand by the platform's lever, and once all are aboard the host uses it. The step, or None when an
@@ -213,6 +220,7 @@ pub(in crate::play::story) fn ride(player: &mut Player, who: &str, o: &Objective
     // Everybody aboard: on the platform's own floor, as the game tells (the platform under the lever is the one
     // under each of them); where it tells of no platform under the lever, by the lever.
     let platform = platform_under(player, lever)?;
+    let host_by_it = by_the_lever(here, at);
     let mut aboard = true;
     for member in party(player)? {
         let Some(stands) = player.bridge.position(&member)? else { continue };
@@ -237,7 +245,11 @@ pub(in crate::play::story) fn ride(player: &mut Player, who: &str, o: &Objective
                 }
             }
         }
-        if host && flat_distance(stands, at) > BOARD_FROM && hop(player, who, goal, o.name)? {
+        if host && !host_by_it && hop(player, who, goal, o.name)? {
+            continue;
+        }
+        // (The others step on once the host is there to follow: ordered aboard before it, they are called back to it, and up and down the stairs they go.)
+        if !host && !host_by_it {
             continue;
         }
         // (The last steps are on the platform's own floor, which no map knows.)
@@ -289,6 +301,15 @@ mod tests {
         assert!(!arrival.still_coming_in(at(4200)), "once after each arrival");
         arrival.landed();
         assert!(arrival.still_coming_in(at(5000)) && !arrival.still_coming_in(at(13_100)), "nor for ever");
+    }
+
+    #[test]
+    fn the_road_under_a_station_is_not_by_its_lever() {
+        // (The Mountain Pass's cable car, at the monastery's end.)
+        let lever = [-3.1, 23.6, 4.5];
+        assert!(!by_the_lever([-2.1, 17.6, 3.5], lever), "under it");
+        assert!(by_the_lever([-9.0, 23.7, 4.0], lever), "on its floor, a few steps off");
+        assert!(!by_the_lever([-23.0, 22.2, 3.0], lever), "on the stairs up");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
 use crate::map::grid::{place_of, Grid, Node, CELL, STEP};
-use crate::map::route::{route_for, Avoid, Link, Route, FALL};
+use crate::map::route::{route_for, Avoid, Link, Route, FALL, LINK_REACH};
 use crate::play::Player;
 
 /// How far from a ladder the floor it leads to is looked for.
@@ -24,6 +24,31 @@ fn named_height(name: &str) -> Option<f64> {
     })
 }
 
+/// The floors of the map within a ladder's reach of `at`, whatever their height.
+fn floors_about(grid: &Grid, at: Pos) -> Vec<Pos> {
+    let (east, north) = crate::map::grid::place_of(at[0], at[2]);
+    let span = (LADDER_REACH / CELL).ceil() as i32;
+    (-span..=span)
+        .flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn)))
+        .flat_map(|(e, n)| (0..grid.floors(e, n).len()).map(move |k| grid.position((e, n, k as u8))))
+        .filter(|p| flat_distance(*p, at) <= LADDER_REACH)
+        .collect()
+}
+
+/// Where one stands at the near end of the ladder at `at` that leads to `far`: by it, or, where it is sunk into the ground it stands on, on the floor above it nearest across. (The cliff ladder
+/// down from the Mountain Pass's trail has its foot four metres under the ledge it is climbed from: no way led by it, and the blue jay's quest beyond it was given up, 2026-12-27.)
+pub(super) fn foot(grid: &Grid, at: Pos, far: Pos) -> Pos {
+    let floors = floors_about(grid, at);
+    // (A floor of its own height that no way takes for its end is none of its: the top ladder of the cave under Wyrm's Rock stands three metres
+    // under its ledge, with a lower path of about its height farther off than a link reaches, and the whole cave had no way in, 2026-12-27.)
+    let far_off = |p: &Pos| ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
+    if floors.iter().any(|p| (p[1] - at[1]).abs() <= LADDER_RISE && far_off(p) <= LINK_REACH) {
+        return at;
+    }
+    let between = |p: &&Pos| p[1] > at[1] && p[1] < far[1] - LADDER_RISE;
+    floors.iter().filter(between).min_by(|a, b| flat_distance(**a, at).total_cmp(&flat_distance(**b, at))).copied().unwrap_or(at)
+}
+
 /// The floor the ladder `name`, standing at `at`, leads to. Where its name gives its height, the floor that far above
 /// (or below, for one hung from the top); else the nearest one above within reach, else the nearest one below. (The
 /// nearest above was a step of 1.7 m under the gallery a 4.5 m ladder leads to at Waukeen's Rest: the party climbed it
@@ -31,13 +56,7 @@ fn named_height(name: &str) -> Option<f64> {
 /// the template's together: the lobby's ladder in the Iron Throne, named without a height, stands sunk two metres under its own landing,
 /// which passed for its upper end, and nobody found a way down from the dock to the captives, 2026-12-16.)
 pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
-    let (east, north) = crate::map::grid::place_of(at[0], at[2]);
-    let span = (LADDER_REACH / CELL).ceil() as i32;
-    let floors: Vec<Pos> = (-span..=span)
-        .flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn)))
-        .flat_map(|(e, n)| (0..grid.floors(e, n).len()).map(move |k| grid.position((e, n, k as u8))))
-        .filter(|p| flat_distance(*p, at) <= LADDER_REACH)
-        .collect();
+    let floors = floors_about(grid, at);
     if let Some(height) = named_height(name) {
         // (Above before below, then the nearest in height, then across.)
         let off = |p: &Pos| ((p[1] - at[1]).abs() - height).abs();
@@ -98,9 +117,18 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
     CLIMBS.iter().any(|(_, foot, head)| flat_distance(at, *foot) <= CLIMB_NEAR || flat_distance(at, *head) <= CLIMB_NEAR)
 }
 
+/// Whether a jump to `landing` is one of [`LEAPS`] that is wider than the router's own go: whoever is strong enough for it makes it.
+pub(super) fn far_leap(level: &str, landing: Pos) -> bool {
+    LEAPS.iter().any(|(land, a, b)| *land == level && flat_distance(*a, *b) > crate::map::route::MAX_JUMP && [a, b].iter().any(|end| flat_distance(**end, landing) < 1.0))
+}
+
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 14] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 17] = [
+    // (Ramazith's Tower: from the bridge of its top floor onto the first of the floating furniture, the way down to the middle one. Read off the game's ground, 2026-12-27.)
+    ("CTY_Main_A", [4980.25, 0.0, 706.25], [4980.25, -1.7, 710.75]),
+    // (The djinni's jungle: from the end of its path down into the hollow with the chest and the portal out, 9 m across and 6 m down. Read off the game's ground, 2026-12-27.)
+    ("BGO_Main_A", [-1516.75, -2.9, -1509.25], [-1515.25, -9.2, -1518.75]),
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
     // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
@@ -134,6 +162,9 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 14] = [
     // (The rocks south of the corridor to the Blood of Lathander, from the first of its rooms round the second barrier of light into the next: three metres across. The crystal that feeds
     // the barrier is out of sight of the room's floor, and the party stood before it for a minute, 2026-12-25: "stuck in secret chamber fix it"; bg3.wiki, Secret Chamber: "climb them, then follow the path".)
     ("CRE_Main_A", [1121.75, 1.0, -796.75], [1118.75, 0.3, -796.75]),
+    // (The broken bridge of the Mountain Pass's trail, under the cliff ladder: a gap of three metres, beyond which the old road leads past the blue jay down to the monastery. The map's way ended
+    // before it, 2026-12-27.)
+    ("CRE_Main_A", [-65.75, 35.3, -54.25], [-65.75, 35.7, -51.25]),
     // (The broken stair down to the chessboard of the Wyrmway's trial of Strategy: a step two metres wide is gone from it. In no run had the party come to the board. Read off the game's
     // ground, 2026-12-26.)
     ("BGO_Main_A", [-863.25, 23.43, -990.75], [-860.75, 22.91, -990.75]),
@@ -142,7 +173,7 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 14] = [
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
 /// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
 /// who follow jump from wherever they stand). Nothing leads back up.
-pub(super) const DROPS: [(&str, Pos, Pos); 10] = [
+pub(super) const DROPS: [(&str, Pos, Pos); 11] = [
     // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
     // chasm and 2.6 m down. The party leaves it by the map.)
     ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
@@ -158,13 +189,15 @@ pub(super) const DROPS: [(&str, Pos, Pos); 10] = [
     ("WLD_Main_A", [-52.25, 6.86, -299.75], [-54.75, 1.86, -297.25]),
     // (And the way that needs no breach: from the south balcony of the tower's entrance hall onto a cap 2.5 m off and 3.1 m down, down its slope and through the first floor's open side
     // 2.9 m under it, where Omeluum's mushrooms grow, and off that floor's rim to the cap 9.2 m below, which hurts a little and joins the way above. Read off the game's ground and the
-    // wiki's "start from the southern balcony of the second floor", 2026-12-25.)
+    // wiki's "start from the southern balcony of the second floor", 2026-12-25. The last one landed half a metre from the wall under that rim, and the game refused it: two metres clear of it now, 2026-12-27.)
     ("WLD_Main_A", [-29.25, 31.98, -297.75], [-28.75, 28.86, -300.25]),
     ("WLD_Main_A", [-33.25, 24.46, -303.75], [-34.25, 21.61, -303.75]),
-    ("WLD_Main_A", [-34.25, 21.53, -304.25], [-35.75, 12.37, -304.25]),
+    ("WLD_Main_A", [-34.25, 21.53, -304.25], [-34.75, 12.3, -306.25]),
     // (The cellar under the barn at Waukeen's Rest: the walkway from its ladder ends over the lower floor, 4.3 m down, with the wardrobe before the Zhentarim's hideout at the far end of
     // that. No water there, only a drop deeper than the router plans: the party stood on the walkway and left again, 2026-12-27. The hideout's own ways lead out.)
     ("WLD_Main_A", [393.25, 23.65, -272.25], [393.25, 19.38, -270.75]),
+    // (Off the rim north of the Sussur tree into the hollow of the bibberbang, where Baelen stands: ten metres down, which hurts a little; no walk leads in. Read off the game's ground, 2026-12-27.)
+    ("WLD_Main_A", [-12.25, 34.67, -101.75], [-12.25, 24.4, -98.75]),
 ];
 
 /// How far short of its target a walked way ends before a short drop is looked for, and how far short one with a drop in it ends at the most, in metres.

@@ -8,7 +8,11 @@
 //! - what can be carried (a key, a ring, a note) is picked up;
 //! - a door, a button, a painting is used once, as the explorer does with a lever (what that leaves alone, this does too);
 //! - a mound is dug up ([`crate::play::story::explore::treasure`]);
-//! - a trap is [`super::traps`]' to make safe, a passage elsewhere the exploring's to take: told, and left to them.
+//! - a trap is gone up to and made safe by [`super::traps`];
+//! - a hatch, a tunnel, a door that leads elsewhere is gone through, where the party has not been behind it and comes back out again.
+//!
+//! ("for all the perception checks when character discovers ANYTHING, just interact with it", the user, 2026-12-27. Of 229 finds 131 were traps the party walked past, eight were
+//! ways left to an exploring that such a campaign does not do, and nineteen were out of reach by the time the objective could wait.)
 //!
 //! What belongs to somebody is only touched while nobody looks; where somebody does, it is come back to a while later, and left after a
 //! few times. Nobody stands about for it.
@@ -18,21 +22,31 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use super::{jars, lock, LOG};
+use super::{about, jars, lock, LOG};
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::explore::{off_limits, tinker, treasure};
-use crate::play::story::travel;
 use crate::play::story::walkthrough::Objective;
+use crate::play::story::{chart, travel};
 use crate::play::{Player, Step};
 
 /// How far from the host a find is walked to, in metres: flat, and up or down.
-const REACH: (f64, f64) = (40.0, 8.0);
+const REACH: (f64, f64) = (60.0, 12.0);
+/// How long a way leads through a passage noticed at the most, in metres, to where it sets the party down.
+const THROUGH: f64 = 90.0;
+/// How near where a passage sets one down the party has been to have been behind it.
+const BEEN: f64 = 9.0;
 /// How long the walk to one may take before it is left.
 const WALK: Duration = Duration::from_secs(60);
+/// How many times that the walk to one of the best pieces of equipment may take.
+const FARTHER: u32 = 5;
+/// How near a trapped container is gone up to for its trap to be made safe: as near as that, or as near as it gets within the other; and how long that is given.
+const BY_A_TRAP: (f64, f64, Duration) = (7.0, 9.0, Duration::from_secs(25));
 /// How long a find somebody looked at is left before it is come back to, and how many times.
 const LATER: (Duration, u32) = (Duration::from_secs(180), 3);
+/// How long a mound takes to be dug open.
+const DUG_UP: Duration = Duration::from_secs(6);
 /// How near the host stands to use one: as near as that, or as near as it gets within the other.
 const BY_IT: (f64, f64) = (2.5, 5.0);
 /// How many finds are kept in mind.
@@ -57,7 +71,9 @@ enum Kind {
     Mound,
     /// a trap: made safe by those who see to them
     Trap,
-    /// it leads elsewhere: the exploring's
+    /// a container with a trap on it: gone up to and made safe, then emptied
+    Trapped,
+    /// it leads elsewhere: gone through
     Way,
     /// nothing is to be done with it: gone, empty, or no more than a sight
     Nothing,
@@ -84,8 +100,8 @@ struct Look {
     usable: bool,
     /// whether it is a trap that is armed
     armed: bool,
-    /// whether it leads elsewhere
-    leads: bool,
+    /// where it leads, if elsewhere
+    leads: Option<String>,
     /// whether it belongs to somebody
     owned: bool,
 }
@@ -99,6 +115,8 @@ struct Find {
     since: Option<Instant>,
     /// until when it is left, and how many times it was
     left: Option<(Instant, u32)>,
+    /// whether it is one of the best pieces of equipment, gone for from far off (see `gear::prizes`)
+    prize: bool,
 }
 
 /// What is remembered of the finds.
@@ -111,6 +129,8 @@ pub(crate) struct Finds {
     /// the GUIDs of those done with, and when, in seconds of the calendar: kept across the bot's runs (the game tells them all again to each: the beam by the grove was
     /// walked back to and used a second time, 2026-12-23)
     pub(crate) seen_to: BTreeMap<String, u64>,
+    /// the level those not yet seen to were found in
+    level: String,
 }
 
 impl Finds {
@@ -131,21 +151,77 @@ impl Finds {
         if !self.known.insert(guid(what).to_string()) || self.seen_to.contains_key(guid(what)) {
             return false;
         }
-        self.open.push(Find { what: what.to_string(), since: None, left: None });
+        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: false });
         let over = self.open.len().saturating_sub(KEPT);
         self.open.drain(..over);
         true
     }
 
+    /// Takes in that `what` is about to be dug up: looked at once it is.
+    pub(crate) fn expect(&mut self, what: &str) {
+        if self.add(what) {
+            if let Some(find) = self.open.last_mut() {
+                find.left = Some((Instant::now() + DUG_UP, 0));
+            }
+        }
+    }
+
+    /// Has the party go for `what`, one of the best pieces of equipment (or what holds it), however far off it stands.
+    pub(crate) fn go_for(&mut self, what: &str) {
+        self.known.insert(guid(what).to_string());
+        self.open.retain(|f| f.what != what);
+        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: true });
+    }
+
+    /// The party is in `level`: what it was on its way to in another is let go of. (A skeleton's ring left behind in the well held up the search of the monastery for
+    /// fifteen seconds, and that was given up as one that stood still, 2026-12-27.)
+    pub(crate) fn arrived(&mut self, level: &str) {
+        if self.level != level {
+            self.level = level.to_string();
+            self.open.retain(|f| !f.prize);
+            self.open.iter_mut().for_each(|f| f.since = None);
+        }
+    }
+
+    /// Whether one of the best pieces of equipment is gone for now.
+    pub(crate) fn going_for(&self) -> bool {
+        self.open.iter().any(|f| f.prize)
+    }
+
+    /// Whether `what` is gone for as one of the best pieces of equipment.
+    fn is_prize(&self, what: &str) -> bool {
+        self.open.iter().any(|f| f.prize && f.what == what)
+    }
+
+    /// Whether `what`, a thing lying about, was seen to.
+    pub(crate) fn was_seen_to(&self, what: &str) -> bool {
+        self.seen_to.contains_key(guid(what))
+    }
+
+    /// The container `what` was opened by the party: what was laid in it is had.
+    pub(super) fn opened(&mut self, what: &str) {
+        self.seen_to.insert(format!("{OPENED}{}", guid(what)), now());
+    }
+
+    /// Whether the party has opened the container `what`.
+    pub(crate) fn was_opened(&self, what: &str) -> bool {
+        self.seen_to.contains_key(&format!("{OPENED}{}", guid(what)))
+    }
+
     /// `what` is done with.
     fn done(&mut self, what: &str) {
         self.open.retain(|f| f.what != what);
-        self.seen_to.insert(guid(what).to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+        self.seen_to.insert(guid(what).to_string(), now());
     }
 
     /// Leaves `what` for a while from `now`; false once it was left often enough, and is done with.
     fn put_off(&mut self, what: &str, now: Instant) -> bool {
         let Some(find) = self.open.iter_mut().find(|f| f.what == what) else { return false };
+        // (One of the best pieces is let go of at once, and gone for again from nearer by, or once whoever stands by it is gone.)
+        if find.prize {
+            self.open.retain(|f| f.what != what);
+            return false;
+        }
         let times = find.left.map_or(0, |(_, times)| times) + 1;
         if times >= LATER.1 {
             self.done(what);
@@ -164,6 +240,14 @@ impl Finds {
     }
 }
 
+/// What stands before the GUIDs of the containers opened, among those of what was seen to.
+const OPENED: &str = "opened:";
+
+/// The second of the calendar it is.
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// What `name` is, as the game speaks of it.
 fn kind(name: &str, look: &Look) -> Kind {
     let name = name.to_lowercase();
@@ -171,12 +255,14 @@ fn kind(name: &str, look: &Look) -> Kind {
     match look {
         // (A mound is known by what lies under it, whatever can be done with the dirt.)
         _ if look.at.is_none() || !look.staged || look.packed || has(&SCRIPTS) => Kind::Nothing,
+        _ if look.armed && look.container => Kind::Trapped,
         _ if look.armed || has(&TRAPS) => Kind::Trap,
         _ if treasure::is_mound(&name) => Kind::Mound,
-        _ if look.container && look.full => Kind::Holds,
+        // (One that is locked was opened by nobody yet, whatever the game says is in it.)
+        _ if look.container && (look.full || look.locked) => Kind::Holds,
         _ if look.container => Kind::Nothing,
         _ if look.carried => Kind::Carried,
-        _ if look.leads => Kind::Way,
+        _ if look.leads.is_some() => Kind::Way,
         _ if look.usable => Kind::Used,
         _ => Kind::Nothing,
     }
@@ -215,12 +301,12 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
             staged: yes(i, 0),
             packed: named(i, 1) || named(i, 2),
             container: yes(i, 3),
-            full: arg(i, 4, 1).and_then(Value::as_i64) == Some(0),
+            full: arg(i, 4, 1).and_then(Value::as_i64) == Some(0) || about::sealed(player, &things[i]),
             locked: yes(i, 5),
             carried: yes(i, 6),
             usable: yes(i, 7) && !yes(i, 8),
             armed: yes(i, 9),
-            leads: named(i, 10),
+            leads: named(i, 10).then(|| arg(i, 10, 1).and_then(Value::as_str).unwrap_or_default().to_string()),
             owned: named(i, 11),
         })
         .collect())
@@ -228,15 +314,20 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
 
 /// Sees to the nearest find not yet seen to, where the objective `o` can wait for it: the step, or None where there is nothing to do.
 pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    if let Some(level) = player.state.level.clone() {
+        player.story.loot.finds.arrived(&level);
+    }
     for (who, what) in std::mem::take(&mut player.state.finds) {
         if player.story.loot.finds.add(&what) {
             log_info!(LOG, "{who} has noticed {what}");
         }
     }
-    let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone);
+    let can_wait = !(o.held || o.stays || o.sleepless || o.alone);
     if !can_wait || player.travel.solo || player.story.loot.foraging() || player.story.loot.opening() {
         return Ok(None);
     }
+    // (The best of the equipment that stands about here, noticed or not, as one who has read of it goes for it.)
+    crate::play::story::gear::prizes::by_the_way(player, host)?;
     let due = player.story.loot.finds.due(Instant::now());
     if due.is_empty() {
         return Ok(None);
@@ -249,28 +340,34 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
     let mut near = Vec::new();
     for (what, look) in due.into_iter().zip(looks) {
         let kind = kind(&what, &look);
-        let Some(at) = look.at.filter(|_| !matches!(kind, Kind::Nothing | Kind::Trap | Kind::Way)) else {
-            log_info!(
-                LOG,
-                "{what}: {}",
-                if kind == Kind::Trap {
-                    "a trap: made safe where it stands in the way"
-                } else if kind == Kind::Way {
-                    "it leads elsewhere: the exploring's"
-                } else {
-                    "nothing to be had of it"
-                }
-            );
+        if kind == Kind::Trap {
+            log_info!(LOG, "{what}: a trap: gone up to and made safe");
+            player.story.loot.traps.notice(&what);
+            player.story.loot.finds.done(&what);
+            continue;
+        }
+        let Some(at) = look.at.filter(|_| kind != Kind::Nothing) else {
+            log_info!(LOG, "{what}: nothing to be had of it");
             player.story.loot.finds.done(&what);
             continue;
         };
-        if (kind == Kind::Used && tinker::let_be(&what)) || off_limits(player, &level, at) {
+        let prize = player.story.loot.finds.is_prize(&what);
+        if prize && off_limits(player, &level, at) {
+            player.story.loot.finds.put_off(&what, Instant::now());
+            continue;
+        }
+        if (matches!(kind, Kind::Used | Kind::Way) && tinker::others_business(player, &what)) || off_limits(player, &level, at) {
             log_info!(LOG, "{what}: let be (it is the walkthrough's, or stands where the party keeps out)");
             player.story.loot.finds.done(&what);
             continue;
         }
+        if let Some(why) = look.leads.as_deref().filter(|_| kind == Kind::Way).map(|to| not_through(player, host, &level, (&what, from), to)).transpose()?.flatten() {
+            log_info!(LOG, "{what}: not gone through: {why}");
+            player.story.loot.finds.done(&what);
+            continue;
+        }
         let far = flat_distance(at, from);
-        if far <= REACH.0 && (at[1] - from[1]).abs() <= REACH.1 {
+        if prize || far <= REACH.0 && (at[1] - from[1]).abs() <= REACH.1 {
             near.push((far, what, look, kind, at));
         }
     }
@@ -278,11 +375,30 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
     see_to(player, host, &level, (far, &what, &look, kind, at))
 }
 
+/// Why the party does not go through the passage `what` to `to`, where it does not: a hole made for the small, ground it has been on, or none it gets to and back from.
+fn not_through(player: &mut Player, host: &str, level: &str, (what, from): (&str, Pos), to: &str) -> Result<Option<&'static str>, BridgeError> {
+    if chart::a_hole(what) {
+        return Ok(Some("it is made for the small"));
+    }
+    let Some(beyond) = player.bridge.position(to)? else { return Ok(Some("where it leads is not told")) };
+    if player.story.explore.been_by(level, beyond, BEEN) {
+        return Ok(Some("the party has been where it leads"));
+    }
+    if off_limits(player, level, beyond) || super::guarded(player, host, to)? {
+        return Ok(Some("the party keeps out of there"));
+    }
+    if chart::way_there(player, host, from, beyond)?.is_none_or(|(short, long)| short > BY_IT.1 || long > THROUGH) || chart::comes_back(player, host, from, beyond)? != Some(true) {
+        return Ok(Some("no way there and back"));
+    }
+    Ok(None)
+}
+
 /// Walks to the find and does with it what its kind asks: the step, or None where it is left.
 fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, at): (f64, &str, &Look, Kind, Pos)) -> Result<Option<Step>, BridgeError> {
     let since = player.story.loot.finds.open.iter().find(|f| f.what == what).and_then(|f| f.since);
+    let prize = player.story.loot.finds.is_prize(what);
     let Some(since) = since else {
-        if super::guarded(player, host, what)? || !super::near_enough(player, host, what, false, false)? {
+        if super::guarded(player, host, what)? || kind != Kind::Way && !prize && !super::near_enough(player, host, what, false, false)? {
             log_info!(LOG, "{what} ({far:.0} m off): no short way to it, or somebody the party is no match for stands by it");
             player.story.loot.finds.put_off(what, Instant::now());
             return Ok(None);
@@ -293,7 +409,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         }
         return Ok(Some(Step::Acted(format!("{NAME}: turning to it"))));
     };
-    if since.elapsed() > WALK || travel::walk_up_stalled(player, host, what) {
+    if since.elapsed() > WALK * if prize { FARTHER } else { 1 } || (if prize { travel::walk_up_stalled(player, host, what) } else { travel::in_vain(player, host, what) }) {
         log_info!(LOG, "{what}: the party does not get to it: left");
         player.story.loot.finds.put_off(what, Instant::now());
         return Ok(None);
@@ -312,6 +428,38 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         }
         return Ok(step);
     }
+    // (Through it, all of them: the map's way to where it leads goes by it, and gathers the party first as before any passage.)
+    if let Some(beyond) = look.leads.as_deref().filter(|_| kind == Kind::Way) {
+        if travel::walk_up(player, host, beyond, BY_IT.0, BY_IT.1, NAME)? {
+            log_info!(LOG, "{NAME}: the party is through {what}");
+            player.story.loot.finds.done(what);
+            return Ok(None);
+        }
+        return Ok(Some(Step::Acted(format!("{NAME}: going through it"))));
+    }
+    // (Made safe by those who see to traps, from a few steps off; it is a container like any other then.)
+    if kind == Kind::Trapped {
+        // (Its trap was not to be undone: gone back to every ten seconds all the same, from wherever the party had come to, the beach was walked up and down for a minute and a half. "Help to
+        // remove the walking back and forth", the user, 2026-12-27.)
+        if player.story.loot.traps.is_let_be(what) {
+            log_info!(LOG, "{what}: the trap on it stays: let be");
+            player.story.loot.finds.done(what);
+            return Ok(None);
+        }
+        if !travel::walk_up(player, host, what, BY_A_TRAP.0, BY_A_TRAP.1, NAME)? {
+            return Ok(Some(Step::Acted(format!("{NAME}: walking up to a trapped one"))));
+        }
+        log_info!(LOG, "{what}: a trap is on it: made safe first");
+        player.story.loot.traps.notice(what);
+        if let Some(find) = player.story.loot.finds.open.iter_mut().find(|f| f.what == what) {
+            let times = find.left.map_or(0, |(_, times)| times) + 1;
+            (find.since, find.left) = (None, Some((Instant::now() + BY_A_TRAP.2 / 4, times)));
+            if times > 2 {
+                player.story.loot.finds.done(what);
+            }
+        }
+        return Ok(None);
+    }
     if !travel::walk_up(player, host, what, BY_IT.0, BY_IT.1, NAME)? {
         return Ok(Some(Step::Acted(format!("{NAME}: walking up to it"))));
     }
@@ -323,7 +471,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
     player.story.loot.finds.done(what);
     match kind {
         Kind::Holds => {
-            super::caches(player)?;
+            about::caches(player)?;
             player.story.loot.unearthed(what, at, look.locked);
             (player.story.loot.foraging, player.story.loot.nearest) = (Some((what.to_string(), Instant::now())), None);
             Ok(Some(Step::Acted(format!("{NAME}: opening it"))))
@@ -356,11 +504,12 @@ mod tests {
         let plank = Look { container: true, full: true, owned: true, ..standing() };
         assert_eq!(kind("S_LOW_DocksMiniboosters_LoosePlank_48c2156e", &plank), Kind::Holds);
         assert_eq!(kind("S_LOW_Sewers_StoneStash_000_475b82ec", &Look { full: false, ..plank.clone() }), Kind::Nothing, "emptied before");
+        assert_eq!(kind("S_FOR_MasterworkChest", &Look { full: false, locked: true, ..plank.clone() }), Kind::Holds, "locked, and opened by nobody yet");
         assert_eq!(kind("S_LOW_DevilsFee_Cellar_Bust_92e9d1a9", &Look { full: true, ..standing() }), Kind::Used, "a bust is no container");
         assert_eq!(kind("S_LOW_RustyKey", &Look { carried: true, ..standing() }), Kind::Carried);
-        assert_eq!(kind("S_LOW_Hole", &Look { leads: true, ..standing() }), Kind::Way);
+        assert_eq!(kind("S_LOW_Hole", &Look { leads: Some("S_LOW_Hole_Destination".into()), ..standing() }), Kind::Way);
         assert_eq!(kind("S_LOW_GasPit_01", &standing()), Kind::Trap, "never stepped up to and used");
-        assert_eq!(kind("S_LOW_Chest", &Look { armed: true, ..plank.clone() }), Kind::Trap);
+        assert_eq!(kind("S_LOW_Chest", &Look { armed: true, ..plank.clone() }), Kind::Trapped);
         assert_eq!(kind("Helper_InvisibleObject", &standing()), Kind::Nothing);
         assert_eq!(kind("S_LOW_LoosePlank", &Look { packed: true, ..plank.clone() }), Kind::Nothing, "somebody has it");
         assert_eq!(kind("S_LOW_LoosePlank", &Look { staged: false, ..plank }), Kind::Nothing);

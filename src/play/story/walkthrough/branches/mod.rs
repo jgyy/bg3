@@ -83,7 +83,7 @@ impl Leg {
             Leg::Main(names) => names.iter().filter_map(|name| at(name).and_then(|i| MAIN_LINE.get(i))).collect(),
             Leg::Grow(_, stretches) => {
                 let whole = stretches.iter().filter_map(|(from, to)| MAIN_LINE.get(at(from)?..=at(to)?)).flatten();
-                whole.filter(|o| !matches!(o.goal, Goal::Explore | Goal::Shop(_) | Goal::Camp(_) | Goal::Nights)).collect()
+                whole.filter(|o| !matches!(o.goal, Goal::Explore | Goal::Shop(_) | Goal::Prizes | Goal::Camp(_) | Goal::Nights)).collect()
             }
         }
     }

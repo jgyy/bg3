@@ -62,7 +62,10 @@ const REFUSING: [(&str, Pos); 6] = [
 ];
 /// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
 /// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
-const PROVEN: [(&str, Pos); 6] = [
+const PROVEN: [(&str, Pos); 8] = [
+    // (Both sides of the gap on the cliff round Wyrm's Rock's checkpoint: all four made it, one of them after three orders to where another stood, for which it was shut, 2026-12-27.)
+    ("BGO_Main_A", [31.25, 28.67, 47.25]),
+    ("BGO_Main_A", [28.25, 28.89, 50.75]),
     ("WLD_Main_A", [-289.9, 20.7, 588.5]),
     ("WLD_Main_A", [-292.25, 18.66, 590.25]),
     // (Up the ledges to the forest door of the passage under the grove, 1.6 m each: refused the host once, for good, and the party stood
@@ -257,7 +260,11 @@ pub(crate) fn passing(player: &mut Player, who: &str) -> Result<bool, BridgeErro
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-pub(super) const STORY_WAYS: [(&str, &str, &str); 12] = [
+pub(super) const STORY_WAYS: [(&str, &str, &str); 14] = [
+    // (Ramazith's Tower: the buttons "Below" and "Above" of its middle floor and its lowest, where the staff Markoheshkir and the Robe of the Weave are. Magic does it, not the files'
+    // way of a door, and in no run had the party come down there, 2026-12-27; bg3.wiki, Ramazith's Tower.)
+    (TOWER_BELOW, TOWER_BELOW, "S_RamazithTraps_Plaque_Above_83bc3728-debc-4828-b228-dbf274c3884c"),
+    (TOWER_ABOVE, TOWER_ABOVE, "S_RamazithTraps_Plaque_Below_78261f49-b6df-4f33-b775-3911388fbf38"),
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
     // (The cliff ladder down into the Festering Cove hangs fifteen metres from the Underdark's beach, its own spot at its
     // foot, under any ground: stood at where the cove's ladder out sets a comer down, at its head. No way led into the cove.)
@@ -272,12 +279,12 @@ pub(super) const STORY_WAYS: [(&str, &str, &str); 12] = [
     // (The shadow-cursed lands' cellars, whose doors carry no way in the level's file (their templates' own): the Last
     // Light Inn's cellar (the meenlocks' lair beyond its breakable wall: not by the vine ladder, whose landing no walk
     // leaves, the game's own walk then taking the party up it and back), the Mason's Guild's basement and the House of
-    // Healing's morgue (out to the lake shore), with fights the hunt had no walk to.)
+    // Healing's morgue (its way out), with fights the hunt had no walk to.)
     (HAVEN_CELLAR_DOOR, HAVEN_CELLAR_DOOR, HAVEN_CELLAR_STAIRS),
     (HAVEN_CELLAR_STAIRS, HAVEN_CELLAR_STAIRS, HAVEN_CELLAR_DOOR),
     (MASONS_HATCH, MASONS_HATCH, MASONS_LADDER),
     (MASONS_LADDER, MASONS_LADDER, MASONS_HATCH),
-    (MORGUE_OUT, MORGUE_OUT, MORGUE_IN),
+    (MORGUE_OUT, MORGUE_OUT, MORGUE_LANDING),
     ("S_SHA_TempleAccess_StairsDownstairs_3780fa8f-9257-4998-81c4-1b28c293b26e", TEMPLE_FOOT, TEMPLE_TOP),
     (
         "S_PLA_ZhentDungeon_LiftDown_2e18ea36-cf07-49df-a3f6-f98ec020e4af",
@@ -308,10 +315,10 @@ const HAG_TEAHOUSE_LANDING: &str = "S_HAG_HagLair_ToTeaHouse_96663c68-8d9b-4793-
 const HAVEN_CELLAR_DOOR: &str = "S_Door_HavenCellarEntry_0ab0a1e5-9a71-4038-94f9-6ad3f990a534";
 /// The stairs up out of the inn's cellar.
 const HAVEN_CELLAR_STAIRS: &str = "S_HAV_Cellar_StairsUp_8b46f537-047c-4909-b524-d934e796122c";
-/// Where the morgue's door out sets the party down, on the lake shore (used from there, it leads nowhere: the morgue is
-/// gone into through the House of Healing, by a passage of the level's own).
-const MORGUE_IN: &str = "S_Teleport_Lakeside_to_Morgue_61f0292a-176a-463b-ad5b-5328bbceee90";
-/// The morgue's door out (to the lake shore).
+/// Where the morgue's door out sets the party down, by the House of Healing (the trigger it leads to in the level's file, at [-256, 24, 12]; held to be the passage on the lake's shore,
+/// 130 m from there, which leads into the caves under the morgue and is one of the level's own).
+const MORGUE_LANDING: &str = "94d0074e-dc9f-49c8-bb49-1aef20b8a736";
+/// The morgue's door out.
 const MORGUE_OUT: &str = "S_Door_MorgueInterior_Teleport_a2f480f2-d02f-4c63-bb2f-906d04ee8223";
 /// The Mason's Guild's hatch down to its basement.
 const MASONS_HATCH: &str = "S_TWN_MasonsGuild_HatchToBasement_ccb81739-f582-406d-ae54-a4a46aab7030";
@@ -323,6 +330,11 @@ const TEMPLE_STAIRS_DOWN: &str = "S_GOB_TempleAccess_Stairs_79bd8cb0-c407-49f3-b
 const TEMPLE_TOP: &str = "S_GOB_TempleAccess_TriggerUpstairs_67b88035-5a5c-4303-bf67-daa9b04497e5";
 /// Where one stands at their foot.
 const TEMPLE_FOOT: &str = "S_SHA_TempleAccess_TriggerDownstairs_c00e302b-4c70-48a1-94c4-5b72619f0983";
+
+/// The button on the middle floor of Ramazith's Tower that sets the party down on its lowest, and the one there that takes it up again.
+pub(crate) const TOWER_BELOW: &str = "S_Ramazith_LeverTrap_Beyond_f5824998-4a17-42fd-8dcf-1748f565b258";
+/// (See [`TOWER_BELOW`].)
+pub(crate) const TOWER_ABOVE: &str = "S_Ramazith_LeverTrap_Beyond_002_c93dd308-94ce-4d39-afc8-e05423442690";
 
 /// Whether `item` is one of the story's own ways (see [`STORY_WAYS`]): a passage, never a door to open on a walk past it.
 pub(super) fn story_way(item: &str) -> bool {
@@ -347,7 +359,7 @@ pub(super) fn aimed_through(player: &Player, target: &str, from: Pos, to: Pos) -
 
 /// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]), or a helper nobody sees
 /// ([`UNSEEN`]).
-fn a_hole(door: &str) -> bool {
+pub(crate) fn a_hole(door: &str) -> bool {
     HOLES.iter().any(|w| door.contains(w)) || door.contains(UNSEEN)
 }
 
@@ -395,7 +407,7 @@ const ABOUT_A_DOOR: f64 = 25.0;
 /// up, 2026-12-16. The engine walks the few steps from there itself. And the door from the Foundry's laboratory up to its ground floor
 /// has a walled-in strip of floor behind it, nearer than the room's: the one way out led over a crate by two jumps, the first was refused,
 /// and the party stood in the control centre, 2026-12-17.)
-fn used_from_landings(grid: &Grid, links: &[Link]) -> Vec<Link> {
+pub(super) fn used_from_landings(grid: &Grid, links: &[Link]) -> Vec<Link> {
     let near = |a: Pos, b: Pos| flat_distance(a, b) < PAIRED;
     let mut out = Vec::new();
     for link in links {
@@ -403,7 +415,10 @@ fn used_from_landings(grid: &Grid, links: &[Link]) -> Vec<Link> {
         let elsewhere = |at: Pos| own.is_none_or(|own| (own[1] - at[1]).abs() > SUNK || !joined_within(grid, own, at, ABOUT_A_DOOR));
         let back = links.iter().filter(|back| back.item != link.item && near(back.low, link.high) && near(back.high, link.low));
         let stood = back.map(|back| back.high).filter(|at| (at[1] - link.low[1]).abs() < 2.0 * SUNK && elsewhere(*at));
-        out.extend(stood.min_by(|a, b| flat_distance(*a, link.low).total_cmp(&flat_distance(*b, link.low))).map(|low| Link { low, ..link.clone() }));
+        let stood = stood.min_by(|a, b| flat_distance(*a, link.low).total_cmp(&flat_distance(*b, link.low)));
+        // (Or, with no way back beside it, from the room before it.)
+        let stood = stood.or_else(|| crate::map::falls::beside_a_patch(grid, grid.nearest(link.low, LINK_REACH)?, link.low).map(|node| grid.position(node)));
+        out.extend(stood.map(|low| Link { low, ..link.clone() }));
     }
     out
 }

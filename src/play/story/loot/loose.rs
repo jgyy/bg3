@@ -56,6 +56,9 @@ struct Sweep {
 /// What names of things say they are kept whatever they are worth.
 // (A night orchid is one of the achievement "To Bloom in Darkest Night": Shadowheart is given it in a camp talk.)
 const KEPT: [&str; 8] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune", "TadpolePowerJar", "NightOrchid"];
+/// What names of trinkets hold (crockery, tools, empty bottles), and the least one is worth, in gold, to a party that plays for its quests. (Five demijohns, flasks and a drum of five coins each,
+/// on the stairs up to Isobel's fight, took twenty seconds, and the selling of them more, 2026-12-27.)
+const TRINKETS: ([&str; 4], i64) = (["CONS_Drink", "LOOT_", "TOOL_", "JNK_"], 20);
 /// What names of books say they tell of the world and of nothing the party needs, and what those among them say that are read for more. (Three of them on the way to the tollhouse's fight
 /// took a quarter of a minute, 2026-12-26.)
 const LORE: (&str, [&str; 3]) = ("BOOK_GEN_", ["Recipe", "Alchem", "Extract"]);
@@ -150,6 +153,11 @@ fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool 
     }
 }
 
+/// Whether a thing of this name and worth is a trinket not worth its pick-up: see [`TRINKETS`].
+fn trinket(name: &str, worth: i64) -> bool {
+    worth < TRINKETS.1 && TRINKETS.0.iter().any(|w| name.contains(w)) && !KEPT.iter().any(|w| name.contains(w))
+}
+
 /// The answer's argument `at`, when the query succeeded.
 fn arg(answer: Option<&Value>, at: usize) -> Option<&Value> {
     answer.filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")))
@@ -212,7 +220,8 @@ fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<
         // (Where everything is touched, whatever can be carried and sold is. Not what is worth nothing: a book of the laboratory's was walked back to over 271 m, 2026-12-24.)
         let kept = wanted(n, int(1), int(2), int(3) == 1, weight)
             || (everything && int(1) >= LITTLE_WORTH && !super::books::readable(n) && !n.contains("Lab_Book") && !never(n) && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
-        if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
+        let trifle = player.story.lead.quests && int(2) == 0 && int(3) != 1 && trinket(n, int(1));
+        if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept || trifle {
             continue;
         }
         if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
@@ -296,8 +305,12 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         })
         .min_by(by_distance);
     let on_the_way = |at: Pos| anywhere || flat_distance(at, here) <= super::AT_HAND || super::super::chart::passes_by(player, here, at, super::AT_HAND);
-    let nearest =
-        all.iter().filter(|(n, at, _)| !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= far && on_the_way(*at)).min_by(by_distance);
+    let nearest = all
+        .iter()
+        .filter(|(n, at, supply)| {
+            (*supply == 0 || food_reach > 0.0) && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= far && on_the_way(*at)
+        })
+        .min_by(by_distance);
     let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
     let food_wanted = short_of_food && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
     let done = |player: &mut Player, thing: String| {
@@ -322,6 +335,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     // (Not through a closed door: the walk to it goes by the map, and the door is opened on the way.)
     if d <= REACH && !travel::behind_a_door(player, host, &thing)? {
         log_info!(LOG, "{host} picks up {thing}");
+        player.travel.got_something();
         player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
         player.story.gear.check = true;
         done(player, thing);
@@ -373,6 +387,8 @@ mod tests {
     #[test]
     fn food_keys_and_what_is_worth_something_are_picked_up() {
         assert!(wanted("S_CONS_Food_Cheese", 0, 4, false, 0.5), "food for the camp");
+        assert!(trinket("CONS_Drink_DemiJohn_B_000_69fbaf8e", 5) && trinket("TOOL_GEN_Music_Drum_Big_A_000_6309f675", 5) && !trinket("LOOT_GEN_Dining_Plate_Silver_Rich_I_000_5e0314d4", 30));
+        assert!(!trinket("CONS_Potion_Healing_A_Greater_002_b8ebc194", 5) && !trinket("LOOT_Rune_000_1", 1) && !trinket("LOOT_GEN_Gold_000_1", 1));
         assert!(!wanted("S_DEN_SilvanusIdol_a841", 500, 0, false, 1.0), "never the grove's idol");
         assert!(!wanted("S_UND_SussurFlower_001_bc63faa4-22d4-4103-a37f-302a95ce563c", 500, 0, false, 0.1), "nor a bloom that lets nobody cast");
         assert!(!wanted("S_CRE_BloodOfLathander_e26f0c19-6185-43a7-b7f7-7155b936c59c", 900, 0, true, 2.0), "nor the monastery's mace");

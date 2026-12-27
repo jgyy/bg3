@@ -13,6 +13,7 @@ pub(super) mod gale;
 pub(super) mod hammer;
 pub(crate) mod hope;
 pub(crate) mod saving;
+pub(super) mod spoils;
 
 /// Grand Duke Ulder Ravengard, Wyll's father.
 pub(crate) const RAVENGARD: &str = "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03";

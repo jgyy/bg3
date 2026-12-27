@@ -172,7 +172,7 @@ const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47
 /// The host is not in the Shadowfell (the flag is set once anyone of the party is: the host, left at the pool by its first use, called the three back for ever).
 const OUTSIDE: Done = Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Far(SHADOWFELL_EXIT, 450.0));
 /// One of the party has been in the Shadowfell.
-pub(super) const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
+pub(in crate::play::story::walkthrough) const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
 /// The Nightsong's fate is decided.
 const NIGHTSONG_FATE: &str = "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3";
 /// The Nightsong was killed for good.
@@ -260,6 +260,8 @@ const SELF_SAME: &str = "S_SHA_MentalTortureTrial_98811843-1086-4931-a3bd-3fef81
 const SELF_SAME_END: &str = "S_SHA_MentalTortureTrial_Goal_d2476415-7639-480e-b7da-7afa8c71e4b6";
 /// The Self-Same trial's gem.
 const SELF_SAME_GEM: &str = "S_SHA_TrialGem_001_3c29b3b3-65ec-4d47-b689-e5eca053602b";
+/// Killer's Sweetheart: a ring the double of whoever leads the party leaves on the floor as it falls.
+const SWEETHEART: &str = "~MAG_Critical_CriticalExecution_Ring";
 /// The statue of the Soft-Step trial.
 const SOFT_STEP: &str = "S_SHA_ObjectOfDarknessTrial_3892d0a6-24f4-402e-8b51-03ba8cfb4429";
 /// The Soft-Step trial's gem.
@@ -693,6 +695,13 @@ pub(super) const LINE_C: &[Objective] = &[
         unsaved: true,
         ..plain("face the doubles of the Self-Same trial", "SCL_Main_A", Goal::Use(SELF_SAME_END), Done::Either(&Done::There(SELF_SAME_GEM), &Done::On(TRIAL_PASSED, SELF_SAME)))
     },
+    // (No run before the fifth looked for it: it lies where the double fell, and is gone once the trial is left.)
+    Objective {
+        optional: true,
+        unsaved: true,
+        needs: Some(&Done::There(SELF_SAME_GEM)),
+        ..plain("pick up the ring a double of the Self-Same trial leaves", "SCL_Main_A", Goal::Take(SWEETHEART), Done::Either(&Done::Held(SWEETHEART), &Done::On(TRIAL_PASSED, SELF_SAME)))
+    },
     Objective { unsaved: true, ..plain("take the Self-Same trial's gem", "SCL_Main_A", Goal::Take(SELF_SAME_GEM), Done::On(TRIAL_PASSED, SELF_SAME)) },
     Objective { prefer: TRIAL_ANSWERS, ..plain("begin the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP), Done::Either(&Done::On(TRIAL_BEGUN, SOFT_STEP), &Done::On(TRIAL_PASSED, SOFT_STEP))) },
     // (The gem lies behind a locked door at the hall's far end. Its key lies by the hall's middle, in the light of a
@@ -839,7 +848,9 @@ pub(super) const LINE_C: &[Objective] = &[
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
     // (Last Light's wares are new by now, and the purse fuller.)
     Objective { optional: true, ..plain("buy from Last Light's traders once more", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders once more")) },
+    super::undone::mol::ASKED,
     grow!("grow to level 8 for the Shadowfell", "SCL_Main_A", 8),
+    trip::DOWN_BY_THE_MAP,
     trip::DOWN_AGAIN,
     Objective {
         needs: Some(&grown!("grow to level 8 for the Shadowfell", 8)),
@@ -904,6 +915,7 @@ pub(super) const LINE_C: &[Objective] = &[
         ..plain("hear He Who Was out", "SCL_Main_A", Goal::Talk(HE_WHO_WAS), Done::Either(&Done::Flag(RAVEN_ASKED), &Done::Flag(RAVEN_DONE)))
     },
     Objective { optional: true, ..plain("take the Harpers' ledger from The Waning Moon", "SCL_Main_A", Goal::Take(RAVEN_LEDGER), Done::Either(&Done::Held(RAVEN_LEDGER), &Done::Flag(RAVEN_DONE))) },
+    super::undone::brewer::DRINKS,
     Objective {
         optional: true,
         prefer: &["here - take it", "here, take it", "sees justice", "witness her", "stab yourself", "start stabbing", "stop. you've done enough", "done enough"],
@@ -956,6 +968,7 @@ pub(super) mod descent;
 pub(super) mod moonrise;
 pub(super) mod prison;
 pub(super) mod side;
+pub(super) mod sweep;
 pub(super) mod trip;
 pub(crate) use prison::chance_lost as jailed_chance_lost;
 pub(crate) use prison::{captives_owed, hall_taken, is_of_the_jailbreak};

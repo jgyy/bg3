@@ -41,6 +41,12 @@ pub enum Goal {
     Play(&'static [Game]),
     /// have whoever of the party can step through the mists do so over a gap nobody walks round, and find the waypoint beyond it
     Vanish(&'static Gap),
+    /// have whoever of the party carries a thing throw it to a spot (see [`super::strikes::gap::throw`]): the thing, the spot's trigger, and where they stand to throw
+    Throw(&'static str, &'static str, crate::bridge::osi::Pos),
+    /// have whoever of the party has the surest hand take a thing out of somebody's pocket (see [`super::pocket`]): whose, and the thing
+    Pocket(&'static str, &'static str),
+    /// open a container and take all it holds, whoever goes for it alone and unseen or not (see [`super::loot::empty_out`])
+    Empty(&'static str),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
     Hunt,
     /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
@@ -68,6 +74,8 @@ pub enum Goal {
     /// go round these traders (a round of `trade::shops`) and buy what the party lacks and wishes for (see `trade::tour`); given up
     /// when the round is over
     Shop(&'static [&'static str]),
+    /// go for the best of the land's equipment that is not had yet (see `gear::prizes`), the nearest first; given up when there is none left a walk leads to
+    Prizes,
 }
 
 /// A wall that stands open for a moment once lightning has struck what opens it (see [`super::strikes`]).
@@ -108,9 +116,9 @@ pub struct Move {
 /// A gap with a waypoint beyond it (see [`super::strikes`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gap {
-    /// the waypoint's shrine
+    /// the waypoint's shrine, or what is picked up beyond it
     pub shrine: &'static str,
-    /// the waypoint's name on the map
+    /// the waypoint's name on the map (empty: no shrine stands there, and what does is picked up)
     pub waypoint: &'static str,
     /// the spot the party gathers at before it, and the one who crosses does so from where there is no `stone`
     pub from: crate::bridge::osi::Pos,
@@ -453,6 +461,7 @@ pub(crate) mod interlude;
 pub mod progress;
 mod quests;
 pub(super) mod tadpoles;
+mod undone;
 pub(crate) use tadpoles::{call_awaited, missed};
 mod waypoints;
 pub(crate) use waypoints::BARRED;
@@ -495,7 +504,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 102] = [
+const PARTS: [&[Objective]; 123] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -526,14 +535,20 @@ const PARTS: [&[Objective]; 102] = [
     act1::side::hidden::deep::REPORT,
     act1::after::C2,
     waypoints::WILD,
+    undone::trip::RESCUE,
+    undone::best::WILDS,
     act1::EXIT_A,
+    undone::nest::ASKED,
     act1::side::lathander::MONASTERY,
+    undone::nest::THANKS,
     act1::CRECHE_IN,
     act1::side::creche::LINE,
     act1::side::lathander::LINE,
     act1::CRECHE_EGG,
     act1::side::inquisitor::LINE,
     act1::side::creche::SPECIMENS,
+    undone::best::MONASTERY,
+    undone::nest::LATE,
     act1::EXIT_B,
     tadpoles::ACT2,
     act2::trip::LINE,
@@ -544,6 +559,8 @@ const PARTS: [&[Objective]; 102] = [
     act2::LINE_B,
     act2::prison::LINE,
     act2::prison::STORMED,
+    undone::best::SHADOWS,
+    undone::trip::JOURNEY,
     act2::LINE_C,
     act2::moonrise::AFTER,
     act2::descent::LINE_D,
@@ -552,9 +569,13 @@ const PARTS: [&[Objective]; 102] = [
     act2::descent::LINE_E,
     act2::side::FORGE,
     curse::LINE,
+    act2::sweep::REITHWIN,
+    act2::moonrise::WITH_GALE,
+    act2::sweep::MOONRISE,
     waypoints::SHADOWS,
     act2::EXIT,
     interlude::LINE,
+    city::wheel::JUNGLED,
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
     tadpoles::WINDMILL,
@@ -564,18 +585,23 @@ const PARTS: [&[Objective]; 102] = [
     act3::LINE,
     // (The first thing done in the Lower City: Karlach asked for it on the first night there, 2026-12-24, with ten Banites next in the line.)
     urge::TOWN,
+    city::wheel::LINE,
     city::rivington::LINE,
+    undone::best::RIVINGTON,
     act3::ACROSS,
     act3::ELFSONG,
     tadpoles::LINE,
     act3::SHOPS_ON,
     allies::errands::CITY,
     allies::errands::CARRION_LINE,
+    undone::artist::LINE,
     act3::TRIBUNAL,
     // (She hangs a few steps from where Sarevok fell: at the line's end the party came back for her over the whole city.)
     city::valeria::LINE,
     act3::SEWERS,
+    undone::city::HEADLINE,
     quests::HIGH_HARPER,
+    undone::city::GOLD,
     quests::BUSKING,
     act3::LAST,
     quests::HEART,
@@ -583,14 +609,18 @@ const PARTS: [&[Objective]; 102] = [
     waypoints::CITY,
     tadpoles::IRON,
     act3::THRONE,
+    undone::city::THANKS,
     allies::DUKE,
     allies::TOWER,
+    allies::spoils::LINE,
     allies::florrick::LINE,
     allies::foundry::LINE,
     // (Before the cellars, the House of Hope and the rest: Ansur is an achievement, "Crash Landing", and those come first (the user, 2026-12-22).)
     city::wyrmway::LINE,
     city::wyrmway::CHOICE,
     allies::cellars::LINE,
+    undone::hag::LINE,
+    undone::best::CITY,
     allies::hope::LINE,
     allies::hammer::SEWERS,
     allies::gale::LINE,
@@ -657,7 +687,7 @@ pub(crate) fn needed(item: &str) -> bool {
     MAIN_LINE.iter().chain(branches::steps()).any(|o| {
         looked_for(&o.done, item)
             || match o.goal {
-                Goal::Take(t) | Goal::Use(t) | Goal::UseOnce(t) => same(t, item),
+                Goal::Take(t) | Goal::Use(t) | Goal::UseOnce(t) | Goal::Throw(t, ..) | Goal::Pocket(_, t) => same(t, item),
                 Goal::Socket(_, things, _) => things.iter().any(|t| same(t, item)),
                 _ => false,
             }
@@ -736,9 +766,9 @@ mod tests {
         ] {
             assert!(at(paid) < explored, "{paid}");
         }
-        // (At the twelfth level none of it is walked for its experience: the story and the achievements are what is left.)
+        // (At the twelfth level nobody is hunted for the experience; its ground is walked in full whatever the level.)
         for roamed in MAIN_LINE.iter().filter(|o| o.level == "CTY_Main_A" && matches!(o.goal, Goal::Explore | Goal::Hunt) && !matches!(o.done, Done::Level(_) | Done::PartyLevel(_))) {
-            assert!(matches!(roamed.done, Done::Either(&Done::Level(12) | &Done::PartyLevel(_), _)), "{}", roamed.name);
+            assert_eq!(matches!(roamed.done, Done::Either(&Done::Level(12) | &Done::PartyLevel(_), _)), roamed.goal == Goal::Hunt, "{}", roamed.name);
         }
         let coins = at("play in the streets for a hundred coins");
         assert!(coins > at("ask Minsc along") && coins < explored, "the bard has the place of none who is needed");
@@ -780,12 +810,15 @@ mod tests {
                 | Goal::Ride(t, _)
                 | Goal::Socket(t, ..)
                 | Goal::Vanish(&Gap { shrine: t, .. })
+                | Goal::Throw(_, t, _)
+                | Goal::Pocket(t, _)
+                | Goal::Empty(t)
                 | Goal::Camp(t) => t,
                 Goal::UseEach(items) | Goal::Shock(&Struck { things: items, .. }) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Forge | Goal::Lay(_) | Goal::Busk | Goal::Play(_) => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Prizes | Goal::Forge | Goal::Lay(_) | Goal::Busk | Goal::Play(_) => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

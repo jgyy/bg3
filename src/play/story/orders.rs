@@ -245,7 +245,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
     // (And gone into together: the host met Orpheus's royal guard alone, two of the party 43 m behind it on another rock.)
     if o.rested && !player.travel.solo && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
         if let Some(at) = target(&o.goal) {
-            if player.bridge.distance(who, at)?.is_some_and(|d| d <= DOOR) {
+            // (A body to be searched is no fight: eighteen seconds for one who could not come, before the agitator's of the docks, 2026-12-27.)
+            if player.bridge.distance(who, at)?.is_some_and(|d| d <= DOOR) && !player.bridge.is("IsDead", at)? {
                 if let Some(step) = travel::muster(player, who, o.name)? {
                     return Ok(step);
                 }
@@ -345,6 +346,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // had the party walk out of it, 2026-12-25.)
                 player.asked = Some(Instant::now());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
+                // (What a mound hides is emptied once it is dug up: the chest by the monastery's ferry was dug up and left, 2026-12-27.)
+                if let Some(under) = super::explore::treasure::under(item) {
+                    player.story.loot.finds.expect(under);
+                }
                 // (Up out of the hag's lair by its own portal, the party was held to have been led back from the one down: the only way in was left out of the ways, 2026-12-27.)
                 super::travel::ladder::called_off(player, who);
                 used(player, o);
@@ -368,6 +373,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(step);
             }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
+            let mut speaker = who.to_string();
             // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
             // right up.)
             if d <= TALK_RANGE {
@@ -387,12 +393,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     player.save()?;
                     return Ok(Step::Acted("saved before a roll".into()));
                 }
-                // (An animal is spoken to with the tongue of animals where the host can come by it: a spell it knows, a
-                // potion it carries. The walkthrough's talks are the host's own.)
-                if crate::play::talkers::animal(player, npc)? {
-                    if let crate::play::talkers::Ready::First(step) = crate::play::talkers::ready_for_animal(player, &[who.to_string()])? {
-                        return Ok(step);
-                    }
+                // (An animal is spoken to with the tongue of animals, by whoever of the party has it or can come by it.)
+                match super::talk::to_an_animal(player, o, who, npc)? {
+                    super::talk::Tongue::Step(step) => return Ok(step),
+                    super::talk::Tongue::Of(one) => speaker = one,
+                    super::talk::Tongue::NoAnimal => {}
                 }
             }
             if travel::walk_up(player, who, npc, TALK_NEAR, TALK_RANGE, o.name)? {
@@ -417,7 +422,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
                 player.story.talks = (o.name, times);
                 player.story.asked_to_talk = Some(Instant::now());
-                player.bridge.talk(npc, who)?;
+                // (The game shows a conversation only to the one in it: that one is selected, as a player clicks its portrait.)
+                if !same(&speaker, who) {
+                    log_info!(LOG, "{}: {speaker}, who speaks with animals, does the talking", o.name);
+                    player.bridge.control(&speaker)?;
+                }
+                player.bridge.talk(npc, &speaker)?;
             }
         }
         // (Beside it already: the going to camp is [`camp_here`]'s, once the party is together.)
@@ -538,21 +548,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             let made = super::loot::jars::made_of(player, item)?;
             let item = made.as_deref().unwrap_or(item);
             let holder = super::loot::jars::holder(player, item)?;
-            // (A shadow that watches the item is waited out: the party seen by it is sent back to the start of its walk.)
             // (The Soft-Step key is saved for before it is walked to: a game lost on the way (a graphics crash) would lose it.)
             if item.starts_with(SOFT_STEP_KEY_PREFIX) && player.story.saved_for != Some(o.name) {
                 player.story.saved_for = Some(o.name);
                 log_info!(LOG, "{}: saving the game before the key is walked to", o.name);
                 player.save()?;
-            }
-            // (Waited for at most SHADOW_PATIENCE: a shadow that stays by the item stays for good, and the party goes on hidden.)
-            let patient = player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > SHADOW_PATIENCE);
-            if holder.is_none() && !patient {
-                if let Some(at) = player.bridge.position(item)? {
-                    if super::chart::shadow_near(player, at)? {
-                        return Ok(waiting_for_it(player, o, "a shadow watches it"));
-                    }
-                }
             }
             match holder {
                 Some(holder) if player.bridge.in_party(&holder)? => return Ok(waiting_for_it(player, o, "the party has it")),
@@ -629,7 +629,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // (A land gone over: the game's areas not set foot in, and no more. The first time over it the ground comes first, its places in the order of the shortest walk
             // through them: that sets foot in its areas one after another, and each gone to first was a march over the land and back again for all that lay between, three hundred
             // and eighty metres to the owlbear's cave as the first of them, "a lot of back and forth fix it", the user, 2026-12-23. What areas the ground leaves come last.)
-            let gone_over = !explore::focus::only(o.name) && (super::levels::capped(player)? || super::walkthrough::progress::gone_over(player, o.level));
+            let gone_over = !explore::focus::only(o.name) && super::walkthrough::progress::gone_over(player, o.level);
             let ground = !gone_over && !player.story.explore.visits.under_way();
             if ground {
                 if let Some(step) = explore::order(player, who, o.name)? {
@@ -647,6 +647,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 let (seen, all, unreached) = player.story.explore.coverage(o.level).unwrap_or_default();
                 log_info!(LOG, "{}: all of it seen that a walk leads to ({seen} of its {all} spots; {unreached} no walk got to)", o.name);
+            }
+            player.story.give_up(o.name);
+        }
+        Goal::Prizes => {
+            if let Some(step) = super::gear::prizes::farm(player, who, o.name)? {
+                return Ok(step);
             }
             player.story.give_up(o.name);
         }
@@ -668,6 +674,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Shock(struck) => return shock(player, who, o, struck),
         Goal::Play(games) => return super::strikes::board::play(player, who, o, games),
         Goal::Vanish(gap) => return super::strikes::gap::vanish(player, who, o, gap),
+        Goal::Pocket(owner, thing) => return super::pocket::pick(player, who, o, owner, thing),
+        Goal::Empty(container) => return super::loot::empty_out(player, who, container, o.name),
+        Goal::Throw(thing, at, stand) => return super::strikes::gap::throw(player, o, thing, at, stand),
         Goal::Cast(spell, obj) => {
             if travel::walk_up(player, who, obj, super::strikes::cast_from(spell), super::strikes::cast_from(spell), o.name)? {
                 return cast_on(player, o, spell, obj);
@@ -812,7 +821,7 @@ pub(super) fn patience(o: &Objective) -> Duration {
     match o.goal {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
         Goal::Shop(_) if o.name == "stock up for the brain" => STOCK_TIME,
-        Goal::Hunt | Goal::Shop(_) => HUNT_TIME,
+        Goal::Hunt | Goal::Shop(_) | Goal::Prizes => HUNT_TIME,
         Goal::Explore | Goal::Busk | Goal::Forge => EXPLORE_TIME,
         Goal::Nights if urge::her_night(o) => NIGHTS_TIME * HER_NIGHTS,
         Goal::Nights => NIGHTS_TIME,
@@ -942,8 +951,6 @@ const SPARE_PATIENCE: Duration = Duration::from_secs(3);
 /// How long a socket waits for the gems it lacks before the objective is given up (a moment for a gem just taken to be
 /// told of: the one in a pocket not reached held the party five minutes at the altar, over and over).
 const SOCKET_SHORT_FOR: Duration = Duration::from_secs(30);
-/// How long a take waits for a shadow to pass the item before going on hidden.
-const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 
 /// The step while the item to take cannot be had: a wait, and once it has lasted [`TAKE_PATIENCE`], the objective given up.
 pub(crate) fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {

@@ -60,10 +60,12 @@ const BRAIN_EATEN: &str = "WYR_Windmill_State_AteMindflayerBrain_cc9adfb3-9456-4
 const FLOPHOUSE_LADDER: &str = "S_TOOL_Ladder_Flophouse_d7b1fe58-d5f2-4337-8f1e-5e95a75526fb";
 /// A height between the flophouse's second floor (46.9 m) and its top floor (50.9 m, the wardrobe's and the den's).
 const TOP_FLOOR: f64 = 50.0;
+/// How high its roof begins, in metres. (Taken for the top floor's ground, the roof had the party leap at the room under it, again and again, for forty seconds, 2026-12-27.)
+const ROOF: f64 = 51.4;
 /// The host stands on the flophouse's top floor, by the wardrobe. (The level's ground holds that floor, with the ladder's landing joined
 /// to the wardrobe's room; walked to from the floor under it, the map's way ended under the wardrobe, on a bed's top four metres below
 /// it, and the host stood there a quarter of a minute, the den never come to, 2026-12-21: "characters not moving fix it".)
-const ON_TOP_FLOOR: Done = Done::Both(&Done::Above(TOP_FLOOR), &Done::Near(DEN_WARDROBE, 16.0));
+const ON_TOP_FLOOR: Done = Done::Both(&Done::Both(&Done::Above(TOP_FLOOR), &Done::Below(ROOF)), &Done::Near(DEN_WARDROBE, 16.0));
 /// The wardrobe before the murderers' den in the flophouse: locked; unlocked, it lets whoever uses it into the den (the bloodied flower
 /// key in the party's packs fits it).
 const DEN_WARDROBE: &str = "S_WYR_Flophouse_SecretWardrobe_9da01dcb-0501-4125-9855-ce69ecc86df3";

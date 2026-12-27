@@ -341,6 +341,15 @@ fn fetches_her(player: &mut Player, host: &str, o: &Objective) -> Result<bool, B
     Ok(!player.bridge.in_party(KARLACH)? && !player.bridge.is("IsDead", KARLACH)? && !upkeep::lingering(player, host)?)
 }
 
+/// Whether `who` walks with the party for a step of the walkthrough alone, one of the usual four waiting in camp meanwhile: the party's level is not theirs. (Gale, two levels behind, was
+/// fetched for Balthazar's circle: the party was held to be of his level, a sweep of the prison left at the ninth was taken up again before the circle, and he was sent back for it, the
+/// errand undone and two visits to the camp made for nothing, 2026-12-27.)
+pub(crate) fn fetched_for_a_step(player: &Player, who: &str) -> bool {
+    let Some(host) = player.story.host() else { return false };
+    let asked_for = |o: &&Objective| o.with.iter().any(|with| same(with, who));
+    !same(host, who) && !walking_with(host, player.story.lead).iter().any(|usual| same(usual, who)) && MAIN_LINE.iter().any(|o| asked_for(&o))
+}
+
 /// Whether somebody of `party` who does not walk with `host` otherwise is needed by one of the next few objectives after `o` that ask
 /// for anybody: they stay till then. (Astarion was left in camp for Gale between two locks of his, and fetched again for the second, a
 /// journey to camp and back each time, 2026-12-17.)

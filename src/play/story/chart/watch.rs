@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::SAME_FLOOR;
+use super::{LIT_NEAR, SAME_FLOOR};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
@@ -78,6 +78,15 @@ pub(super) fn watched(watchers: &[Watcher], grid: &Grid, from: Pos, to: Pos, ber
     watchers.iter().any(|w| [to, halfway].iter().any(|p| w.sees(grid, *p) || (flat_distance(w.at, *p) <= berth && in_sight(w.at, *p))))
 }
 
+/// Whether one who hides steps out of the dark into the light between `from` and `to`, `lit` being the lit spots about: only there does it matter who looks. (In the dark a shadow of the
+/// Soft-Step trial passed a metre from Astarion and saw nothing, who had stood for minutes before a button in the dark until no shadow was within 14 m of it, 2026-12-27; and one in the
+/// light already is no better off standing.)
+pub(super) fn into_the_light(lit: &[Pos], from: Pos, to: Pos) -> bool {
+    let bright = |p: Pos| lit.iter().any(|s| flat_distance(*s, p) <= LIT_NEAR);
+    let along = |k: u32| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * f64::from(k) / 8.0);
+    !bright(from) && (1..=8).any(|k| bright(along(k)))
+}
+
 /// The lit spots of the ground between two positions, a metre apart, at the first one's height (the game tells of
 /// each spot how well it hides who stands there: in the clear, nothing does).
 pub(super) fn lit(player: &Player, from: Pos, to: Pos) -> Result<Vec<Pos>, BridgeError> {
@@ -106,4 +115,17 @@ pub fn watchers(player: &Player, names: &[&str]) -> Result<Vec<Watcher>, BridgeE
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_step_out_of_the_dark_is_looked_at() {
+        let lit = [[4.0, 0.0, 0.0], [5.0, 0.0, 0.0], [6.0, 0.0, 0.0]];
+        assert!(into_the_light(&lit, [0.0, 0.0, 0.0], [6.0, 0.0, 0.0]), "from the dark into the light");
+        assert!(!into_the_light(&lit, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]), "in the dark all along");
+        assert!(!into_the_light(&lit, [5.0, 0.0, 0.0], [0.0, 0.0, 0.0]), "out of the light at once");
+    }
 }

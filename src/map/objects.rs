@@ -205,6 +205,59 @@ pub struct Object {
     pub lock: Option<Class>,
     /// how hard it is to disarm, when it says so
     pub trap: Option<Class>,
+    /// whether the level's makers laid a treasure in it, which the game rolls only once it is opened: until then it is empty, as the game tells it
+    pub treasure: bool,
+}
+
+/// What the names of the treasures nobody opens a chest for hold: food, bottles, clothes, books and tools. (Twenty sacks of a farm by the Last Light Inn, rotten carrots in every one, were opened one
+/// after the other for half a minute, 2026-12-27.)
+const JUNK: [&str; 39] = [
+    "Empty",
+    "Junk",
+    "Spoiled",
+    "Rotten",
+    "Book",
+    "Water",
+    "Tools",
+    "Torches",
+    "Bottles",
+    "Supplies",
+    "SupplyContainer",
+    "Food",
+    "Vegetable",
+    "Fruit",
+    "Meat",
+    "Cheese",
+    "Fish",
+    "Alcohol",
+    "Kitchen",
+    "Clothes",
+    "Skeleton",
+    "Vase",
+    "Meager",
+    "Pocket",
+    "Scribing",
+    "Writing",
+    "Candle",
+    "Incense",
+    "Apple",
+    "Bone",
+    "BulrapSack",
+    "GEN_Barrel",
+    "GEN_Crate",
+    "GEN_Toy",
+    "Foundry_Crate",
+    "Village_Container_Generic",
+    "Herbs",
+    "Mushrooms",
+    "Farm",
+];
+/// What the names of those opened all the same hold, whatever else is in the name.
+const NOT_JUNK: [&str; 6] = ["Reward", "Treasure", "Chest", "Stash", "Apprentice", "Silver"];
+
+/// Whether a treasure of this name is worth a chest's opening.
+fn worth_opening(table: &str) -> bool {
+    !table.is_empty() && (NOT_JUNK.iter().any(|worth| table.contains(worth)) || !JUNK.iter().any(|junk| table.contains(junk)))
 }
 
 /// What a lock's word says when no item carries it: the lock is picked, worked by a device, or the story's.
@@ -355,12 +408,17 @@ pub(crate) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
     Ok(found)
 }
 
+/// The ids of the places sub-levels are set in, of a level's `LevelTemplates/_merged.lsf` file.
+pub fn places(bytes: &[u8]) -> Result<Vec<String>, String> {
+    Ok(nodes(bytes, &["MapKey"])?.iter().filter(|n| n.kind == "GameObjects").filter_map(|n| n.text("MapKey")).filter(|id| id.len() == 36).collect())
+}
+
 /// The sizes an object's use may ask for that nobody of the party is.
 const TOO_SMALL: [&str; 2] = ["WEIGHT_TINY", "WEIGHT_SMALL"];
 
 /// The objects of an `_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
-    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key", "Conditions", "LockDifficultyClassID", "DisarmDifficultyClassID"])?;
+    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key", "Conditions", "LockDifficultyClassID", "DisarmDifficultyClassID", "Object"])?;
     // (The node a node lies in, when it is of the kind asked for.)
     let up = |n: &Raw, kind: &str| usize::try_from(n.parent).ok().filter(|&p| found.get(p).is_some_and(|p| p.kind == kind));
     // Where each object that leads elsewhere sets its user down: its use actions' `Attributes` of a teleport.
@@ -379,6 +437,8 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
             leads.entry(object).or_insert(target);
         }
     }
+    let worth = |n: &Raw| n.kind == "InventoryItem" && n.text("Object").is_some_and(|table| worth_opening(&table));
+    let laid: std::collections::HashSet<usize> = found.iter().filter(|n| worth(n)).filter_map(|n| up(n, "InventoryList")).filter_map(|list| up(&found[list], "GameObjects")).collect();
     Ok(found
         .iter()
         .enumerate()
@@ -387,7 +447,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
             let key = n.text("Key").filter(|key| !key.is_empty() && !NO_KEY.iter().any(|none| key.eq_ignore_ascii_case(none)));
             let class = |of: &str| n.value(of).and_then(classes::read);
             let (lock, trap) = (class("LockDifficultyClassID"), class("DisarmDifficultyClassID"));
-            Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned(), key, lock, trap })
+            Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned(), key, lock, trap, treasure: laid.contains(&i) })
         })
         .collect())
 }
@@ -408,6 +468,32 @@ pub(crate) mod tests {
         ]);
         let keys: Vec<Option<String>> = parse(&bytes).unwrap().into_iter().map(|o| o.key).collect();
         assert_eq!(keys, vec![Some("CHA_MetalDoor".to_string()), None]);
+    }
+
+    #[test]
+    fn a_chest_with_a_treasure_laid_in_it_is_known_before_it_is_opened() {
+        let (guild, mug, crate_) = ("32495d2a-f93b-44e0-bac7-69927d48258d", "a8e40469-0efa-4077-b125-47058511202e", "691bc533-4696-4df1-aaca-55fe647b8678");
+        let bytes = lsf(&[
+            ("GameObjects", -1, vec![("Name", 23, string("S_TWN_MasonsGuild_TreasureChest_Main")), ("MapKey", 22, string(guild))]),
+            ("InventoryList", 0, vec![]),
+            ("InventoryItem", 1, vec![("Object", 22, string("SCL_MasonGuild_Chest"))]),
+            ("GameObjects", -1, vec![("Name", 23, string("CONT_Crate")), ("MapKey", 22, string(crate_))]),
+            ("InventoryList", 3, vec![]),
+            ("InventoryItem", 4, vec![("Object", 22, string("Supplies_Spoiled"))]),
+            ("GameObjects", -1, vec![("Name", 23, string("OBJ_Mug")), ("MapKey", 22, string(mug))]),
+        ]);
+        let laid: Vec<bool> = parse(&bytes).unwrap().into_iter().map(|o| o.treasure).collect();
+        assert_eq!(laid, vec![true, false, false]);
+    }
+
+    #[test]
+    fn food_and_rags_are_no_treasure_and_a_reward_is_whatever_it_is_called() {
+        for junk in ["SCL_Supplies_Crates", "Supply_Alcohol", "Clothes_Poor_Random_Supply", "SCL_Bad_Farm_Supplies", "Gold_Meager", "GEN_Book_History", ""] {
+            assert!(!worth_opening(junk), "{junk}");
+        }
+        for good in ["Exploration_Major", "Gold_Stash_Wealthy", "FOR_Spiders_ApprenticeSkeleton", "SCL_MasonGuild_Chest", "Supply_Scrolls", "LOW_OmeluumSupplies_Reward"] {
+            assert!(worth_opening(good), "{good}");
+        }
     }
 
     #[test]

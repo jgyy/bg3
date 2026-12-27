@@ -302,7 +302,7 @@ fn choose(player: &mut Player, host: &str) -> Result<Step, BridgeError> {
 
 /// Walks the host up to the audience, the bard at its heels, then has it play.
 fn walk(player: &mut Player, host: &str, to: &str, since: Instant) -> Result<Step, BridgeError> {
-    if since.elapsed() > WALKS.0 || travel::walk_up_stalled(player, host, to) {
+    if since.elapsed() > WALKS.0 || travel::in_vain(player, host, to) {
         log_info!(LOG, "no way up to {to}: another audience");
         let busk = &mut player.story.upkeep.busk;
         busk.heard.insert(to.to_string(), Instant::now());

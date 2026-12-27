@@ -129,7 +129,8 @@ fn moved_up(line: Vec<(usize, &'static Objective)>) -> Vec<(usize, &'static Obje
     let before_it = |name: &str| line.iter().take_while(|(_, o)| o.name != CAMP_AHEAD).any(|(_, o)| o.name == name);
     // (Zevlor's reward stands among them, and builds on the druid who is freed in the camp.)
     let builds_later = |name: &str| AFTER.iter().any(|(step, before)| *step == name && !named(before) && !before_it(before));
-    let ahead: Vec<&str> = line.iter().map(|(_, o)| *o).filter(|o| has_a_place(o) && !matches!(o.goal, Goal::Shop(_)) && named(o.name) && !builds_later(o.name)).map(|o| o.name).collect();
+    let ahead: Vec<&str> =
+        line.iter().map(|(_, o)| *o).filter(|o| has_a_place(o) && !matches!(o.goal, Goal::Shop(_) | Goal::Prizes) && named(o.name) && !builds_later(o.name)).map(|o| o.name).collect();
     let camp = line.iter().position(|(_, o)| o.name == CAMP_AHEAD).unwrap_or(line.len());
     let (moved, mut rest): (Vec<_>, Vec<_>) = line.into_iter().enumerate().partition(|(at, (_, o))| *at > camp && ahead.contains(&o.name));
     let at = rest.iter().position(|(at, _)| *at == camp).unwrap_or(rest.len());
@@ -400,10 +401,15 @@ pub(in crate::play::story::walkthrough) fn nearest(
     let placed: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
     let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
     let spots: Vec<(Pos, f64)> = placed.iter().map(|(o, at)| (*at, reach(o))).chain(onward.map(|at| (at, then.map_or(chart::THERE, reach)))).collect();
-    let walks = match here {
+    let mut walks = match here {
         Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default(),
         None => Vec::new(),
     };
+    if let Some(from) = here.filter(|_| !walks.is_empty() && walks.iter().all(Option::is_none)) {
+        if chart::unpen(player, from) {
+            walks = chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default();
+        }
+    }
     let off = |at: Pos| here.map_or(f64::MAX, |here| flat_distance(here, at));
     // (What goes on here with the step just done is not left for later, though no walk leads there yet: the healer Nettie was still on her way to open her library's door when the
     // party left for the next quest, 235 m off, to come back a quarter of an hour later, 2026-12-24.)
@@ -440,6 +446,9 @@ pub(in crate::play::story::walkthrough) fn nearest(
     // (The lake is crossed once, with this shore done: fifty metres off, the raft was the second stop of a round whose others all lay behind it, 2026-12-25.)
     if reached.iter().any(|(o, ..)| o.name != OVER_THE_LAKE) {
         reached.retain(|(o, ..)| o.name != OVER_THE_LAKE);
+    }
+    if player.story.lead.quests && player.story.lead.level < FIGHTS_FIRST.0 && reached.iter().any(|(o, ..)| FIGHTS_FIRST.1.contains(&o.name)) {
+        reached.retain(|(o, ..)| FIGHTS_FIRST.1.contains(&o.name));
     }
     reached.truncate(STOPS);
     let stops: Vec<(f64, Pos)> = reached.iter().map(|(_, walk, at)| (*walk, *at)).collect();
@@ -486,6 +495,27 @@ fn none_led(player: &Player, host: &str, here: Option<Pos>) -> Option<(Instant, 
     let holds = if player.state.in_camp(host) { NONE_LED.1 } else { NONE_LED.0 };
     player.story.explore.nearness.none_led.filter(|(at, spot, _)| at.elapsed() < holds && here.is_some_and(|here| flat_distance(here, *spot) <= NONE_LED.2))
 }
+
+/// The level till which the Lower City's fights go before its errands, and those a party of the level before it can win: the sahuagin on the beach (some 1,400 points), the ambush in the park, the
+/// spirits about Oskar, the hag's spy among the survivors, the mob about Volo, and Mystic Carrion raised again. ("getting close to level 11 faster farm the exp thanks" and, 2,400 points short of
+/// the twelfth, "so close gogo fast farm it", the user, 2026-12-27.)
+const FIGHTS_FIRST: (i64, [&str; 12]) = (
+    12,
+    [
+        "break the jar with Carrion's heart",
+        "lay Mystic Carrion to rest for good",
+        "show the pass before the Counting House's vaults",
+        "beat the guards of the Counting House's vaults",
+        "face the sahuagin on the Strand's beach",
+        "walk into the Bhaalists' ambush in Bloomridge Park",
+        "look for Oskar at Lady Jannath's estate",
+        "quell what has hold of Oskar",
+        "meet the hag's survivors at Old Garlow's Place",
+        "break the doll that hexes Mayrina",
+        "strike down the hag's spy",
+        "free Volo from the mob at the docks",
+    ],
+);
 
 /// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth the seven hundred and fifty points the
 /// party lacked for the sixth level while it went the round of the Underdark's errands. ("so close to level 6 fast earn exp", the user, 2026-12-25.)
@@ -671,7 +701,7 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
             && gathers(player, o)
             && !urge::goes_by(player, o)
             && !o.passage
-            && !matches!(o.goal, Goal::Shop(_))
+            && !matches!(o.goal, Goal::Shop(_) | Goal::Prizes)
             && !TAKEN_BY.contains(&o.name)
     };
     let steps: Vec<&'static Objective> =

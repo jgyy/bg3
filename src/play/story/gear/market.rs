@@ -1,23 +1,16 @@
 //! What of a trader's wares would serve one of the party better than what it wears or holds, and is worth its gold.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use super::{
-    armours_known, foresee_slots, gifts_known, int, modifier, numbers, same, stat_names, text, theirs, walkthrough, weapons_known, wearable_by_name, worth_to, BODY, GIFT_ARMOUR, HANDS, HOST_FIRST,
-    MAIN_HAND, RANGED_HAND, SHIELD_HAND, WORN,
-};
+use super::wardrobe::Wardrobe;
+use super::{int, numbers, same, stat_names, walkthrough, wearable_by_name, HOST_FIRST};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::combat::tactics::caster;
 use crate::play::trade::wishes;
 use crate::play::Player;
 
-/// The slot of body armour, as the game numbers it.
-const BODY_SLOT: i64 = 1;
-/// How much a point of armour class counts beside a point of a blow.
-const CLASS: f64 = 2.0;
 /// The least a thing has to bring, over what is worn in its place, to be bought.
 const LEAST: f64 = 1.5;
 /// How much gold a point is paid with at the most, at the least...
@@ -62,59 +55,21 @@ pub(in crate::play) fn best(player: &mut Player, host: &str, wares: &[(&str, i64
         .collect();
     let items: Vec<String> = open.iter().map(|(_, item, _)| item.clone()).collect();
     let (stats, slots, wearable) = (stat_names(player, &items)?, numbers(player, "GetEquipmentSlotForItem", &items)?, numbers(player, "IsEquipable", &items)?);
-    let (weapons, gifts, armours) = (weapons_known(player), gifts_known(player), armours_known(player));
-    let (members, land) = (super::bare::dressed(player)?, player.state.level.clone().unwrap_or_default());
-    foresee_slots(player, &members)?;
+    let (wardrobe, land) = (Wardrobe::read(player)?, player.state.level.clone().unwrap_or_default());
     let mut found: Vec<(f64, f64, Option<&'static str>, Buy)> = Vec::new();
-    for member in &members {
-        let casts = caster(member);
-        let brings = |stat: &str| worth_to(&gifts, stat, member, &members);
-        let worn = |name: &str| -> Result<Option<String>, BridgeError> {
-            let Some(item) = text(player, "GetEquippedItem", &[json!(member), json!(name), Value::Null], 2)? else { return Ok(None) };
-            Ok(Some(stat_names(player, std::slice::from_ref(&item))?.pop().flatten().unwrap_or_default()))
-        };
-        // What each place brings as it is now.
-        let mut now: HashMap<i64, f64> = HashMap::new();
-        for (slot, names) in WORN {
-            let mut least = f64::MAX;
-            for name in names {
-                least = least.min(worn(name)?.map_or(0.0, |stat| brings(&stat)));
-            }
-            now.insert(slot, least);
-        }
-        let (struck_with, shield) = (worn(HANDS.0)?, worn(HANDS.2)?);
-        let dexterity = modifier(player, member, "Dexterity")?;
-        let able = (modifier(player, member, "Strength")?, dexterity);
-        let free = shield.is_none();
-        for (slot, held, free) in [(MAIN_HAND, struck_with.clone(), free), (RANGED_HAND, worn(HANDS.1)?, true)] {
-            now.insert(slot, held.and_then(|stat| weapons.get(&stat).and_then(|w| w.of(&stat, &gifts, &members).serves_to(member, able, free))).unwrap_or(0.0));
-        }
-        // (A shield for the arm of one who casts from the back with a weapon for one hand, as it is worn: see `wear`.)
-        if casts && struck_with.is_none_or(|stat| weapons.get(&stat).is_some_and(|w| !w.two_handed)) {
-            now.insert(SHIELD_HAND, shield.map_or(0.0, |stat| brings(&stat)));
-        }
-        let barbarian = int(player, "HasPassive", &[json!(member), json!("UnarmouredDefence_Barbarian"), Value::Null], 2)? == Some(1);
-        let unarmoured = if barbarian { modifier(player, member, "Constitution")?.max(0) } else { 0 };
-        let dressed_in = |stat: &str| armours.get(stat).map(|a| a.worn(dexterity, unarmoured) as f64 + GIFT_ARMOUR * brings(stat));
-        now.insert(BODY_SLOT, worn(BODY)?.and_then(|stat| dressed_in(&stat)).unwrap_or((10 + dexterity + unarmoured) as f64));
+    for (nth, member) in wardrobe.members().iter().enumerate() {
         for (k, (ware, _, worth)) in open.iter().enumerate() {
             let (Some(stat), Some(slot)) = (&stats[k], slots[k]) else { continue };
             let wish = wishes::wish(stat).filter(|w| same(w.who, member));
             let keep = reserve(wish.map(|w| w.rank), kept);
             // (Nor is anything bought for its numbers for a place that something wished for by name is to fill.)
-            if !theirs(stat, member, &members) || (first && keep > 0) || worth + keep > gold || (wish.is_none() && wishes::spoken_for(&land, member, slot)) {
+            if (first && keep > 0) || worth + keep > gold || (wish.is_none() && wishes::spoken_for(&land, member, slot)) {
                 continue;
             }
-            let Some(before) = now.get(&slot).filter(|_| wearable[k] == Some(1) && !dressed.contains(&(member.clone(), slot))) else { continue };
-            let after = match slot {
-                MAIN_HAND | RANGED_HAND => {
-                    weapons.get(stat).filter(|w| w.ranged == (slot == RANGED_HAND)).and_then(|w| w.of(stat, &gifts, &members).serves_to(member, able, free || slot == RANGED_HAND))
-                }
-                BODY_SLOT => dressed_in(stat),
-                _ => Some(brings(stat)),
-            };
-            let Some(after) = after else { continue };
-            let gain = (after - before) * if slot == BODY_SLOT { CLASS } else { 1.0 };
+            if wearable[k] != Some(1) || dressed.contains(&(member.clone(), slot)) {
+                continue;
+            }
+            let Some(gain) = wardrobe.gain(nth, stat, slot) else { continue };
             let left = match wish {
                 Some(w) => (gain >= LEAST_WISHED).then(|| WISHED * f64::from(4 - w.rank.min(3)) + gain),
                 None => bargain(gain, *worth, gold).map(|left| left * if same(member, host) { HOST_FIRST } else { 1.0 }),

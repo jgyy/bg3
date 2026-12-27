@@ -102,6 +102,16 @@ pub fn stranded(player: &Player, name: &str) -> bool {
     player.travel.purpose == name && player.travel.stranded >= STRANDED
 }
 
+/// Where the walk for `name` is cut off by what may be the fires of the fight just won: the step, the ways found anew as they burn out, and nothing given up or gone round by the map for them.
+pub fn burns_out(player: &mut Player, name: &str) -> Option<Step> {
+    if !stranded(player, name) || !player.story.lava.doubted() {
+        return None;
+    }
+    log_info!(super::LOG, "{name}: no way on yet, with the fight's fires still burning: looked at afresh");
+    player.travel.forget_ways();
+    Some(Step::Waited(format!("{name}: the fight's fires burn out")))
+}
+
 /// Whether the walk for `name` is cut off still after the ways tried were forgotten and the ground looked at afresh:
 /// no more standing about makes a way of it. (Looked at afresh for another objective a moment ago, it needs no second look: five side
 /// matters no way led to had the party stand fifteen seconds for each, 2026-12-17.)

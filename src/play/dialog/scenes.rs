@@ -253,7 +253,14 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
         &["attack her", "leaving - now", "can't risk having you", "stare her down", "last thing you do"],
     ),
     // (Her night with Vlaakith in camp: standing up to the queen keeps her.)
-    ("Laezel_VlaakithVisit", &["stand your ground", "vlaakith's lies", "reject her", "denounce her", "vlaakith's mind"], &["kneel", "commander of dragons"]),
+    // (The night before the Emperor shows himself, and Lae'zel leads: a mood alone, no flag hangs on it, but it is the prince it means to free.)
+    ("INT_EmperorRevealed_WokenUpAtNight", &["do as voss asked"], &["duty to my queen", "dominate the world"]),
+    // (And as Lae'zel herself, the fifth campaign: the queen's truth looked for with the tadpole, and Orpheus not killed for her; so begins "The Prince of the Comet".)
+    (
+        "Laezel_VlaakithVisit",
+        &["i reject you, queen of lies", "i will not kill orpheus", "stand your ground", "vlaakith's lies", "reject her", "denounce her", "vlaakith's mind"],
+        &["kneel", "commander of dragons", "undying queen", "regain your trust"],
+    ),
     ("CAMP_VoloOperation", &["leave.", "stop", "no, thank"], &["do it", "carry on", "go ahead", "any means"]),
     // (The shadow child's game: "I've changed my mind. You're on your own." set his family on the party.)
     ("OliverShadow", &["you want to play? fine", "all right. let's begin", "know who you really are"], &["changed my mind", "don't have time", "we're done", "i'm finished", "lunge"]),

@@ -18,8 +18,8 @@ use crate::play::Player;
 const EVERY: Duration = Duration::from_secs(10);
 /// How far off a key is looked at over the ground, and how far above or below, in metres.
 const ABOUT: (f64, f64) = (25.0, 8.0);
-/// How long the way to a key taken along may be, in metres.
-const WAY: f64 = 40.0;
+/// How long the way to a key taken along may be, in metres. (It was forty: on the way to a fight the party turned round for one thirty metres back, 2026-12-27.)
+const WAY: f64 = 20.0;
 
 /// The keys of a level, each with what it opens there.
 #[derive(Debug, Clone, Default)]

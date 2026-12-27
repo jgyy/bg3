@@ -88,6 +88,10 @@ pub(super) fn look_for(player: &mut Player, who: &str, level: &str, from: Pos) -
             wanted.len(),
             starts.len() - 1
         );
+        let off: Vec<Tile> = wanted.iter().map(|(tile, _)| *tile).filter(|tile| walls.has(&tile.key)).collect();
+        if !off.is_empty() {
+            log_info!(LOG, "{level}: walled off: {}", super::report::clusters(&off));
+        }
         // (Set once: the level is looked at once a run.)
         let _ = found.set(walls);
     });

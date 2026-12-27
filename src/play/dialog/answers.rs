@@ -5,6 +5,8 @@ use super::Answer;
 
 /// How many times a wished-for answer is given to the same answers offered before it too is left.
 const WISHED_AGAIN: usize = 3;
+/// How many times the same answers come up before even one of those to be avoided is taken to get out of the talk.
+const ROUND_AND_ROUND: usize = 10;
 /// The skills an answer is checked with, as the game marks them.
 pub(super) const CHECKS: &[&str] = &["[persuasion]", "[deception]", "[insight]", "[intimidation]", "[performance]", "[history]", "[arcana]", "[religion]", "[nature]"];
 /// The classes an answer is kept for, as the game marks them: its check is the easier for it.
@@ -12,6 +14,8 @@ const CLASSES: &[&str] = &["[barbarian]", "[bard]", "[cleric]", "[druid]", "[fig
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
 const NEVER: &[&str] = &[
+    // (Looking into Shadowheart's mind at her prayer: a throw that two points of inspiration went on, and nothing but her good opinion to lose, 2026-12-27.)
+    "feel inside shadowheart's mind",
     // (Minthara, led out of Moonrise, asks at every door what is the matter: told to wait there, they stay behind among the towers' guards.)
     "i need you to wait here",
     // (Volo's eye operation: none of the words refused before are in its real answers, and it was let go ahead.)
@@ -328,6 +332,9 @@ pub(super) const SURRENDERS: &[&str] = &[
     "go quietly",
     "come along quietly",
     "serve my time",
+    // (Guards who search the party for what is another's find it: papers picked up in the Baldur's Mouth's cellar had the lead in a cell a second after "Allow inspection.", the save loaded and the
+    // cellar gone through twice, 2026-12-27: "characters kept looping fix it".)
+    "allow inspection",
 ];
 /// Answers that take up arms, beside those that begin with "attack".
 const TO_ARMS: &[&str] = &["attack]", "ready yourself for a fight", "ready yourself for battle", "draw your weapon", "resist arrest"];
@@ -351,9 +358,12 @@ fn blow(text: &str) -> bool {
 
 /// The answer to give where the same answers have come up again and again: a conversation that comes back to where it
 /// was after an answer would be given that answer for ever. A way out where one is offered, else the first not yet
-/// picked; None where the pick may stand (not yet repeated, or wished for and not repeated too often).
-pub(super) fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wished: bool) -> Option<usize> {
-    let never = |t: &String| SURRENDERS.iter().chain(NEVER).chain(PARTING).any(|n| t.to_lowercase().contains(n));
+/// picked; None where the pick may stand (not yet repeated, or wished for and not repeated too often). One of those to `avoid` is taken only
+/// where the talk has gone round for a long time indeed. (Three companions in a row had opened their minds to the Emperor's gift, in the same words on the
+/// same menu: for the fourth the bot took the next answer, and ate it, 2026-12-27.)
+pub(super) fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wished: bool, avoid: &[&str]) -> Option<usize> {
+    let shunned = |t: &str| picked.len() < ROUND_AND_ROUND && avoid.iter().any(|a| t.contains(&a.to_lowercase()));
+    let never = |t: &String| SURRENDERS.iter().chain(NEVER).chain(PARTING).any(|n| t.to_lowercase().contains(n)) || shunned(&t.to_lowercase());
     let times = picked.iter().filter(|i| **i == pick).count();
     if times == 0 || (wished && times < WISHED_AGAIN) || way_out(offered) == Some(pick) {
         return None;
@@ -680,13 +690,17 @@ mod tests {
     fn a_menu_that_comes_back_is_not_answered_the_same_again() {
         let smith = offered(&["1. Let me see your wares.", "2. That forge is holding on by a thread. Are you a smith?", "3. Leave."]);
         assert_ne!(choose(&smith, &[], &[]), Some(0), "no trade is opened from a talk");
-        assert_eq!(not_again(&smith, &[1], 1, false), Some(2), "picked before: the way out");
-        assert_eq!(not_again(&smith, &[], 1, false), None, "not yet picked: it stands");
-        assert_eq!(not_again(&smith, &[2], 2, false), None, "leaving may be done again");
-        assert_eq!(not_again(&smith, &[1], 1, true), None, "a wished answer is given again");
-        assert_eq!(not_again(&smith, &[1, 1, 1], 1, true), Some(2), "but not for ever");
+        assert_eq!(not_again(&smith, &[1], 1, false, &[]), Some(2), "picked before: the way out");
+        assert_eq!(not_again(&smith, &[], 1, false, &[]), None, "not yet picked: it stands");
+        assert_eq!(not_again(&smith, &[2], 2, false, &[]), None, "leaving may be done again");
+        assert_eq!(not_again(&smith, &[1], 1, true, &[]), None, "a wished answer is given again");
+        assert_eq!(not_again(&smith, &[1, 1, 1], 1, true, &[]), Some(2), "but not for ever");
         let stuck = offered(&["1. Tell me more.", "2. Tell me about the others."]);
-        assert_eq!(not_again(&stuck, &[0], 0, false), Some(1), "no way out: the next not yet picked");
+        assert_eq!(not_again(&stuck, &[0], 0, false, &[]), Some(1), "no way out: the next not yet picked");
+        let gift = offered(&["Open your mind to it.", "Eat the tadpole.", "Drop it on the ground and crush it.", "Put it away - out of sight, out of mind."]);
+        let avoid = ["eat the tadpole", "crush it", "put it away"];
+        assert_eq!(not_again(&gift, &[0, 0, 0], 0, true, &avoid), None, "the fourth companion opens their mind to it like the three before");
+        assert_eq!(not_again(&gift, &[0; ROUND_AND_ROUND], 0, true, &avoid), Some(1), "but no talk goes round for ever");
     }
 
     #[test]
@@ -706,6 +720,9 @@ mod tests {
     #[test]
     fn a_talk_with_nothing_left_but_jail_or_blows_is_a_dead_end() {
         assert!(dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Attack."]), &[]));
+        let search = offered(&["1. [WISDOM] I am a law-abiding citizen, and am free to go.", "2. Allow inspection.", "3. Attack."]);
+        assert!(!dead_end(&search, &[]), "the check is left");
+        assert_eq!(choose(&search, &[], &[]), Some(0));
         assert!(dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Offer a bribe. (490)", "3. Attack."]), &[]));
         assert!(!dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Try to talk your way out of it.", "3. Attack."]), &[]), "talking is left");
         assert!(!dead_end(&offered(&["1. Attack.", "2. Leave."]), &[]));

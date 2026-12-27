@@ -5,6 +5,11 @@
 
 use super::super::{plain, Done, Goal, Objective};
 
+/// One who buys fish on the beach under the Heapside Strand, in the middle of where the sahuagin come ashore.
+const FISH_CUSTOMER: &str = "S_LOW_BeachSahuagin_Civilian_FishCustomer_d861fb4a-f98c-416a-88a5-a07525b62554";
+/// The strongest of them.
+const SAHUAGIN_CHAMPION: &str = "S_LOW_BeachSahuagin_Sahuagin_Champion_01_36902e83-9823-418a-8481-8835e95d481c";
+
 /// The Elfsong's cook, whose cellar had the rats (he is called Reevor by his talk: LOW_Elfsong_Reevor).
 const ROVEER: &str = "S_LOW_Elfsong_Roveer_3e5b30c3-ae3a-48b6-9394-11adde54ad57";
 /// Set when he paid for the rats.
@@ -50,11 +55,14 @@ const CARRION_HEART: &str = "S_LOW_UNI_CarrionJar_Heart_13d8bafe-6614-4ae8-be27-
 /// Set when it is broken.
 const HEART_BROKEN: &str = "LOW_PhilgravesMansion_State_HeartIsDestroyed_fcf8164a-742d-4ef4-af61-3773d8891a44";
 /// The Torch of Revocation, in the gilded chest of the house on the strand (locked: live, 2026-12-21).
-const REVOCATION: &str = "S_UNI_LOW_TorchOfRevocation_a042774f-ae71-4d19-9554-ba90cf34d046";
+pub(in crate::play::story::walkthrough) const REVOCATION: &str = "S_UNI_LOW_TorchOfRevocation_a042774f-ae71-4d19-9554-ba90cf34d046";
 /// The gilded chest that holds it, at the mansion.
 const CLIENT_CHEST: &str = "S_LOW_PhilgravesMansion_ClientChest_ee7e8c08-5359-4cc2-932a-42edd01c4de6";
 /// In the Lower City, the cook's and the Emperor's: nothing here costs the camp anything.
 pub(in crate::play::story::walkthrough) const CITY: &[Objective] = &[
+    // (Act3b_LOW_SahuaginAttack.txt: seven of the tenth level come ashore as the first of the party sets foot on the beach under the Strand. Come upon by chance in the runs before, on the way to a
+    // waypoint, though it is the best paid fight of the city's streets, some 1,400 points, 2026-12-27.)
+    Objective { optional: true, rested: true, ..plain("face the sahuagin on the Strand's beach", "CTY_Main_A", Goal::Reach(FISH_CUSTOMER, 4.0), Done::Dead(SAHUAGIN_CHAMPION)) },
     // LOW_Elfsong_Reevor: the rats are dead already (RatsKilledGlobal); he was never spoken to. (Live: alive, in his kitchen.)
     Objective {
         optional: true,
@@ -135,6 +143,15 @@ pub(in crate::play::story::walkthrough) const CARRION_LINE: &[Objective] = &[
         // (Not while the jar is in him: the casts at it did nothing, live, 2026-12-21, "left it as it was".)
         needs: Some(&Done::Either(&Done::Flag(SEEN_HEART), &Done::Dead(THRUMBO))),
         ..plain("break the jar with Carrion's heart", "CTY_Main_A", Goal::Attack(CARRION_HEART), Done::Either(&Done::Flag(HEART_BROKEN), &Done::Flag(CARRION_DEAD)))
+    },
+    // (A long rest between his end and the jar's raises him in his hall, 2026-12-27.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(HEART_BROKEN)),
+        prefer: &["put you back in the grave"],
+        avoid: &["you've got a deal", "hand over", "necromancy of thay"],
+        focus: &[CARRION],
+        ..plain("lay Mystic Carrion to rest for good", "CTY_Main_A", Goal::Attack(CARRION), Done::Either(&Done::Flag(CARRION_DEAD), &Done::Dead(CARRION)))
     },
     // (Its lock is picked as any container's is: the order to take the torch out of a locked chest did nothing.)
     Objective { optional: true, ..plain("open Carrion's gilded chest", "CTY_Main_A", Goal::Use(CLIENT_CHEST), Done::Either(&Done::Held(REVOCATION), &Done::Opened(CLIENT_CHEST))) },

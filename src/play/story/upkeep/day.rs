@@ -42,7 +42,7 @@ struct DaySpell {
 }
 
 /// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
-const DAY_SPELLS: [DaySpell; 6] = [
+const DAY_SPELLS: [DaySpell; 7] = [
     // (A githyanki's knowledge of the astral plane, for nothing and till the next long rest: Persuasion, Deception, Intimidation and Performance are Lae'zel's trade for the day, who speaks for
     // the party with a Charisma of 8. "Improve chances", the user, 2026-12-27, of the rolls that bring the companions round to their tadpoles.)
     DaySpell { spell: "Shout_AstralKnowledge_Charisma", statuses: &["ASTRAL_KNOWLEDGE_CHARISMA"], slot: 0, aim: Aim::Oneself },
@@ -50,6 +50,8 @@ const DAY_SPELLS: [DaySpell; 6] = [
     // (Called up by things worn or held, once between long rests and for nothing: the cambion of an infernal rapier, a raven.)
     DaySpell { spell: "Target_ORI_Wyll_SummonCambion", statuses: &[], slot: 0, aim: Aim::Spot },
     DaySpell { spell: "Target_MAG_FindFamiliar_Raven", statuses: &[], slot: 0, aim: Aim::Spot },
+    // (An intellect devourer, which stays till it falls. Called up in the fight it took the whole of Lae'zel's first turn, three blows of 12, for a beast that strikes for 5, 2026-12-27.)
+    DaySpell { spell: "Target_ConjureIntellectDevour", statuses: &[], slot: 0, aim: Aim::Spot },
     DaySpell { spell: "Shout_Aid", statuses: &["AID_5", "AID_4", "AID_3", "AID"], slot: 4, aim: Aim::Oneself },
     DaySpell { spell: "Target_DeathWard", statuses: &["DEATH_WARD"], slot: 4, aim: Aim::One(GALE) },
 ];
@@ -105,6 +107,11 @@ fn bears(player: &Player, who: &str, statuses: &[&str]) -> Result<bool, BridgeEr
         }
     }
     Ok(false)
+}
+
+/// Whether `spell` calls up a helper for nothing that stays for the day: it is called before the fights, and takes nobody's blows in one.
+pub(crate) fn helper(spell: &str) -> bool {
+    DAY_SPELLS.iter().any(|day| day.spell == spell && day.slot == 0 && day.aim == Aim::Spot)
 }
 
 /// What a helper called for the day is written down under, until the next long rest.
@@ -235,5 +242,11 @@ mod tests {
         let at = |spell: &str| DAY_SPELLS.iter().position(|d| d.spell == spell);
         assert!(at("Target_PlanarAlly_Deva") < at("Shout_Aid"));
         assert!(DAY_SPELLS.iter().all(|d| (d.aim == Aim::Spot) == d.statuses.is_empty()), "what is called leaves no status to look for");
+    }
+
+    #[test]
+    fn what_comes_for_nothing_is_called_before_the_fights() {
+        assert!(helper("Target_ConjureIntellectDevour") && helper("Target_MAG_FindFamiliar_Raven"));
+        assert!(!helper("Target_PlanarAlly_Deva") && !helper("Target_ConjureElemental_Elemental_Fire") && !helper("Shout_AstralKnowledge_Charisma"), "a slot's helper is called where it is needed");
     }
 }

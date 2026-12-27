@@ -8,6 +8,7 @@ mod habit;
 mod known;
 mod listings;
 pub mod osi;
+mod renamed;
 mod taken;
 pub mod ui;
 mod walks;
@@ -189,6 +190,8 @@ pub struct Bridge {
     taken: taken::Taken,
     /// what the things of the level are (see [`known`])
     lasting: known::Lasting,
+    /// the things that go by other ids in the game than in its files (see [`renamed`])
+    renamed: renamed::Renamed,
 }
 
 /// Batches that took long: what they asked and how long they took.
@@ -251,6 +254,7 @@ impl Bridge {
             walks: walks::Walks::default(),
             taken: taken::Taken::default(),
             lasting: known::Lasting::default(),
+            renamed: renamed::Renamed::default(),
         }
     }
 
@@ -353,8 +357,9 @@ impl Bridge {
 
     /// A request answered with JSON; an error status becomes [`BridgeError::Refused`].
     fn json(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, BridgeError> {
-        let bytes = body.map(|b| b.to_string().into_bytes());
-        let (status, raw) = self.exchange(method, path, bytes.as_deref())?;
+        let bytes = body.map(|b| b.to_string().into_bytes()).map(|said| self.as_live(&said).unwrap_or(said));
+        let (status, mut raw) = self.exchange(method, path, bytes.as_deref())?;
+        self.as_filed(&mut raw);
         let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
         if status != 200 {
             let error = v.get("error").and_then(Value::as_str).unwrap_or("no message").to_string();

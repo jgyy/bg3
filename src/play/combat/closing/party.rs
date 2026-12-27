@@ -127,6 +127,10 @@ fn span(a: Pos, b: Pos) -> f64 {
     (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
+/// How far off the others are in another place altogether, in metres: nobody goes back to them out of a fight, nor is held by them. (Lae'zel, sent alone into the djinni's
+/// jungle, stepped through the mists "to the party" two kilometres off, and struck at no dinosaur a step away, for that "would leave the party", 2026-12-27.)
+const ELSEWHERE: f64 = 150.0;
+
 /// Those of the party on their feet, with the ground each gets to.
 fn fellows(player: &mut Player) -> Result<Vec<Fellow>, BridgeError> {
     let mut out = Vec::new();
@@ -175,6 +179,9 @@ pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: u
     }
     let (others, own): (Vec<Fellow>, Vec<Fellow>) = fellows(player)?.into_iter().partition(|f| !same(&f.name, who));
     let far = |spot: Pos, line: bool| from_the_party(others.iter().map(|f| if line { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
+    if far(from, true) >= ELSEWHERE {
+        return Ok(false);
+    }
     let line = loose || foes <= FEW.0 || far(from, false) >= PARTED;
     Ok(strayed(far(from, line), far(at, line), rope(foes, loose)))
 }
@@ -321,7 +328,9 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
         return Ok(false);
     }
-    let party = fellows(player)?;
+    let mut party = fellows(player)?;
+    let Some(here) = party.iter().find(|f| same(&f.name, who)).map(|f| f.at) else { return Ok(false) };
+    party.retain(|f| span(f.at, here) < ELSEWHERE);
     let Some(own) = party.iter().position(|f| same(&f.name, who)) else { return Ok(false) };
     let groups = groups(&party, foes.len());
     let able = |f: &Fellow| foes.iter().filter(|e| !e.asleep && e.hp > 0).map(|e| span(e.at, f.at)).fold(f64::INFINITY, f64::min);

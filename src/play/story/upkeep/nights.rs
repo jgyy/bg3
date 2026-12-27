@@ -3,10 +3,13 @@
 //! spell slots and hit points call for them, which may be hours of play away; for a night with a scene the story wants played before
 //! what comes next (Mizora's pact before the Iron Throne, whose duke she is to take) the party sleeps as soon as it is owed.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 use super::LOG;
 use crate::bridge::BridgeError;
+use crate::play::story::explore::areas::gate;
 use crate::play::story::walkthrough::progress::{done, flag_set};
 use crate::play::story::walkthrough::Objective;
 use crate::play::{Player, Step};
@@ -18,6 +21,11 @@ const CALM: Duration = Duration::from_secs(8);
 const WAKES_WITHIN: Duration = Duration::from_secs(4);
 /// The status the game puts on whoever sleeps the night.
 const ASLEEP: &str = "LONG_REST";
+
+/// How long the day's end, asked for, is given to begin before somebody is talked to first, and how long before the game is asked whether it lets the party rest at all.
+const BEGINS: (Duration, Duration) = (Duration::from_secs(14), Duration::from_secs(5));
+/// What the loads for a talk that never ended are counted under, and how many there are of them at the most.
+const ENDLESS_TALK: (&str, u32) = ("a talk that never ended", 5);
 
 /// A night's scene the story owes the party.
 pub(super) struct Night {
@@ -42,6 +50,38 @@ pub(super) const OWED: [Night; 1] = [
         played: "CAMP_MizorasPact_Event_PactScene_022d6a0a-15fe-09b2-2897-268d9a34a381",
     },
 ];
+
+/// The day's end was asked for at `asked`, and no night has begun: waited for a while. Where the game lets nobody rest though nobody talks and nobody fights, a talk broken off never ended for it:
+/// it makes no save then either, and only a load clears it. The newest save there is is loaded. (Gale was still at the dice with one guard of the circus as Lae'zel's answer to the
+/// other began the fight. "Long Rest is not available because someone is in dialogue", the game said after it, to seven lyings down in six minutes, with everybody in the camp talked to in
+/// between, 2026-12-27.)
+pub(super) fn not_begun(player: &mut Player, asked: Instant) -> Result<Option<Step>, BridgeError> {
+    if asked.elapsed() >= BEGINS.1 && !player.reload && !player.state.in_combat() && !player.state.in_dialog() && refused(player)? {
+        let loads = player.story.explore.visits.reloads.entry(ENDLESS_TALK.0.to_string()).or_insert(0);
+        *loads += 1;
+        if let Some((quick, number, _)) = gate::newest_save().filter(|_| *loads <= ENDLESS_TALK.1) {
+            log_warning!(LOG, "the game lets nobody rest, and nobody talks: a talk broken off never ended for it: loading the newest save ({} {number})", if quick { "quicksave" } else { "autosave" });
+            player.story.upkeep.day_ended = None;
+            player.load_numbered(quick, number);
+            return Ok(Some(Step::Acted("a talk that never ended is cured".into())));
+        }
+    }
+    Ok((asked.elapsed() < BEGINS.0).then(|| Step::Waited("the day is ending".into())))
+}
+
+/// Whether the game lets the party not rest now, with none of it talking or fighting.
+fn refused(player: &mut Player) -> Result<bool, BridgeError> {
+    let rests = player.bridge.query("CanAllPartiesLongRest", &[Value::Null])?.and_then(|a| a.first().and_then(Value::as_i64));
+    if rests != Some(0) {
+        return Ok(false);
+    }
+    for member in crate::play::story::party(player)? {
+        if player.bridge.is("IsSpeakerReserved", &member)? || player.bridge.is("IsInCombat", &member)? || player.bridge.is("IsDead", &member)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 /// The first night owed now: the scene not played yet, and all that it asks for in place.
 pub(super) fn owed(player: &mut Player, host: &str) -> Result<Option<&'static Night>, BridgeError> {
@@ -97,6 +137,12 @@ pub(super) fn cut_short(player: &mut Player, host: &str) -> Result<Option<Step>,
     log_warning!(LOG, "the night was called off halfway and the party sleeps where it stands, unable to move: loading the last save");
     (player.bad_saves, player.reload) = (0, true);
     Ok(Some(Step::Acted("the night cut short is taken back".into())))
+}
+
+/// Whether a short rest may be asked for before a hard fight: not again a moment after the last asking. (Asked for four hundred times in a row, for four minutes, by
+/// Lae'zel alone in the djinni's jungle, where the game gives none to a party that is parted, 2026-12-27.)
+pub(super) fn breather_due(player: &Player) -> bool {
+    !player.story.upkeep.breather || player.story.upkeep.last_rest.is_none_or(|t| t.elapsed() >= super::AFTER_A_BREATHER)
 }
 
 #[cfg(test)]

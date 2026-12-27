@@ -85,8 +85,6 @@ const LOST: [&str; 2] = [CAPTAIN_FIGHT, COUNTDOWN];
 const DISARMED: &str = "CRE_Lance_State_Disarmed_a17b9bbd-43e1-4ba2-8f88-a33ecdb07a96";
 /// Set once the Blood has been taken (Act1b_CRE_Lance.txt:376).
 const BLOOD_TAKEN: &str = "CRE_BloodOfLathander_Event_TakenBlood_baf03563-0160-4e9d-833b-92b42c1a7cb8";
-/// Set once the party has the crest (Act1b_CRE_Lance.txt:185, the journal's "DiscoveredGithCrest").
-const CREST_FOUND: &str = "CRE_BloodOfLathander_Event_DiscoveredCrest_ee0a2118-032a-43e7-bd5d-e4b98552a081";
 /// Set once the party has come out of the traps' corridor (the flag of its exit area, the journal's "GotThroughTraps").
 const THROUGH_TRAPS: &str = "CRE_BloodOfLathander_Event_ExitTrapsArea_1803b51d-2cb9-4000-813b-be2f51d4211a";
 /// The place the traps' corridor ends in: stood in, it sets [`THROUGH_TRAPS`].
@@ -97,8 +95,9 @@ const SUNRISE: &str = "S_CRE_LathanderStatue_Sunrise_9bd2faa5-426c-4250-8f8f-3e6
 const SUNSET: &str = "S_CRE_LathanderStatue_Sunset_4bb6dfc7-c5ad-474b-b4b6-a265d82c4cba";
 /// The name of the blow at the rusted statue (an objective done by its heading or, failing that, by being given up).
 const LOOSEN: &str = "loosen the rusted statue of the sunset with a blow";
-/// The crest is had: in a pack, or told by the story (the bag's gift).
-const CREST_HAD: Done = Done::Either(&Done::Held(CREST), &Done::Flag(CREST_FOUND));
+/// The crest is had, or no longer asked for. (Never told by the journal's own flag of its being found: that one is set for as long as a talk or an event asks for it, and the crest was passed
+/// over in its bag, the party fetching it from 200 m off a quarter of an hour later, 2026-12-27.)
+const CREST_HAD: Done = Done::Either(&Done::Held(CREST), &BLOOD_SAFE);
 /// The weapons puzzle is solved (its hidden door open).
 const PUZZLE_SOLVED: Done = Done::Opened(PUZZLE_DOOR);
 /// The mace is in the party's hands or in its stand already. (Told by the hands alone, it was missed the moment it was laid, picked up out of its stand again and laid again, over and over,

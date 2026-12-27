@@ -55,8 +55,8 @@ const HIDES_WITHIN: Duration = Duration::from_secs(2);
 const HIDES_AGAIN: Duration = Duration::from_secs(60);
 /// The tag of the animals: they tell nobody.
 const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
-/// How many times a lock is tried before it is left (a roll may fail).
-const TRIES: u32 = 6;
+/// How many times a lock is tried before it is left (a roll may fail), and how many by whoever is alone at it, with nobody to call and no way back to it.
+const TRIES: (u32, u32) = (6, 14);
 /// How hard a lock is that the party's spells are cast for.
 const HARD: i64 = 20;
 /// How long between two tries, in the game's time (the roll's window is gone by then).
@@ -220,18 +220,18 @@ impl Locks {
         self.refused.get(door).is_some_and(|r| r.seen)
     }
 
-    /// How the picking of `what` stands, `gap` being how long between two tries: Some(true) while a try is waited for or the gap is not out, Some(false) once the tries are used up, None when a try may be made now.
-    fn standing(&self, what: &str, gap: Duration) -> Option<bool> {
+    /// How the picking of `what` stands, `gap` being how long between two of `most` tries: Some(true) while a try is waited for or the gap is not out, Some(false) once the tries are used up, None when a try may be made now.
+    fn standing(&self, what: &str, gap: Duration, most: u32) -> Option<bool> {
         match self.tries.get(what) {
             Some(t) if t.asked.is_some() || t.at.elapsed() < gap => Some(true),
-            Some(t) if t.n >= TRIES => Some(false),
+            Some(t) if t.n >= most => Some(false),
             _ => None,
         }
     }
 
-    /// Whether a lock is being picked: a roll is in the air, or one failed a moment ago and the tries are not used up.
+    /// Whether a lock is being picked: somebody is on the way to it, a roll is in the air, or one failed a moment ago and the tries are not used up.
     pub(in crate::play::story) fn at_work(&self) -> bool {
-        self.rolling() || self.tries.values().any(|t| t.n < TRIES && t.at.elapsed() < HANDING)
+        self.rolling() || self.awaited.is_some_and(|at| at.elapsed() < BETWEEN_LOOKS) || self.tries.values().any(|t| t.n < TRIES.0 && t.at.elapsed() < HANDING)
     }
 
     /// Whether a roll for a lock is in the air.
@@ -698,9 +698,9 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
     }
     let who = &if locked { hand(player, who, what)? } else { who.to_string() };
     let picked = roll(player, who, what)?;
-    // (Who picks a lock stands still for it: counted as stalled, the party left the Tabernacle's hatch two seconds after its lock had
-    // given, 2026-12-16. Nor is its walk up to what lies behind it: the High Hall's outer pod was left so, the party near death, 2026-12-24.)
-    (player.story.stood, player.travel.nearing) = (None, None);
+    // (Who picks a lock stands still for it, and that is no stall, nor one of its walk up to what lies behind: the Tabernacle's hatch and the High Hall's outer pod were left so.)
+    player.story.stood = None;
+    player.travel.nearing.drop_it();
     if !matches!(picked, Picked::Underway) {
         // (Seen at it, the same one tries again in a moment.)
         if picked != Picked::No(SEEN) {
@@ -787,7 +787,8 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
         }
     }
     let gap = BETWEEN.div_f64(player.speed.max(1.0)).max(LEAST_BETWEEN);
-    match player.story.loot.locks.standing(what, gap) {
+    let most = if player.travel.solo { TRIES.1 } else { TRIES.0 };
+    match player.story.loot.locks.standing(what, gap, most) {
         Some(true) => return Ok(Picked::Underway),
         Some(false) => return Ok(Picked::No("the rolls did not open it")),
         None => {}
@@ -838,7 +839,7 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
         }
     }
     let n = player.story.loot.locks.asked_for(what, player.state.cursor);
-    log_info!(LOG, "{who} tries the lock of {what} with the thieves' tools (difficulty {}, try {n} of {TRIES}; nobody to see it)", class.dc);
+    log_info!(LOG, "{who} tries the lock of {what} with the thieves' tools (difficulty {}, try {n} of {most}; nobody to see it)", class.dc);
     player.bridge.call("RequestActiveRoll", &[json!(who), json!(what), json!("SkillCheck"), json!(SKILL), json!(class.id()), json!(0), json!(ROLL)])?;
     Ok(Picked::Underway)
 }
@@ -897,18 +898,18 @@ mod tests {
     fn a_lock_is_tried_a_few_times_with_a_wait_for_each_roll() {
         let mut locks = Locks::default();
         let gap = Duration::from_secs(60);
-        assert_eq!(locks.standing("chest", gap), None, "never tried: a try may be made");
+        assert_eq!(locks.standing("chest", gap, TRIES.0), None, "never tried: a try may be made");
         assert_eq!(locks.asked_for("chest", 10), 1);
-        assert_eq!(locks.standing("chest", Duration::ZERO), Some(true), "a roll in the air is waited for");
+        assert_eq!(locks.standing("chest", Duration::ZERO, TRIES.0), Some(true), "a roll in the air is waited for");
         locks.tries.get_mut("chest").unwrap().asked = None;
-        assert_eq!(locks.standing("chest", gap), Some(true), "and the gap after it");
-        assert_eq!(locks.standing("chest", Duration::ZERO), None, "then tried again");
-        for _ in 1..TRIES {
+        assert_eq!(locks.standing("chest", gap, TRIES.0), Some(true), "and the gap after it");
+        assert_eq!(locks.standing("chest", Duration::ZERO, TRIES.0), None, "then tried again");
+        for _ in 1..TRIES.0 {
             locks.asked_for("chest", 20);
         }
         locks.tries.get_mut("chest").unwrap().asked = None;
-        assert_eq!(locks.standing("chest", Duration::ZERO), Some(false), "the tries used up: left");
-        assert_eq!(locks.standing("door", Duration::ZERO), None, "another lock has its own");
+        assert_eq!(locks.standing("chest", Duration::ZERO, TRIES.0), Some(false), "the tries used up: left");
+        assert_eq!(locks.standing("door", Duration::ZERO, TRIES.0), None, "another lock has its own");
     }
 
     #[test]

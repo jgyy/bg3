@@ -13,6 +13,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
 use crate::map::grid::{place_of, Grid, STEP};
+use crate::play::state::GameState;
 use crate::play::story::travel::{self, ladder};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -90,7 +91,54 @@ const VAIN_ABOUT: f64 = 12.0;
 /// See [`VAIN_ABOUT`].
 pub(super) const VAIN_AGE: Duration = Duration::from_secs(120);
 
+/// How many times the game refuses a jump before it is held to be none. (From the rafters of the goblins' temple one jump after another was ordered and refused for eight
+/// seconds, 2026-12-25; what a walker not yet come to rest is refused, it is let make the second time.)
+pub(super) const REFUSALS: usize = 4;
+/// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first), or the spots they were ordered from.
+const SAME_JUMP: f64 = 2.0;
+/// How long a refusal is remembered.
+const REFUSAL_AGE: Duration = Duration::from_secs(60);
+
+/// A jump the game has refused, to be made from another spot.
+#[derive(Debug, Clone)]
+pub(super) struct Refusal {
+    /// where it was ordered from last, and where it was to land
+    jump: (Pos, Pos),
+    /// the spots it was refused from
+    lips: Vec<Pos>,
+    /// when it was refused last
+    when: Instant,
+}
+
 impl super::Chart {
+    /// Notes that the game refused a jump from `from` to `landing`; whether it is to be ordered again. (It refuses one of a walker
+    /// not yet come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
+    /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first.
+    pub(super) fn once_more(&mut self, from: Pos, landing: Pos) -> bool {
+        let same = |(took_off, landed): (Pos, Pos)| flat_distance(took_off, from) <= SAME_JUMP || flat_distance(landed, landing) <= SAME_JUMP;
+        if self.vain_about(from) {
+            return false;
+        }
+        let mut lips = self.refusal.take().filter(|r| same(r.jump) && r.when.elapsed() < REFUSAL_AGE).map_or_else(Vec::new, |r| r.lips);
+        lips.push(from);
+        self.refusal = (lips.len() < REFUSALS).then(|| Refusal { jump: (from, landing), lips, when: Instant::now() });
+        self.refusal.is_some()
+    }
+
+    /// Notes that a jump from `from` came down at `landing`: what was held against jumps about its two ends is let go of.
+    pub(super) fn jump_made(&mut self, from: Pos, landing: Pos) {
+        let of_it = |spot: &Pos| [from, landing].iter().any(|end| flat_distance(*end, *spot) <= SAME_JUMP && (end[1] - spot[1]).abs() <= SAME_JUMP);
+        let level = &self.fixtures.level;
+        self.given_up.retain(|(on, spot)| on != level || !of_it(spot));
+        self.missed_jumps.retain(|(spot, _, _, on)| on != level || !of_it(spot));
+    }
+
+    /// The spots the game has refused a jump from just now, the next to be made from a step along the edge. (Lae'zel had made the jump on the cliff round Wyrm's Rock's checkpoint from one
+    /// spot, was refused it five times from the spot a metre on, both ends of it were held for no jump, and a save was loaded to get out of there, 2026-12-27.)
+    pub(super) fn lips(&self) -> Vec<Pos> {
+        self.refusal.as_ref().filter(|r| r.when.elapsed() < REFUSAL_AGE).map_or_else(Vec::new, |r| r.lips.clone())
+    }
+
     /// Whether a jump close by `at`, whoever's, came to nothing just now. (Karlach was refused five jumps down through the flophouse's walls, and after
     /// her Shadowheart twenty-five through the same, a metre on each time: the party waited a minute and a half for her, 2026-12-25.)
     pub(super) fn vain_about(&self, at: Pos) -> bool {
@@ -112,9 +160,26 @@ fn aloft(age: Duration, word: Option<bool>, unheard: bool) -> bool {
 /// to where it jumped from. Called back to the party half a second after each jump, Gale and Lae'zel jumped nine and six times over one gap of the astral
 /// prism and never came down on its far side, the host alone beyond it, 2026-12-23: "the jumping is buggy", "i dont want party to split".)
 pub(crate) fn mid_jump(player: &Player, who: &str) -> bool {
+    if leaps(&player.state, who, player.speed) {
+        return true;
+    }
     let Some(last) = player.travel.chart.ordered.get(guid(who)) else { return false };
-    let word = player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump");
+    let word = player.state.outcome(who, last.seq, |spell| spell == JUMP);
     aloft(last.at.elapsed(), word, player.state.unanswered(who, last.seq, last.at, TAKEN_UP))
+}
+
+/// The jump every character has.
+const JUMP: &str = "Projectile_Jump";
+/// How long after the game has told that a jump's cast is over the jumper is held to be in the air still, in the game's time. (Measured, 2026-12-27: it lands within 60 ms of it, jumps a
+/// few metres down with it. The rest is for longer falls.)
+const LANDS: Duration = Duration::from_millis(600);
+
+/// Whether `who` is in the middle of a jump by what the game tells, whoever had it made. (Those linked to the host jump after it by themselves, which no order of the bot's told of:
+/// called back to the party in the air, Astarion and then Karlach fell into the rift before the kuo-toa's cove. Of 66 jumps six were cut so, and nobody fell in any other, 2026-12-27.)
+fn leaps(state: &GameState, who: &str, speed: f64) -> bool {
+    let Some((seq, ..)) = state.begun.get(guid(who)).filter(|(_, spell, begun)| spell == JUMP && begun.elapsed() < ALOFT_MOST) else { return false };
+    let told = state.casts.get(guid(who)).and_then(|casts| casts.iter().find(|cast| cast.seq > *seq && cast.spell == JUMP));
+    told.is_none_or(|cast| !cast.refused && cast.at.elapsed() < LANDS.div_f64(speed.max(1.0)))
 }
 
 /// Whether `who` stands where it was last ordered over a climb or gap without an item, and climbs nothing: the order was not taken up.
@@ -299,6 +364,21 @@ pub(super) fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Re
     Ok(falls::bare_stretch(&ground) >= CHASM.1)
 }
 
+/// The first of `spots` the game has ground at for `who`, within `radius` metres of it, as the game puts it. All are asked in one go: the eight nearest, asked
+/// one by one, were all bare at a sloping brink with ground two metres on, and Astarion was called for and gone back for a whole minute (2026-12-27).
+pub(super) fn first_on_ground(player: &Player, who: &str, spots: &[Pos], radius: f64) -> Result<Option<Pos>, BridgeError> {
+    if spots.is_empty() {
+        return Ok(None);
+    }
+    let asks: Vec<Value> = spots.iter().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], radius, who, 0, null, null, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let on = |a: &Value| {
+        let args = a.get("args").filter(|_| a.get("ok").and_then(Value::as_bool) == Some(true))?;
+        Some([args.get(6)?.as_f64()?, args.get(7)?.as_f64()?, args.get(8)?.as_f64()?])
+    };
+    Ok(answers.iter().find_map(on))
+}
+
 /// How long a landing the game has said no to is told to nobody, and how far from a jump's planned landing such ones are looked at, in metres.
 const NO_LANDING: (Duration, f64) = (Duration::from_secs(600), 4.0);
 
@@ -371,10 +451,27 @@ const LIP_GAIN: f64 = 0.2;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::Event;
 
     #[test]
     fn a_wall_goes_on_to_either_side_of_a_landing_refused() {
         assert_eq!(super::along_the_wall([0.0, 47.0, 90.0], [0.0, 46.8, 94.0]), [[0.0, 46.8, 94.0], [-7.0, 46.8, 94.0], [7.0, 46.8, 94.0]]);
+    }
+
+    #[test]
+    fn one_who_jumps_after_the_host_by_itself_is_in_the_air_till_it_lands() {
+        let karlach = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c";
+        let event = |seq, name: &str| Event { seq, name: name.into(), args: vec![json!(karlach), json!(JUMP), json!("projectile"), json!(""), json!(8268)], ..Event::default() };
+        let mut state = GameState::default();
+        assert!(!leaps(&state, karlach, 2.0), "nothing begun");
+        state.apply_all(&[event(1, "UsingSpell")]);
+        assert!(leaps(&state, karlach, 2.0), "begun, which no order of the bot's told of");
+        state.apply_all(&[event(2, "CastSpell"), event(3, "CastedSpell")]);
+        assert!(leaps(&state, karlach, 2.0), "the cast is over a moment before the landing");
+        state.casts.values_mut().flatten().for_each(|cast| cast.at -= LANDS);
+        assert!(!leaps(&state, karlach, 2.0), "landed");
+        state.apply_all(&[event(4, "UsingSpell"), Event { args: vec![json!(karlach), json!(JUMP), json!("projectile"), json!(""), json!(8269)], ..event(5, "CastSpellFailed") }]);
+        assert!(!leaps(&state, karlach, 2.0), "refused");
     }
 
     #[test]

@@ -50,7 +50,7 @@ const LET_BE: [&[Objective]; 23] = [
 ];
 
 /// The steps of the other stretches that pay nothing: shops, errands for a clown, an ox and a postmaster, a vault with its guards about it.
-const TRIFLES: [&str; 48] = [
+const TRIFLES: [&str; 53] = [
     // (A tour of the whole town: what the brain asks for is bought in one go before it. "Help focus more on the 2 steam achievements", the user, 2026-12-24.)
     "buy from the Lower City's shops",
     "rent the Elfsong's upper floor",
@@ -98,6 +98,11 @@ const TRIFLES: [&str; 48] = [
     "break the boards of Crimson Draughts",
     "break the other boards of Crimson Draughts",
     "meet the gremlin in the Baldur's Mouth's press",
+    "take the piece that praises the party off the press's shelf",
+    "load the press with the piece that praises the party",
+    "hear the head banker out on his stolen gold",
+    "take the bank's stolen gold",
+    "bring the head banker his gold",
     "open Carrion's gilded chest",
     "take the Torch of Revocation from Carrion's chest",
 ];
@@ -338,7 +343,7 @@ mod tests {
     fn no_step_of_the_story_is_left_out_but_the_shops_and_what_the_pact_stands_for() {
         let instead = [act3::THRONE, foundry::LINE, act3::GORTASH_FALL];
         for o in MAIN_LINE.iter().filter(|o| !o.optional && left(of(ELEVENTH), o)) {
-            let known = matches!(o.goal, Goal::Shop(_) | Goal::Hunt | Goal::Explore) || instead.iter().any(|line| line.iter().any(|m| m.name == o.name));
+            let known = matches!(o.goal, Goal::Shop(_) | Goal::Prizes | Goal::Hunt | Goal::Explore) || instead.iter().any(|line| line.iter().any(|m| m.name == o.name));
             assert!(known, "{}: the story waits for it", o.name);
         }
     }

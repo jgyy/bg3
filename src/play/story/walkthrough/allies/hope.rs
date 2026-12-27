@@ -33,6 +33,14 @@ const SHOP_LOST: &[&str] = &["LOW_DevilsFee_State_ShopClosed_Global_39027e13-ac1
 const INSIDE: Done = Done::Near(GATE_BACK, 400.0);
 /// Whether it is out of it.
 const OUTSIDE: Done = Done::Far(GATE_BACK, 500.0);
+/// How the deal with Helsik ends: the gauntlets are kept, paid for, or hers.
+const SETTLED: Done = Done::Either(
+    &Done::Flag("LOW_DevilsFee_Event_KeptGauntlets_993d6fe6-6055-c4ae-2033-23ecf60ac787"),
+    &Done::Either(
+        &Done::Flag("LOW_DevilsFee_Event_PaidMoneyInsteadGauntlets_9c2d69df-250a-2dbe-edcd-390ee2af295d"),
+        &Done::Flag("LOW_DevilsFee_Event_GivingStolenItem_3b893839-951a-460c-96d6-d57bd6eb8dba"),
+    ),
+);
 /// Set as Raphael falls.
 const FELL: Done = Done::Flag("LOW_HouseOfHope_State_RaphaelIsDead_655d7d21-99a2-4138-9a7a-af1850932e75");
 /// Hope's likeness, in the foyer.
@@ -317,6 +325,16 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         ..loud("take Mol's contract out of Raphael's stash", &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::Opened(STASH))), Goal::Take(MOLS_CONTRACT), Done::Held(MOLS_CONTRACT))
     },
     Objective { passage: true, undo: &[], ..loud("step back out of the House of Hope", &Done::Both(&INSIDE, &FELL), Goal::Use(GATE_BACK), OUTSIDE) },
+    // (Her fee is the gauntlets, the best there are for a giant's strength: they are kept, by a word on what became of the devil in his own home. The one more word that ends the quest
+    // LOW_HelsikDeal, which no campaign had gone back for (the audit of all journals, 2026-12-27); the gate leads out right above her shop.)
+    Objective {
+        optional: true,
+        guided: true,
+        needs: Some(&Done::Both(&PROMISED, &Done::Both(&FELL, &OUTSIDE))),
+        prefer: &["everything i took from the house is mine", "i just killed a devil in his own home"],
+        avoid: &["all yours", "take them", "not anymore", "with the gauntlets", "can't afford", "yes i do", "attack", "usual wares", "leave"],
+        ..plain("settle up with Helsik for the gauntlets", "CTY_Main_A", Goal::Talk(HELSIK), SETTLED)
+    },
     // (She is not told that he is dead: he was her patron, and she never forgives it.)
     Objective {
         optional: true,

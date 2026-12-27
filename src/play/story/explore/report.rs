@@ -12,7 +12,7 @@ use crate::play::Player;
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
 /// How many such areas are told.
-const MOST_AREAS: usize = 12;
+const MOST_AREAS: usize = 30;
 
 /// Writes a picture of the level's tiles into the state folder (`screens/reach-<level>-<time>.txt`), a character to each: `.` seen,
 /// `#` unseen with a walk to it, `x` unseen with none, ` ` no ground; north up, all floors laid over one another (what none leads

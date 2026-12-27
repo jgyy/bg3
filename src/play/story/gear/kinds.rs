@@ -22,6 +22,8 @@ pub(super) struct Armour {
     pub(super) cap: Option<i64>,
     /// whether it is no armour at all (clothes: what protects the unarmoured applies)
     pub(super) plain: bool,
+    /// how heavy it is: 0 for clothes, 1 for light armour, 2 for medium, 3 for heavy
+    pub(super) heft: u8,
 }
 
 impl Armour {
@@ -43,7 +45,9 @@ pub(super) fn armours(stats: &Stats) -> HashMap<String, Armour> {
         let dexterity = stats.field(name, "Armor Class Ability") == Some("Dexterity");
         let cap = stats.field(name, "Ability Modifier Cap").and_then(|c| c.parse().ok());
         let plain = stats.field(name, "ArmorType").is_none_or(|t| t == "None" || t == "Cloth");
-        out.insert(name.clone(), Armour { class, dexterity, cap, plain });
+        let heft =
+            ["LightArmor", "MediumArmor", "HeavyArmor"].iter().zip(1..).find(|(group, _)| stats.field(name, "Proficiency Group").is_some_and(|g| g.contains(**group))).map_or(0, |(_, heft)| heft);
+        out.insert(name.clone(), Armour { class, dexterity, cap, plain, heft });
     }
     out
 }
@@ -68,6 +72,8 @@ pub(super) struct Weapon {
     pub(super) ranged: bool,
     /// whether the nimble strike with it as well as the strong
     pub(super) finesse: bool,
+    /// whether it is light: a second such blade goes in the other hand
+    pub(super) light: bool,
     /// what it brings beside its blow
     pub(super) gift: Gift,
     /// whom of the party it is wished for by name, and what that adds to its worth in their hand
@@ -153,7 +159,19 @@ pub(super) fn weapons(stats: &Stats) -> HashMap<String, Weapon> {
         let own = more + ENCHANTED * enchantment;
         let one = damage + own;
         let both = stats.field(name, "VersatileDamage").and_then(dice).map_or(one, |d| d + own);
-        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged, finesse: properties.contains("Finesse"), gift: Gift::default(), meant: None });
+        out.insert(
+            name.clone(),
+            Weapon {
+                one,
+                both,
+                two_handed: properties.contains("Twohanded"),
+                ranged,
+                finesse: properties.contains("Finesse"),
+                light: properties.contains("Light"),
+                gift: Gift::default(),
+                meant: None,
+            },
+        );
     }
     out
 }
@@ -241,6 +259,7 @@ data "ArmorClass" "15"
 data "ArmorType" "HalfPlate"
 data "Armor Class Ability" "Dexterity"
 data "Ability Modifier Cap" "2"
+data "Proficiency Group" "MediumArmor"
 
 new entry "ARM_HalfPlate_Githyanki"
 type "Armor"
@@ -257,7 +276,7 @@ data "ArmorClass" "0"
         let known = armours(&stats);
         assert_eq!(known.len(), 3, "the body armours with a class: boots and the bare base are none");
         let plate = known["ARM_HalfPlate_Githyanki"];
-        assert_eq!(plate, Armour { class: 15, dexterity: true, cap: Some(2), plain: false });
+        assert_eq!(plate, Armour { class: 15, dexterity: true, cap: Some(2), plain: false, heft: 2 });
         let robe = known["ARM_Robe_Body"];
         // A barbarian of dexterity +1 and constitution +2: 13 in a robe, 16 in half plate; a nimble rogue (+4) gains less.
         assert_eq!((robe.worn(1, 2), plate.worn(1, 2)), (13, 16));

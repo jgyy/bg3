@@ -33,6 +33,8 @@ pub(crate) mod forge;
 mod kinds;
 mod lay;
 pub(in crate::play) mod market;
+pub(crate) mod prizes;
+mod wardrobe;
 mod worth;
 
 use std::collections::HashMap;
@@ -133,6 +135,10 @@ pub struct Gear {
     laid: Option<lay::Laying>,
     /// the party's things by kind (a part of their templates' names), each with the thing found of it and when it was looked for
     pub(super) kinds: HashMap<String, (Instant, Option<String>)>,
+    /// how many times a second blade was put in somebody's other hand since the bot started (see [`wardrobe::second_blade`])
+    seconds: u32,
+    /// what is known of the best pieces of equipment to be had
+    prizes: prizes::Prizes,
     /// what is known of the Adamantine Forge
     pub(crate) forge: forge::Forge,
     /// when the gear was last checked
@@ -459,6 +465,9 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 // (What it held goes back to the host's pack, for whoever it may serve.)
                 player.bridge.call("ToInventory", &[json!(old), json!(host), json!(1), json!(0), json!(0)])?;
             }
+            changed += 1;
+        }
+        if wardrobe::second_blade(player, &member, able, &mut spare, (host, &chest))? {
             changed += 1;
         }
     }

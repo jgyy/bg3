@@ -219,7 +219,8 @@ pub(super) fn choose_any(wares: &[Ware]) -> Option<(usize, i64)> {
 }
 
 /// Goes for thieves' tools and a trap disarm toolkit when the party lacks them, as soon as the purse allows: at a trader passed by, or
-/// one a walk or a journey away when the party is free to go; the step, or None.
+/// one a walk or a journey away when the party is free to go; the step, or None. (In a campaign played for its quests out of the way only once one of the two has
+/// run out, the round's own traders selling them too: with twelve tools and four kits in the packs the party walked 745 m for a fifth, 2026-12-27.)
 pub(super) fn tools(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {
     if purse < TOOL_PURSE {
         return Ok(None);
@@ -228,7 +229,7 @@ pub(super) fn tools(player: &mut Player, host: &str, region: &str, purse: i64, f
     if !(0..TOOLS.len()).any(|k| tool_lacking(each, k)) {
         return Ok(None);
     }
-    let step = go(player, host, region, free, Want::Tools, true)?;
+    let step = go(player, host, region, free, Want::Tools, !player.story.lead.quests || each.contains(&0))?;
     if step.is_some() {
         log_info!(LOG, "the party carries {} thieves' tools and {} trap disarm toolkits, and has {purse} gold", each[0], each[1]);
     }
@@ -311,7 +312,7 @@ pub(super) fn errand(player: &mut Player, host: &str, region: &str, purse: i64, 
         return Ok(None);
     }
     let have = count(player, false)?;
-    let step = go(player, host, region, free, Want::Kit, purse >= RICH)?;
+    let step = go(player, host, region, free, Want::Kit, purse >= RICH && !player.story.lead.quests)?;
     if step.is_some() {
         log_info!(LOG, "the party carries {have} things for a hard fight and has {purse} gold");
     }

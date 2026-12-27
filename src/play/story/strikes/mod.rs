@@ -105,6 +105,8 @@ pub(crate) struct Shot {
     pays: Option<(String, String, &'static str, budget::Cost)>,
     /// the thing last cast at by one who had it out of sight, until such a cast is seen to harm it
     unseen: Option<String>,
+    /// the living thing a cast at which last came to nothing, no fight begun by it either: a wall took it
+    walled: Option<String>,
     /// the party's way into the pool whose spout is used
     bath: Option<pool::Bath>,
     /// when the last blow at a thing was ordered
@@ -583,6 +585,8 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
         if hurt {
             player.story.shot.unseen = None;
         }
+        // (A miss begins the fight as a hit does. Four fire bolts went into the morgue's walls before its butcher, ten seconds of them, 2026-12-27.)
+        player.story.shot.walled = (alive && !hurt && !player.state.in_combat()).then(|| at.clone());
         let idle = &mut player.story.shot.idle;
         let i = idle.iter().position(|(s, o, _)| *s == cast && *o == at).unwrap_or_else(|| {
             idle.push((cast.clone(), at.clone(), 0));

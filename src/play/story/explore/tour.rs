@@ -240,12 +240,13 @@ impl Explorer {
         // from one part of a land to another and back, and followed to the letter it walked the party 200 and 300 metres
         // between places of the same two or three areas, over and over. The area toured is finished before the next is
         // begun unless a place elsewhere is much nearer; the guide's order only settles between places about as far.)
+        let level = self.tiles.as_ref().map(|(of, _)| of.as_str());
         let on_route: Vec<(usize, Tile, f64)> = open
             .iter()
             .zip(whole)
             .filter_map(|(t, walk)| {
                 let at = self.route.get(&(t.key[0], t.key[1]))?;
-                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key))?;
+                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key) && worth_walking(level, open, t, *walk))?;
                 Some((*at, *t, walk))
             })
             .collect();
@@ -395,6 +396,7 @@ mod tests {
         let pick = |village: f64, forest: f64| explorer.next_of_tour(&open, &[Some(village), Some(forest)], &[Some(village), Some(forest)]).map(|(t, _)| t.key[0] - 100_001);
         assert_eq!(pick(60.0, 20.0), Some(0), "forty metres nearer elsewhere: the area first");
         assert_eq!(pick(80.0, 20.0), Some(1), "sixty metres nearer elsewhere: the area is left for it");
-        assert_eq!(pick(300.0, 290.0), Some(0), "about as near: the area toured");
+        assert_eq!(pick(190.0, 180.0), Some(0), "about as near: the area toured");
+        assert_eq!(explorer.next_of_tour(&open, &[None, None], &[Some(300.0), Some(290.0)]), None, "no walk of three hundred metres for two places");
     }
 }

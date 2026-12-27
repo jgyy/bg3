@@ -70,14 +70,79 @@ fn onto_the_stone(player: &mut Player, o: &Objective, member: &str, stone: (Pos,
     Ok(Some(Step::Acted(format!("{}: a jump onto the stone in the gap", o.name))))
 }
 
+/// Has `member`, who is over the gap, pick up what it was crossed for. The others stay on the near side: what lies about it is no ground for them.
+fn picked_up(player: &mut Player, member: &str, o: &Objective, gap: &Gap) -> Result<Step, BridgeError> {
+    if player.story.used_at.is_some_and(|t| t.elapsed() < HOPS.0.div_f64(player.speed.max(1.0))) && player.story.uses.0 == o.name && player.story.mists.is_none() {
+        return Ok(Step::Waited(format!("{}: {member} is picking it up", o.name)));
+    }
+    log_info!(LOG, "{}: {member} is across, and picks up {}", o.name, gap.shrine);
+    player.story.mists = None;
+    player.story.used_at = Some(Instant::now());
+    travel::sent_over(player, member)?;
+    player.bridge.call("Pickup", &[json!(member), json!(gap.shrine), json!("bg3bot_take"), json!(1)])?;
+    Ok(Step::Acted(format!("{}: picked up beyond the gap", o.name)))
+}
+
+/// How far from the first of a gap's landings what is to be picked up beyond it may lie, in metres: farther off, it was taken or thrown.
+const TAKEN: f64 = 8.0;
+/// How long whoever a thing was thrown to is let be with it.
+const LET_BE: Duration = Duration::from_secs(40);
+/// How far a thing is thrown to a spot, in metres, how long a throw is given, how many are made, and how near where it is to be thrown from is near enough, in metres.
+const THROWN: (f64, Duration, u32, f64) = (15.0, Duration::from_secs(9), 3, 0.6);
+
+/// Has whoever of the party carries `thing` throw it to the spot `at`, as a player throws it: from `stand`, and not a step nearer. (What lies between is no ground to walk on:
+/// Baelen's pack was to be handed over, and the walk to him set off the mushrooms he stood among, 2026-12-27 13:37; and thrown from where it had lain, it struck a mushroom's cap
+/// on the way, 13:44.)
+pub(crate) fn throw(player: &mut Player, o: &Objective, thing: &str, at: &str, stand: Pos) -> Result<Step, BridgeError> {
+    if player.story.used_at.is_some_and(|t| t.elapsed() < THROWN.1.div_f64(player.speed.max(1.0))) && player.story.uses.0 == o.name {
+        return Ok(Step::Waited(format!("{}: it is thrown", o.name)));
+    }
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+    let by = super::powder::holder(player, thing)?;
+    if by.is_none() && times > 0 && player.story.used_at.is_some_and(|t| t.elapsed() < LET_BE) {
+        return Ok(Step::Waited(format!("{}: thrown, and left to whoever it is for", o.name)));
+    }
+    let far = by.as_deref().map(|member| player.bridge.distance(member, at)).transpose()?.flatten();
+    let (Some(by), Some(far)) = (by, far.filter(|far| *far <= THROWN.0 && times < THROWN.2)) else {
+        log_info!(LOG, "{}: nobody throws it from here (thrown {times} times): given up", o.name);
+        player.story.give_up(o.name);
+        travel::came_back(player);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    };
+    if player.bridge.position(&by)?.is_some_and(|here| flat_distance(here, stand) > THROWN.3) && !player.story.gathers_since.get_or_insert_with(Instant::now).elapsed().gt(&GATHERS) {
+        travel::walking(player, &by)?;
+        travel::walk_to(player, &by, stand, "bg3bot_throw")?;
+        return Ok(Step::Acted(format!("{}: to where the way of the throw is clear", o.name)));
+    }
+    player.story.gathers_since = None;
+    log_info!(LOG, "{}: {by} throws {thing} over to {at}, {far:.1} m off (try {})", o.name, times + 1);
+    player.story.used_at = Some(Instant::now());
+    player.story.uses = (o.name, times + 1);
+    player.bridge.call("UseSpell", &[json!(by), json!("Throw_Throw"), json!(at), json!(thing), json!(1)])?;
+    Ok(Step::Acted(format!("{}: thrown", o.name)))
+}
+
 /// Has whoever of the party can step through the mists do so over a gap nobody walks round, to the waypoint beyond it: found by one, it
 /// is there for all to travel to by the map. (The Ancient Forge of Grymforge, else come to by two platforms and their four levers.)
 pub(crate) fn vanish(player: &mut Player, who: &str, o: &Objective, gap: &Gap) -> Result<Step, BridgeError> {
     let members = party(player)?;
+    // (What was to be picked up lies there no more: it was thrown on, and whoever it was for takes it up. The way back for it led through the mushrooms once more, 2026-12-27.)
+    if gap.waypoint.is_empty() && player.bridge.position(gap.shrine)?.is_none_or(|lies| flat_distance(lies, gap.spots[0]) > TAKEN) {
+        if player.story.used_at.is_some_and(|t| t.elapsed() < LET_BE) {
+            return Ok(Step::Waited(format!("{}: it is in other hands by now", o.name)));
+        }
+        log_info!(LOG, "{}: {} lies there no more: given up", o.name, gap.shrine);
+        travel::came_back(player);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
     // (Where the step itself is made from: off the stone in the gap, if it has one.)
     let footing = gap.stone.map_or(gap.from, |(_, landing, _)| landing);
     for member in &members {
         if player.bridge.distance(member, gap.shrine)?.is_some_and(|d| d < CROSSED) {
+            if gap.waypoint.is_empty() {
+                return picked_up(player, member, o, gap);
+            }
             log_info!(LOG, "{}: {member} is across and by the shrine: {} is found", o.name, gap.waypoint);
             let at = player.bridge.position(member)?.unwrap_or(gap.spots[0]);
             player.story.waypoints.places.insert(gap.waypoint.to_string(), at);
@@ -166,6 +231,10 @@ pub(crate) fn vanish(player: &mut Player, who: &str, o: &Objective, gap: &Gap) -
     log_info!(LOG, "{}: {member} casts {order} over the gap from {at:.1?} to {spot:.1?} (try {}; the shrine beyond in sight: {sees})", o.name, times + 1);
     player.combat.ledger.charge(&member, &paid, spell);
     player.story.mists = Some((member.clone(), spell, paid, order.clone(), player.state.cursor));
+    // (Unlinked before the step, not once across: the three others set out after Lae'zel in the seconds between, through the mushrooms about Baelen, 2026-12-27 13:44.)
+    if gap.waypoint.is_empty() {
+        travel::sent_over(player, &member)?;
+    }
     // (Cast from where they stand, the last argument: let walk to where the game would rather have it cast from, Lae'zel went back through the lava.)
     player.bridge.call("UseSpellAtPosition", &[json!(member), json!(order), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(1)])?;
     player.story.uses = (o.name, times + 1);

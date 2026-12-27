@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 pub(crate) use self::reach::empty;
-use self::reach::{by_walk, journey, on_stage, petrified, shoot, stone, Journey};
+use self::reach::{by_the_map, by_walk, journey, on_stage, petrified, shoot, stone, Journey};
 use super::travel;
 use super::walkthrough::Ground;
 use super::walkthrough::{at_peace, BY_MAP, DEPTHS_HUNT};
@@ -515,7 +515,10 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         }
         player.story.hunt.surveyed_at = Some(from);
         player.story.hunt.surveyed_in = level;
-        player.story.hunt.prey = None;
+        // (The prey set out after is kept while it is in sight: dropped at each look, the hunt turned from the Underdark's hook horrors to a goblin of the second level by the way, 2026-12-27.)
+        if another || !player.story.hunt.in_sight() {
+            player.story.hunt.prey = None;
+        }
     }
     Ok(())
 }
@@ -589,8 +592,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let walks = flood.as_ref().and_then(Option::as_ref);
         let hunt = &player.story.hunt;
         let dead = &player.state.dead;
-        let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks, growing));
-        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks, growing)) else {
+        let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks, growing, hunt.thorough));
+        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks, growing, hunt.thorough)) else {
             log_info!(LOG, "{name}: no fair prey left: {}", hunt.tally(dead));
             player.story.hunt.prey = None;
             // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
@@ -711,17 +714,21 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             player.story.hunt.left_for_good.insert(prey.name.clone());
             return Ok(Some(Step::Acted("left prey never come to".into())));
         }
-        log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
+        log_info!(LOG, "{name}: hunting {} (level {}, {} of them)", prey.name, prey.level, player.story.hunt.group(&prey).len());
+        let journey = matches!(ground, Ground::Anywhere | Ground::Dens) && by_the_map(player, who, &prey.name, name)?;
         let hunt = &mut player.story.hunt;
         (hunt.prey, hunt.nearest) = (Some(prey.name.clone()), None);
         (hunt.unreachable_streak, hunt.travels, hunt.no_way, hunt.shots) = (0, 0, 0, 0);
+        if journey {
+            return Ok(Some(Step::Acted("fast travel".into())));
+        }
         break prey;
     };
     let d = player.bridge.distance(who, &prey.name)?.unwrap_or(f64::MAX);
     // (Carried off: the game's own walk takes a ladder or a passage it knows of when the walk ordered leads nowhere it can go, and set the party down far off,
-    // farther from what it went after. That one is left, and those with it: two meenlocks were chased up and down a ladder, a loading screen each way, for 15 min.)
+    // farther from what it went after (not the bot's own journey by the map to bring the party together: a zombie 47 m off was left so after four minutes' walk, 2026-12-27). That one is left, and those with it: two meenlocks were chased up and down a ladder, a loading screen each way, for 15 min.)
     let here = player.bridge.position(who)?;
-    if let (Some(at), Some((was, after, then, _))) = (here, player.story.hunt.last_step.take().filter(|s| s.3.elapsed() < CARRIED_WITHIN)) {
+    if let (Some(at), Some((was, after, then, _))) = (here, player.story.hunt.last_step.take().filter(|s| s.3.elapsed() < CARRIED_WITHIN && !super::waypoint::asked_since(player, s.3))) {
         let now = player.bridge.distance(who, &after)?.unwrap_or(f64::MAX);
         // (Only from near it: a fast travel from far off on the way to it may set the party farther in a straight line.)
         if then < CARRIED * 2.0 && flat_distance(at, was) > CARRIED && now > then + CARRIED / 2.0 && !player.state.in_combat() {

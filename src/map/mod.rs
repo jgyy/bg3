@@ -56,6 +56,10 @@ pub struct LevelMap {
     pub guarded: Vec<(String, [f64; 6])>,
     /// where creatures lie in wait for the party to step near (see [`zones::lurking`]): each place and how far about it
     pub lurks: Vec<(crate::bridge::osi::Pos, f64)>,
+    /// the things and the creatures (name and id) of each of the sub-levels it is built from, as their files have them
+    pub parts: Vec<Vec<String>>,
+    /// the ids of the places sub-levels are set in: what stands in some of them goes by another id for it (see `bridge::renamed`)
+    pub places: Vec<String>,
 }
 
 /// Reads the map of `level` from the packages of the game in `game_dir`.
@@ -70,6 +74,8 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     let mut spots: HashMap<String, crate::bridge::osi::Pos> = HashMap::new();
     let mut guarded: Vec<(String, [f64; 6])> = Vec::new();
     let mut lurks: Vec<(crate::bridge::osi::Pos, f64)> = Vec::new();
+    let mut parted: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
+    let mut places: Vec<String> = Vec::new();
     for pak in &paks {
         for entry in pak.entries.iter().filter(|e| e.name.contains("/Story/RawFiles/Goals/") && e.name.ends_with(".txt")) {
             match pak.read(entry) {
@@ -86,12 +92,30 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
             // The objects: every mod's and every package's, each object once; those of the region's own files and of the
             // sub-levels it is built from.
             let own = ["Levels", "Globals"].map(|kind| format!("Mods/{name}/{kind}/{level}/Items/_merged.lsf"));
-            let parts = objects::parts_of(level).iter().map(|part| format!("Mods/{name}/Levels/{part}/Items/_merged.lsf"));
-            for path in own.into_iter().chain(parts) {
+            let parts = objects::parts_of(level).iter().map(|part| (Some(*part), format!("Mods/{name}/Levels/{part}/Items/_merged.lsf")));
+            for (part, path) in own.into_iter().map(|path| (None, path)).chain(parts) {
                 let Some(entry) = pak.find(&path) else { continue };
                 match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| objects::parse(&bytes)) {
-                    Ok(found) => items.extend(found),
+                    Ok(found) => {
+                        if let Some(part) = part {
+                            parted.entry(part).or_default().extend(found.iter().map(objects::Object::id));
+                        }
+                        items.extend(found);
+                    }
                     Err(e) => log_warning!(LOG, "the objects of {level} in {}: {e}", entry.name),
+                }
+            }
+            for part in objects::parts_of(level) {
+                let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{part}/Characters/_merged.lsf")) else { continue };
+                match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| objects::parse(&bytes)) {
+                    Ok(found) => parted.entry(part).or_default().extend(found.iter().map(objects::Object::id)),
+                    Err(e) => log_warning!(LOG, "the creatures of {level} in {}: {e}", entry.name),
+                }
+            }
+            if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/LevelTemplates/_merged.lsf")) {
+                match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| objects::places(&bytes)) {
+                    Ok(found) => places.extend(found),
+                    Err(e) => log_warning!(LOG, "the sub-levels of {level} in {}: {e}", entry.name),
                 }
             }
             // The deadly spaces: every mod's and every package's.
@@ -132,7 +156,9 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     items.sort_by(|a, b| a.guid.cmp(&b.guid));
     items.dedup_by(|a, b| a.guid == b.guid);
     lurks.dedup_by(|a, b| a.0 == b.0);
-    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots, guarded, lurks })
+    places.sort();
+    places.dedup();
+    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots, guarded, lurks, parts: parted.into_values().collect(), places })
 }
 
 /// A part of a land with a level of its own (see [`zones::Bounds`]), with what the game's table says of it.

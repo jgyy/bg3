@@ -59,6 +59,8 @@ const ZAITHISK_SITTING: &str = "sit in the zaith'isk";
 /// 2026-12-19; and "Is that thing's host still alive?" (aa624693) leads to the plain "Unfortunately, yes." (dd1895d9).)
 const DOCTOR_HEARD: (&[&str], &[&str]) = (
     &[
+        "i am lae'zel of k'liir",
+        "i have waited long for this",
         "can you help me get rid of it",
         "it was me all along",
         "i have a confession",
@@ -205,6 +207,41 @@ pub(crate) const LINE: &[Objective] = &[
 pub(crate) const SPECIMENS: &[Objective] =
     &[jar("take the parasite of the infirmary's office", JARS[0]), jar("take the first parasite of the infirmary's ward", JARS[1]), jar("take the second parasite of the infirmary's ward", JARS[2])];
 
+/// What Lady Esther is told (dialog CRE_Expeditioner), and what she is never told. A githyanki who meets her first is heard out before the egg can be named; told that her head is Lae'zel's,
+/// she fought and died, and the egg's quest with her (2026-12-27: "My... eggs?" was taken for the handing over, and nothing barred the answer after it).
+pub(in crate::play::story::walkthrough) const ESTHER_TOLD: (&[&str], &[&str]) = (
+    &[
+        "the egg right here",
+        "the egg - here",
+        "already have an egg",
+        "have your egg",
+        "i've got the githyanki egg",
+        "not chasing you",
+        "and why's that",
+        "what's this 'good cause'",
+        "explain your plight",
+    ],
+    &[
+        "head is mine",
+        "killing you",
+        "revolting",
+        "vile",
+        "can't have the egg",
+        "destroyed",
+        "owlbear",
+        "keep it",
+        "not giving",
+        "attack",
+        "crush",
+        "kick",
+        "upfront",
+        "up front",
+        "not getting involved",
+        "makes you think i'm friendly",
+        "leave",
+    ],
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +255,23 @@ mod tests {
     /// The objective of the line named `name`.
     fn objective(name: &str) -> &'static Objective {
         LINE.iter().find(|o| o.name == name).expect("the objective")
+    }
+
+    #[test]
+    fn lady_esther_is_heard_out_and_handed_the_egg() {
+        use crate::play::dialog::{choose, Answer};
+        let told = |texts: &[&'static str]| -> Option<&'static str> {
+            let offered: Vec<Answer> = texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect();
+            choose(&offered, ESTHER_TOLD.0, ESTHER_TOLD.1).map(|i| texts[i])
+        };
+        // (What a githyanki is offered, 2026-12-27.)
+        let greeted = ["Calm yourself, I am not chasing you.", "My... eggs?", "There's a crèche nearby? Direct me there at once.", "Leave."];
+        assert_eq!(told(&greeted), Some(greeted[0]));
+        let cause = ["You want to steal away our young? Your head is mine for daring to suggest it.", "And what's this 'good cause', exactly?", "I'm amazed you escaped the crèche alive, frankly."];
+        assert_eq!(told(&cause), Some(cause[1]));
+        let egg = "I already have an egg - here.";
+        assert_eq!(told(&["You know, killing you is going to be very, very satisfying.", "I'm not getting involved in this.", egg]), Some(egg));
+        assert_eq!(told(&["Why exactly do you want this egg?", "I have the egg right here. Take it."]), Some("I have the egg right here. Take it."));
     }
 
     #[test]

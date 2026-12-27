@@ -9,6 +9,7 @@
 //! after Ketheric's fall too (Act2_SCE_LiftingTheCurse_HalsinFollowUp.txt, Act2_CAMP_LiftingTheCurse.txt). Steps and
 //! answers from the scripts and their dialogs (research of 2026-12-10).
 
+use super::act2::sweep::TORCHES;
 use super::{plain, Done, Goal, Objective, HALSIN};
 
 /// Art Cullagh's body, in Last Light.
@@ -99,6 +100,12 @@ pub(super) const LINE: &[Objective] = &[
         avoid: OLIVER_AVOID,
         ..plain("tell Oliver who he really is", "SCL_Main_A", Goal::Talk(OLIVER), OLIVER_FLED)
     },
+    // (On the way from Oliver's house to the square.)
+    TORCHES[0],
+    TORCHES[1],
+    TORCHES[2],
+    TORCHES[3],
+    TORCHES[4],
     // (Walked into: the fight at his night-dome begins. Oliver himself is never struck (`combat::plans`): his family's
     // shadows break the dome as they fall.)
     // (The dome and Oliver kept clear of every blast: the dome gives back what strikes it.)

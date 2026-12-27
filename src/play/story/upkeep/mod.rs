@@ -12,7 +12,7 @@
 mod beds;
 pub(crate) mod busk;
 pub(crate) mod camp;
-mod day;
+pub(crate) mod day;
 pub(crate) mod hire;
 mod nights;
 mod raising;
@@ -386,7 +386,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
                 tired |= max > 0 && hp > 0 && (hp as f64) < rules.share(FRESH) * max as f64;
             }
         }
-        if tired && short_left {
+        if tired && short_left && nights::breather_due(player) {
             log_info!(LOG, "{name}: a hard fight ahead and somebody is not at its best: short rest first");
             return Ok(Some(Rest::Short));
         }
@@ -407,8 +407,13 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // (Only out of a larder with nights to spare: the fights the walkthrough knows to be hard are rested for above, and the others are
     // won with what the party has.)
     if full > 0.0 && left <= SLOTS_LOW * full && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
-        log_info!(LOG, "the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
-        crate::play::combat::budget::tell_low(player)?;
+        // (Told once: it was, at every step, while the last bodies of the fight were looted.)
+        let said = format!("the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
+        if player.story.upkeep.rest_said.as_ref().is_none_or(|(what, at)| *what != said || at.elapsed() > REST_EVERY) {
+            log_info!(LOG, "{said}");
+            crate::play::combat::budget::tell_low(player)?;
+            player.story.upkeep.rest_said = Some((said, Instant::now()));
+        }
         return Ok(Some(Rest::Long));
     }
     if let Some(why) = drained {
@@ -424,9 +429,6 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     Ok(None)
 }
-
-/// How long the day's end, asked for, is given to begin before somebody is talked to first.
-const END_TIME: Duration = Duration::from_secs(14);
 
 /// The camp's night: the day is ended as the HUD's End Day does (`EndTheDayRequested`). The story lets nobody sleep
 /// while it wants somebody spoken to first (its `DB_Camp_RequiredTalks`: the game then says so and the night goes
@@ -500,10 +502,9 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         camp::lie_down(player, host)?;
         Ok(Some(Step::Acted("ended the day".into())))
     };
-    match player.story.upkeep.day_ended {
-        None => return end_the_day(player),
-        Some(asked) if asked.elapsed() < END_TIME => return Ok(Some(Step::Waited("the day is ending".into()))),
-        Some(_) => {}
+    let Some(asked) = player.story.upkeep.day_ended else { return end_the_day(player) };
+    if let Some(step) = nights::not_begun(player, asked)? {
+        return Ok(Some(step));
     }
     // Whoever may wish to speak (a visitor: Withers, Raphael ...; a companion) is someone of the story, near the
     // fire.

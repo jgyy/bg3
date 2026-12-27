@@ -399,7 +399,7 @@ impl Player {
         if self.state.level.is_none() || self.state.in_dialog() || self.combat.ending_turn() {
             return Ok(());
         }
-        let Some(host) = self.story.host().map(str::to_string) else { return Ok(()) };
+        let Some(host) = self.story.pocket.led(self.story.host()).map(str::to_string) else { return Ok(()) };
         let fight = self.state.in_combat();
         self.camera.follow(&self.bridge, &host, fight)
     }

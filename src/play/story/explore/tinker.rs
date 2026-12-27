@@ -9,7 +9,7 @@ use super::{closed_off, within, CLEAR, LOG};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::story::walkthrough::{Goal, MAIN_LINE};
+use crate::play::story::walkthrough::{urge, Goal, Objective, MAIN_LINE};
 use crate::play::story::{chart, travel};
 use crate::play::{Player, Step};
 
@@ -171,7 +171,7 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     }
     if !travel::walk_up(player, who, &id, 2.5, 5.0, name)? {
         // (The travel has found no way on [LEVER_NO_WAY] steps running: the lever is left, not walked at for longer.)
-        if player.travel.no_way >= LEVER_NO_WAY || travel::walk_up_stalled(player, who, &id) {
+        if player.travel.no_way >= LEVER_NO_WAY || travel::in_vain(player, who, &id) {
             // (No walk leads nearer: the party stood for TOOL_TIME before a lever across a drop, the standstill gave the
             // exploring up.)
             log_info!(LOG, "{name}: no walk leads nearer {id}: left");
@@ -191,24 +191,30 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     Ok(Some(Step::Acted(format!("{name}: used something"))))
 }
 
-/// Whether `id` is none to be tried once as the party comes by: it is of what is left alone, or the walkthrough works it.
-pub(crate) fn let_be(id: &str) -> bool {
+/// Whether `id`, which a check of the party's has just shown, is none for it to try: of what is left alone, or the walkthrough of this campaign works it still. (What only steps use that the
+/// campaign goes by, the caches no quest leads to, is anybody's: the button of the powder stash was "the walkthrough's", and nobody ever pressed it, 2026-12-27.)
+pub(crate) fn others_business(player: &Player, id: &str) -> bool {
     let name = id.to_lowercase();
-    LEFT_ALONE.iter().any(|l| name.contains(l)) || the_line_s(id)
+    LEFT_ALONE.iter().any(|l| name.contains(l)) || MAIN_LINE.iter().any(|o| works(o, id) && (matches!(o.goal, Goal::UseEach(_)) || !urge::goes_by(player, o)))
 }
 
 /// Whether an objective of the story's line uses `id`, or rides or tries it: the walkthrough works it, at its time and as often as it
 /// must. (The apothecary cellar's wall lever, pulled by its objective at 19:46, was tried by the exploring at 21:10, which shut the
 /// bookcase again, 2026-12-18.)
 fn the_line_s(id: &str) -> bool {
+    MAIN_LINE.iter().any(|o| works(o, id))
+}
+
+/// Whether the objective `o` uses `id`, or rides or tries it.
+fn works(o: &Objective, id: &str) -> bool {
     let one = |item: &str| same(item, id);
-    MAIN_LINE.iter().any(|o| match o.goal {
+    match o.goal {
         Goal::Use(item) | Goal::UseOnce(item) | Goal::TryEach(item) => one(item),
         // (What is used in an order: three plaques were pressed out of it as they were noticed, 2026-12-25.)
         Goal::UseEach(items) => items.iter().any(|item| one(item)),
         Goal::Ride(lever, callers) => one(lever) || callers.iter().any(|c| one(c)),
         _ => false,
-    })
+    }
 }
 
 /// Which of `ids` stand somewhere to be used, each with its place: not what lies in a pack or a chest (a thing carried

@@ -558,9 +558,10 @@ pub(super) const SHOPS_ON: &[Objective] = &[
     // jars are broken, and what the party wears is for the city's fights.)
     // (Only with gold for it: twelve shops were gone round with 575 gold for two potions, and the party was off to the thirteenth, 825 m away, with 60, 2026-12-25. Put off, the round is
     // gone on with where it was left once the purse is filled again.)
+    // (And once the party is of the eleventh level: a round of twelve shops, none of which pays in experience.)
     Objective {
         optional: true,
-        needs: Some(&Done::Purse(1_000, 300)),
+        needs: Some(&Done::Both(&Done::Purse(1_000, 300), &Done::PartyLevel(11))),
         ..plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops"))
     },
     // What pays at level 10 and no hunt comes to: each begins with a talk, or lies behind a hidden door. (The hunts had found nothing more
@@ -757,19 +758,19 @@ pub const SEWERS: &[Objective] = &[
     },
 ];
 
-/// The party has the last level there is: nothing is gained any more by looking about or by hunting.
+/// The party has the last level there is: nothing is gained any more by hunting.
 const FULL_GROWN: Done = Done::Level(12);
 
 /// The rest of the story: the Lower City, what lies under it, and the brain.
 pub const LAST: &[Objective] = &[
-    // The Lower City, before the story goes under it, for as long as there is experience to be had of it. (At the twelfth level there is none: the
-    // user, 2026-12-22, "now all level 12 focus on finishing the playthrough and getting all steam achievements".) (With Astarion: its cellars lie behind locks of 20, which he opens and the host,
+    // The Lower City, before the story goes under it: all of it, whatever the party's level ("make sure every single map in all acts are fully explored", the user, 2026-12-27; only the
+    // hunt ends with the twelfth, when there is no experience left to be had). (With Astarion: its cellars lie behind locks of 20, which he opens and the host,
     // with 1 to the roll, does not: four of them were owed still when all else in the city was done, 2026-12-17.)
-    Objective { with: &[ASTARION], ..plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("explore the Lower City"))) },
+    Objective { with: &[ASTARION], ..plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::Either(&FULL_GROWN, &Done::GivenUp("hunt down what is left in the Lower City"))),
     // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
-    Objective { with: &[ASTARION], ..plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("look into the Lower City's depths"))) },
+    Objective { with: &[ASTARION], ..plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's depths")) },
     // Act3b_LOW_HouseOfGrief.txt: with Shadowheart along nothing is paid and nothing rolled for; her likeness speaks to Shadowheart on the
     // bench, and the wall opens. Below all of the cloister fight for Viconia, twenty of them: the last of the level's deeds.
     Objective {
@@ -793,6 +794,7 @@ pub const LAST: &[Objective] = &[
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER)
     },
+    super::undone::friend::REUNION,
     // (Nocturne sells while the cloister is at peace: before Viconia is fought.)
     Objective {
         optional: true,
@@ -884,7 +886,7 @@ pub const THRONE: &[Objective] = &[
     // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the Iron Throne is gone
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
-    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("look into the cellars by Gortash's people"))),
+    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the cellars by Gortash's people")),
     Objective { optional: true, ..plain("hear the fisher about the Waveservants", "CTY_Main_A", Goal::Talk(FISHER), Done::Step(WAVESERVANTS, "TalkedToFisherman")) },
     Objective { optional: true, ..plain("go into the dock warehouse again", "CTY_Main_A", Goal::Reach(DOCK_HATCH, 2.5), Done::Step(WAVESERVANTS, "EnteredWarehouse")) },
     Objective {

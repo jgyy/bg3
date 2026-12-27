@@ -46,6 +46,20 @@ pub(super) fn penned_in(player: &mut Player, from: Pos, short: f64) -> bool {
     true
 }
 
+/// Lets go of the spots kept off about `from`, where no walk leads to any of what is left to do; whether there were any. (Shadowheart stood on the docks where no call brought them back, four
+/// spots of the quay were kept off for it, and the party, shut in by them, took every step of the round for a journey by the map, 2026-12-27.)
+pub(crate) fn unpen(player: &mut Player, from: Pos) -> bool {
+    let chart = &mut player.travel.chart;
+    let before = chart.shut.len();
+    chart.shut.retain(|id, (spot, _)| !((id.starts_with("loop ") || id.starts_with("stuck ")) && flat_distance(*spot, from) <= PENNED));
+    let gone = before - chart.shut.len();
+    if gone > 0 {
+        log_info!(LOG, "no walk leads anywhere from [{:.0}, {:.0}, {:.0}] with {gone} spots kept off about it: they are let go of", from[0], from[1], from[2]);
+        player.travel.forget_ways();
+    }
+    gone > 0
+}
+
 /// For a way of `who`'s from `from` to `to` that ends too far short of its target, at whatever distance from the host it is cut: where
 /// the spots that walks in vain had kept off are all that cuts it, those by the way are let go of, for it to be walked again. Whether
 /// they were. (Led away once from a spot on the stairs by the tombstone shop, the host stood fourteen metres from it for over two minutes, with
@@ -72,12 +86,12 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     let off: Vec<Kept> = super::kept_off(player, &map.grid).into_iter().filter(|(spot, _)| !kept.iter().any(|(_, own, _)| own == spot)).collect();
     let (mut no_jump, bars) = (player.travel.chart.no_jumps(), super::shut_bars(player, &map.grid));
     no_jump.retain(|spot| !missed.iter().any(|(own, _)| own == spot));
-    let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
+    let avoid = Avoid { shut: &off, no_jump: &no_jump, lips: &[], danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
     let freed = route_for(&map.grid, from, to, &links, avoid, reach).filter(|way| way.short <= DIAG_NOTE);
     player.travel.chart.let_go = Some((from, times + 1, Instant::now()));
     let Some(way) = freed else {
         no_jump.retain(|spot| !given_up.contains(spot));
-        let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
+        let avoid = Avoid { shut: &off, no_jump: &no_jump, lips: &[], danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
         if given_up.is_empty() || route_for(&map.grid, from, to, &links, avoid, reach).is_none_or(|way| way.short > DIAG_NOTE) {
             return Ok(false);
         }
@@ -106,6 +120,28 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     player.travel.forget_ways();
     crate::play::story::travel::look_again(player);
     Ok(!cutting.is_empty() || !jumped.is_empty())
+}
+
+/// For a pocket `who` stands in at `from`: where nothing but the spots kept off after walks in vain makes it one, they are let go of. Whether they were; once for each place, for one that stands
+/// barred in truth to be left by the map the next time. (Five books and scrolls picked up in one corner of the Open Hand's cellar were a walk to and fro there, the room's one way out was kept
+/// off, and the party left by a waypoint, to walk back 460 metres for the caves' last chest, 2026-12-27.)
+pub(crate) fn pocket_of_its_own(player: &mut Player, who: &str, from: Pos) -> Result<bool, BridgeError> {
+    let chart = &mut player.travel.chart;
+    if chart.let_go.is_some_and(|(at, _, when)| flat_distance(at, from) <= PENNED && when.elapsed() < LET_GO_AGE) {
+        return Ok(false);
+    }
+    let own = |id: &str| id.starts_with("loop ") || id.starts_with("stuck ");
+    let held = chart.shut.clone();
+    chart.shut.retain(|id, _| !own(id));
+    if held.len() == chart.shut.len() || super::cramped(player, who, from)? {
+        player.travel.chart.shut = held;
+        return Ok(false);
+    }
+    log_info!(LOG, "only spots kept off after walks in vain make a pocket of the ground about [{:.0}, {:.0}, {:.0}]: they are let go of", from[0], from[1], from[2]);
+    player.travel.chart.let_go = Some((from, 1, Instant::now()));
+    player.travel.forget_ways();
+    crate::play::story::travel::look_again(player);
+    Ok(true)
 }
 
 impl super::Chart {
@@ -246,7 +282,7 @@ fn diagnose(map: &Arc<LevelMap>, from: Pos, to: Pos, usable: &[Link], avoid: Avo
     let map = Arc::clone(map);
     let (usable, shut, no_jump, danger, bars, drop_leap) = (usable.to_vec(), avoid.shut.to_vec(), avoid.no_jump.to_vec(), avoid.danger.to_vec(), avoid.bars.to_vec(), avoid.drop_leap);
     let made = std::thread::Builder::new().name("bg3bot-diagnosis".into()).spawn(move || {
-        told(&map.grid, from, to, &usable, Avoid { shut: &shut, no_jump: &no_jump, danger: &danger, drop_leap, company: 0, bars: &bars }, reach, short);
+        told(&map.grid, from, to, &usable, Avoid { shut: &shut, no_jump: &no_jump, lips: &[], danger: &danger, drop_leap, company: 0, bars: &bars }, reach, short);
         DIAGNOSING.store(false, Ordering::Relaxed);
     });
     if made.is_err() {

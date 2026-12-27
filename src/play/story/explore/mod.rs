@@ -27,7 +27,7 @@ pub(crate) mod treasure;
 mod walled;
 
 use extras::{bring, extras, quests};
-pub(crate) use limits::{barred, guarded, not_yet, off_limits};
+pub(crate) use limits::{barred, door_held, guarded, not_yet, off_limits};
 use limits::{closed_off, within, within_flat};
 use report::{clusters, picture};
 use tinker::{look_again, tinker, TOOL_NEAR};
@@ -298,6 +298,12 @@ impl Explorer {
         }
     }
 
+    /// Whether the party has seen ground of `level` within `reach` metres of `at`, on its storey: it has been there, or by.
+    pub(crate) fn been_by(&self, level: &str, at: Pos, reach: f64) -> bool {
+        let (Some((_, all)), Some(seen)) = (self.tiles.as_ref().filter(|(of, _)| of == level), self.seen.get(level)) else { return false };
+        all.iter().any(|t| seen.contains(&t.key) && flat_distance(t.spot, at) <= reach && (t.spot[1] - at[1]).abs() <= reach)
+    }
+
     /// How many of the spots of `level` were seen, of how many, and how many no walk got to (or could ever: see [`walled`]): where it
     /// was taken up.
     pub(crate) fn coverage(&self, level: &str) -> Option<(usize, usize, usize)> {
@@ -465,16 +471,14 @@ impl Explorer {
 /// twenty-four, 2026-12-26.)
 pub(super) fn heed(player: &mut Player, level: &str, from: Pos) -> Result<bool, BridgeError> {
     if player.story.explore.tiles.as_ref().is_none_or(|(of, _)| of != level) {
-        let capped = super::levels::capped(player)?;
         let Some(map) = player.travel.chart.maps.of(level) else { return Ok(false) };
         // (A guide's places where there are some, walked to first: they take the party where there is something to do.
         // Then every part of the ground not seen on the way, so that no corner of the map is left. On the ship, where
         // everything is touched, the ground alone.)
         let guided = if super::loot::touch::everything_on(level) { Vec::new() } else { guide::spots(level, &map.grid) };
         let places = guided.len();
-        // (Every one of the party at the top level: the guide's places only, where the ground earns nothing. The Lower City's plain ground, a thousand parts of it, was roamed over
-        // for experience nobody could be given any more, 2026-12-21.)
-        let all: Vec<Tile> = guided.into_iter().chain(if capped { Vec::new() } else { tiles(&map.grid) }).collect();
+        // (At the top level too, where ground earns nothing: "make sure every single map in all acts are fully explored", the user, 2026-12-27.)
+        let all: Vec<Tile> = guided.into_iter().chain(tiles(&map.grid)).collect();
         log_info!(LOG, "{} spots of {level} to see ({places} of a guide, then {} parts of its ground)", all.len(), all.len() - places);
         player.story.explore.take_up(level, all);
     }
@@ -604,6 +608,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let mut closed = closed_off(player, &level);
         closed.extend(rooms::shut(name, &level));
         let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
+        let open = with_their_chests(player, &level, open)?;
         let (open, focused) = focus::narrow(player, name, &level, open);
         // (Ground, chests, things lying about and levers in one tour; for experience alone the ground that pays, and nothing on the way.)
         let mut planned = if focus::xp_first(player, name, &level) { None } else { tour::next(player, who, name, &level, from, &open, (&dangers, &closed))? };
@@ -763,6 +768,33 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
 }
 
+/// The tiles of `open` without a guide's chests that are opened already, or stand on another floor than the tile.
+fn with_their_chests(player: &mut Player, level: &str, open: Vec<Tile>) -> Result<Vec<Tile>, BridgeError> {
+    let (chests, mut rest): (Vec<Tile>, Vec<Tile>) = open.into_iter().partition(|t| guide::a_chest(level, t.key));
+    let there = super::loot::about::chests_at(player, &chests.iter().map(|t| t.spot).collect::<Vec<_>>())?;
+    rest.extend(chests.into_iter().zip(there).filter(|(_, there)| *there).map(|(t, _)| t));
+    Ok(rest)
+}
+
+/// How long a walk each place at its end is worth, in metres: one that brings experience, another of a guide's, and a patch of bare ground or a mere way in.
+const WORTH_WALKING: (f64, f64, f64) = (250.0, 100.0, 25.0);
+
+/// Whether a walk of `walk` metres to a place is worth what of `open` lies together at its end (as each of [`WORTH_WALKING`]): one longer than [`TRIP`] is made for no lone leftover. (The last sixty
+/// spots of Rivington were four and five hundred metres apart, and the party crossed the land and back for each: "still a lot of wasted movements help fix it", the user, 2026-12-27. What lies so
+/// is had when the party comes by.)
+fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64) -> bool {
+    let worth = |t: &Tile| match () {
+        () if level.is_some_and(|level| guide::pays(level, t.key)) => WORTH_WALKING.0,
+        () if level.is_some_and(|level| guide::a_way_in(level, t.key)) => WORTH_WALKING.2,
+        () if guide::guided(t.key) => WORTH_WALKING.1,
+        () => WORTH_WALKING.2,
+    };
+    let together = open.iter().filter(|t| flat_distance(t.spot, to.spot) <= GROUP && (t.spot[1] - to.spot[1]).abs() <= NEIGHBOUR_HEIGHT);
+    // (The floors of one of a guide's places are one place.)
+    let mut places = BTreeSet::new();
+    walk <= TRIP || walk <= together.filter(|t| !guide::guided(t.key) || places.insert((t.key[0], t.key[1]))).map(worth).sum()
+}
+
 /// Of the unseen `spots`, the one to journey to when none is a short walk off: that of the largest group for the walk to
 /// it, walked from here (`walked`) or from a waypoint (`by_map`: its name and the walk). With it the waypoint to go by,
 /// where that saves much. Only what a walk leads to counts, a guide's place (`places` says which are) for more than bare
@@ -778,7 +810,7 @@ fn group(spots: &[Pos], places: &[bool], walked: &[Option<f64>], by_map: &[Optio
         (Some(here), Some(there)) => Some(here.min(there)),
         (here, there) => here.or(there),
     };
-    let worth = |i: usize| trip(i).filter(|walk| *walk <= FAR_TRIP).map(|walk| (i, size(i) as f64 / walk.max(NO_TRIP), size(i)));
+    let worth = |i: usize| trip(i).filter(|walk| *walk <= FAR_TRIP.min(WORTH_WALKING.0 * size(i) as f64)).map(|walk| (i, size(i) as f64 / walk.max(NO_TRIP), size(i)));
     let (best, _, _) = (0..spots.len()).filter_map(worth).filter(|(_, _, size)| *size >= WORTH_A_JOURNEY).max_by(|a, b| a.1.total_cmp(&b.1))?;
     let place = by_map[best].as_ref().filter(|(_, walk)| walked[best].is_none_or(|here| worth_it(here, *walk))).map(|(place, _)| place.clone());
     Some((best, place))

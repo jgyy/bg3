@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use asks::{foresee, whom};
 
+use super::undone::trip::{self, BACK_FOR_QUESTS};
 use super::{act2, city, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -186,7 +187,7 @@ pub(crate) const SHORT_AT_THE_PASS: &str = "came to the road down short of its l
 /// besides, but for shopping (a trader the party has nothing to buy from was walked to across the land; the required rounds of Rivington's and Wyrm's
 /// Crossing's traders were walked again for nothing, the party short of the Lower City's level, 2026-12-21: "so much walking around not taking exp").
 fn short_retaken(o: &Objective) -> bool {
-    !matches!(o.goal, Goal::Shop(_))
+    !matches!(o.goal, Goal::Shop(_) | Goal::Prizes)
 }
 
 /// The quests of the first act that nothing is to be had of a second time: the inn burnt, the locket a child's, the duergar elder's offer spent.
@@ -203,7 +204,7 @@ const SPENT: [&str; 5] = [
 /// shops: those the line takes at its own time); how many it was. Whatever the walks had learnt against them is let go of.
 fn reopen_act_one(player: &mut Player) -> usize {
     let mut reopened = 0;
-    for m in MAIN_LINE.iter().filter(|m| act_of(m.level) == 1 && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))) {
+    for m in MAIN_LINE.iter().filter(|m| act_of(m.level) == 1 && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes)) {
         player.story.fruitless.remove(m.name);
         super::gone::go_again(player, m.name);
         if player.story.given_up.remove(m.name).is_some() {
@@ -226,7 +227,7 @@ pub(crate) fn reopen_for_experience(player: &mut Player) -> usize {
     // last handful of places a walk leads to held the journey up for minutes each time, the party walking the cursed lands with the first act's fights and quests
     // waiting, 2026-12-20: "still roaming around not even gaining any exp from act 1".)
     let here = |m: &Objective| m.level == "SCL_Main_A" && matches!(m.goal, Goal::Hunt);
-    for m in MAIN_LINE.iter().filter(|m| (act_of(m.level) == 1 || here(m)) && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Shop(_))) {
+    for m in MAIN_LINE.iter().filter(|m| (act_of(m.level) == 1 || here(m)) && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Shop(_) | Goal::Prizes)) {
         // (The hunts all: enemies standing are the experience to be had. A quest only where nothing was found to come of it and it was not tried of
         // late: the first journey of the kind took up all twenty steps given up, and the party walked from the Arcane Tower's generator, which no
         // walk reaches, to a barn 900 m off for a dowry chest, 2026-12-19: "its just looping around act 1 not farming exp at all".)
@@ -326,7 +327,9 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
         Done::Held(item) => held(player, item)?,
         Done::Lacks(item) => !held(player, item)?,
-        Done::Purse(begin, go_on) => crate::play::story::loot::gold(player, host)? >= if player.story.current().is_some_and(|o| matches!(o.goal, Goal::Shop(_))) { go_on } else { begin },
+        Done::Purse(begin, go_on) => {
+            crate::play::story::loot::gold(player, host)? >= if player.story.current().is_some_and(|o| matches!(o.goal, Goal::Shop(_) | Goal::Prizes)) { go_on } else { begin }
+        }
         Done::Laid(item, obj, r) => !held(player, item)? && player.bridge.is("IsOnStage", item)? && player.bridge.distance(item, obj)?.is_some_and(|d| d <= r),
         Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
@@ -345,7 +348,9 @@ pub(crate) const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
 /// of the twelfth level grow to the eleventh again, 2026-12-22. And with Minthara, of the sixth, among them no step of the prison held any more: the party left its
 /// captives and guards for the towers' hall, 2026-12-23.)
 pub(crate) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
-    let members: Vec<String> = crate::play::story::party(player)?.into_iter().filter(|m| !GUESTS.iter().any(|guest| m.contains(guest))).collect();
+    let party = crate::play::story::party(player)?;
+    let guest = |m: &String| GUESTS.iter().any(|guest| m.contains(guest)) || crate::play::story::roster::fetched_for_a_step(player, m);
+    let members: Vec<String> = party.into_iter().filter(|m| !guest(m)).collect();
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
     if asks.is_empty() {
         return Ok(false);
@@ -378,7 +383,7 @@ const OUT_OF_THE_PASS: [&str; 2] = ["grow strong enough to leave the Mountain Pa
 /// on, to the Mountain Pass by the map (once), then back to the cursed lands; from the pass back to them once nothing is
 /// left there but the way down. What either land still holds is its own line's, taken up as far as it is not done.
 fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static Objective> {
-    if !player.story.given_up.contains_key(act2::TRIP) && !player.story.given_up.contains_key(act2::QUESTS_TRIP) {
+    if ![act2::TRIP, act2::QUESTS_TRIP, BACK_FOR_QUESTS].iter().any(|trip| player.story.given_up.contains_key(*trip)) {
         return None;
     }
     // (By the map to the inn only where the map shows the inn: the party that came down once and went straight back has not found
@@ -400,7 +405,7 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
 /// (The user, 2026-12-15: "dont keep on roaming around wilderness doing nothing".)
 pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
     // (Not on a side branch: the mark is the run's own, and the branch's older save has its prey yet.)
-    player.branches.under.is_none() && matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(act2::TRIP)
+    player.branches.under.is_none() && matches!(level, "WLD_Main_A" | "CRE_Main_A") && [act2::TRIP, BACK_FOR_QUESTS].iter().any(|trip| player.story.given_up.contains_key(*trip))
 }
 
 /// Whether the party is back in `level`, one of the first act's lands, for the experience they still hold (see `act2::FARM`): it goes to the
@@ -489,7 +494,9 @@ impl crate::play::story::Story {
         let undone: Vec<&'static str> = self
             .given_up
             .iter()
-            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop(_) | Goal::Explore)))
+            .filter(|(name, (_, at))| {
+                saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Empty(_) | Goal::Shop(_) | Goal::Prizes | Goal::Explore))
+            })
             .map(|(name, _)| *name)
             .collect();
         for name in undone {
@@ -548,7 +555,7 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
     let fruitless = player.story.fruitless.clone();
     // (Nor the journeys to the first act's lands: each load of an older save made them due again, and the party went back and forth between the acts after
     // every load of an afternoon, 2026-12-19: "kept on spamming waypoint back and forth act 1 and 2".)
-    let journeys = [act2::TRIP, act2::QUESTS_TRIP, act2::QUESTS_REOPENED, act2::ON_TO_THE_PASS, SWEPT_ACT_ONE];
+    let journeys = [act2::TRIP, BACK_FOR_QUESTS, act2::QUESTS_TRIP, act2::QUESTS_REOPENED, act2::ON_TO_THE_PASS, SWEPT_ACT_ONE];
     player.story.given_up.retain(|name, (_, at)| *at <= made || journeys.contains(name) || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
     player.story.fruitless.retain(|_, first| *first <= made + LONG_BEFORE);
     super::gone::rewind(player, made);
@@ -677,10 +684,10 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 super::questing::First::Later => continue,
                 super::questing::First::Over => break,
             }
-            if skim && !super::act1::sweep::FIRST.contains(&o.name) && (!o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Travel(_))) {
+            if skim && !super::act1::sweep::FIRST.contains(&o.name) && (!o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes | Goal::Travel(_))) {
                 continue;
             }
-            if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+            if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes) {
                 continue;
             }
             // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
@@ -868,6 +875,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                     );
                     return Ok(None);
                 }
+                trip::taken_up(player, o);
                 if o.name == act2::QUESTS_TRIP && !player.story.given_up.contains_key(act2::QUESTS_REOPENED) {
                     player.story.give_up(act2::QUESTS_REOPENED);
                     let reopened = reopen_act_one(player);
@@ -919,7 +927,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         // (With no quest and no prey left, and the party short of the second act's level, a Dark Urge explores after all.)
         if enough && super::urge::left(player, o)
             || super::urge::goes_by(player, o) && (o.goal != Goal::Explore || party_at_least(player, ACT_TWO_LEVEL)?)
-            || sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))
+            || sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes)
         {
             continue;
         }

@@ -29,6 +29,11 @@ pub(crate) fn is_mound(name: &str) -> bool {
     mounds::MOUNDS.iter().any(|(mound, _)| crate::bridge::osi::same(mound, name))
 }
 
+/// What lies under the mound `name`, once it is dug up (None: it is no mound of the game's).
+pub(crate) fn under(name: &str) -> Option<&'static str> {
+    mounds::MOUNDS.iter().find(|(mound, _)| crate::bridge::osi::same(mound, name)).map(|(_, under)| *under)
+}
+
 /// Has the mounds the party has noticed asked for anew: one more was noticed a moment ago.
 pub(crate) fn look_anew(player: &mut Player) {
     player.story.explore.treasure.digs.look_anew();

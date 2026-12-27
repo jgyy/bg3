@@ -171,10 +171,12 @@ pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     if player.state.in_combat() {
         return Ok(None);
     }
-    let Some(Errand { key, lock, since, limit, in_passing }) = player.story.loot.keys.errand.clone() else {
+    // (One seen by the way is set out for in the same breath: left to the next look, the walk under way took the party up a ladder first, and it stood half a minute there to come down again
+    // for the key and go back up, 2026-12-27.)
+    if player.story.loot.keys.errand.is_none() {
         gather::by_the_way(player, host)?;
-        return Ok(None);
-    };
+    }
+    let Some(Errand { key, lock, since, limit, in_passing }) = player.story.loot.keys.errand.clone() else { return Ok(None) };
     player.story.loot.keys.stepped = Some(Instant::now());
     let holder = jars::holder(player, &key)?;
     if let Some(holder) = &holder {
@@ -197,7 +199,7 @@ pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     // (Before it, waiting for somebody to look away, nobody gets any nearer: a jeweller's key was left in the moment the fog hid the hand that reached for it, 2026-12-26.)
     let by_it = player.bridge.distance(host, &place)?.is_some_and(|d| d <= REACH.1);
     let refused = player.story.loot.locks.was_seen(&place) && !player.story.loot.locks.may_pick(&place);
-    if since.elapsed() >= limit || refused || !by_it && travel::walk_up_stalled(player, host, &place) {
+    if since.elapsed() >= limit || refused || !by_it && travel::in_vain(player, host, &place) {
         log_info!(LOG, "{key}, the key of {lock}, is left where it is: it was not come by");
         player.story.loot.keys.left.insert(key);
         player.story.loot.keys.errand = None;

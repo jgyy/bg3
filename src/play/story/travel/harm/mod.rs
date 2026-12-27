@@ -87,13 +87,14 @@ pub(crate) struct Ground {
     crossing_until: Option<Instant>,
     /// who harmed the party at each of the places kept clear of (`Story::harmed`)
     by: Vec<(Pos, BTreeSet<String>)>,
-    /// spots of [`GENTLE`] ground, and when each was found so
-    gentle: Vec<(Pos, Instant)>,
+    /// spots of [`GENTLE`] ground, when each was found so, and whether it grows there ([`GROWTH`])
+    gentle: Vec<(Pos, Instant, bool)>,
 }
 
 /// Forgets the places kept clear of for what harmed the party there, where all that did is dead or destroyed: called once a fight is won. (The bulette broke out of the ground
 /// under the party, a blow before the fight; it fell, and the one way on to the myconids, over that spot, stayed shut: the party went off by the map, 2026-12-23.)
 pub(crate) fn outlived(player: &mut Player) -> Result<(), BridgeError> {
+    player.story.lava.fought();
     let mut gone: Vec<Pos> = Vec::new();
     for (at, by) in player.story.ground.by.clone() {
         let mut over = !by.is_empty();
@@ -122,9 +123,25 @@ pub(in crate::play::story) fn safe_again(player: &mut Player) {
 }
 
 impl Ground {
+    /// Whether `at` lies right by a spot found to be [`GENTLE`].
+    fn known_gentle(&self, at: Pos) -> bool {
+        self.gentle.iter().any(|(spot, ..)| flat_distance(*spot, at) <= GENTLE_ABOUT.0 && (spot[1] - at[1]).abs() < 1.0)
+    }
+
+    /// Whether `at` lies about a spot where something grows ([`GROWTH`]).
+    fn overgrown(&self, at: Pos) -> bool {
+        self.gentle.iter().any(|(spot, _, grows)| *grows && flat_distance(*spot, at) <= GROWS.0 && (spot[1] - at[1]).abs() <= GROWS.1)
+    }
+
     /// The spots the ways keep off now: none while such ground is gone through.
     pub(crate) fn spots(&self) -> impl Iterator<Item = Kept> + '_ {
         self.spots.iter().filter(|(_, until)| !self.braved && Instant::now() < *until).map(|(at, _)| (*at, HOT))
+    }
+
+    /// Whether what lies `at` a place is in ground that hurts now. (Between the burning wrecks of two Steel Watchers the party stepped to the dead and was sent off again for half a minute,
+    /// 2026-12-27: "characters kept looping fix it".)
+    pub(in crate::play::story) fn burns_at(&self, at: Option<Pos>) -> bool {
+        self.passing() && at.is_some_and(|at| self.spots().any(|(spot, wide)| flat_distance(spot, at) <= wide + TREAD && (spot[1] - at[1]).abs() < 2.0))
     }
 
     /// Keeps the ways off `at` for `long`. Whether that is news.
@@ -192,6 +209,11 @@ const DARK: &str = "SurfaceDarknessCloud";
 const GENTLE: [&str; 9] = ["SurfaceGrease", "SurfaceOil", "SurfaceAlienOil", "SurfaceAlcohol", "SurfaceVines", "SurfaceOvergrowth", "SurfaceWaterFrozen", "SurfaceBloodFrozen", "SurfaceBlackPowder"];
 /// How near a spot whose ground was told to be [`GENTLE`] the rest of that ground is taken to be as well, in metres, and for how long.
 const GENTLE_ABOUT: (f64, Duration) = (4.0, Duration::from_secs(300));
+/// Those of them that grow over a whole yard, and how far about a spot of them, and how much higher or lower, the rest is taken for the same, in metres. (Under the eagles' nest of the monastery
+/// each step onto more of the vines was ground that hurts, the way found anew thirty-eight times in a minute, now 25 m long and now 53, 2026-12-27.)
+const GROWTH: [&str; 2] = ["SurfaceVines", "SurfaceOvergrowth"];
+/// See [`GROWTH`].
+const GROWS: (f64, f64) = (12.0, 4.0);
 /// How near a spot ahead a thing the game knows lies whose ground is asked after for it, in metres, and how many of them are asked at most.
 const WITNESSES: (f64, usize) = (2.0, 4);
 /// How long after a turn of a fight the game may still call the ground about the party dangerous for what is no more there: a cleric's spirits let go.
@@ -241,13 +263,17 @@ fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -
 /// Which of `places` that the game calls dangerous (`hurts`) lie on [`GENTLE`] ground: told by what lies under whoever stands there, for a spot ahead by what lies under the things the game
 /// knows right by it, and by a spot found so near it a moment before.
 fn gentle_among(player: &mut Player, places: &[(String, Pos)], hurts: &[bool]) -> Result<Vec<bool>, BridgeError> {
-    player.story.ground.gentle.retain(|(_, since)| since.elapsed() < GENTLE_ABOUT.1);
+    player.story.ground.gentle.retain(|(_, since, _)| since.elapsed() < GENTLE_ABOUT.1);
     let mut gentle = vec![false; places.len()];
     for k in (0..places.len()).filter(|k| hurts[*k]) {
         let (who, at) = &places[k];
-        let known = |ground: &Ground| ground.gentle.iter().any(|(spot, _)| flat_distance(*spot, *at) <= GENTLE_ABOUT.0 && (spot[1] - at[1]).abs() < 1.0);
-        if !known(&player.story.ground) {
+        if !player.story.ground.known_gentle(*at) {
             let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
+            // (Ahead, amid what grows: more of it. Under one who stands there it is asked what lies.)
+            if !there && player.story.ground.overgrown(*at) {
+                gentle[k] = true;
+                continue;
+            }
             let asked = if there { vec![who.clone()] } else { crate::play::story::chart::things_by(player, *at, WITNESSES.0, WITNESSES.1) };
             let asks: Vec<Value> = asked.iter().flat_map(|thing| ["GetSurfaceGroundAt", "GetSurfaceCloudAt"].map(|query| json!({ "query": query, "args": [thing, null] }))).collect();
             let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
@@ -256,8 +282,10 @@ fn gentle_among(player: &mut Player, places: &[(String, Pos)], hurts: &[bool]) -
                 continue;
             }
             log_info!(LOG, "the ground about [{:.0}, {:.0}, {:.0}] is {}: walked over", at[0], at[1], at[2], lies.iter().find(|name| GENTLE.contains(name)).unwrap_or(&""));
-            player.story.ground.gentle.push((*at, Instant::now()));
-            player.story.ground.spots.retain(|(spot, _)| flat_distance(*spot, *at) > GENTLE_ABOUT.0);
+            let grows = lies.iter().any(|name| GROWTH.contains(name));
+            player.story.ground.gentle.push((*at, Instant::now(), grows));
+            let about = if grows { GROWS.0 } else { GENTLE_ABOUT.0 };
+            player.story.ground.spots.retain(|(spot, _)| flat_distance(*spot, *at) > about);
             player.travel.chart.forget_way();
         }
         gentle[k] = true;
@@ -677,6 +705,17 @@ mod tests {
         assert!(!only_gentle(&["SurfaceGrease", "SurfaceNone", "SurfaceFire", "SurfaceNone"]), "it burns beside");
         assert!(!only_gentle(&["SurfaceGrease", "SurfacePoisonCloud"]) && !only_gentle(&[]));
         assert!(GENTLE.iter().all(|name| !HARMLESS.contains(name) && !CROSSABLE.contains(name)));
+    }
+
+    #[test]
+    fn vines_are_taken_to_grow_on_and_grease_is_not() {
+        let mut ground = Ground::default();
+        ground.gentle.push(([61.0, 34.0, 50.0], Instant::now(), true));
+        assert!(ground.known_gentle([63.0, 34.5, 50.0]) && !ground.known_gentle([72.0, 35.0, 52.0]));
+        assert!(ground.overgrown([72.0, 35.0, 52.0]), "the same yard");
+        assert!(!ground.overgrown([61.0, 40.0, 50.0]) && !ground.overgrown([80.0, 34.0, 50.0]), "a floor above, and far off");
+        ground.gentle[0].2 = false;
+        assert!(!ground.overgrown([72.0, 35.0, 52.0]));
     }
 
     #[test]

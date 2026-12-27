@@ -26,9 +26,9 @@ mod pick;
 mod walks;
 pub(crate) use owed::{main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
-use walks::{elsewhere, ASKED, FAR_SHORT, NEAR_ENOUGH};
 pub(crate) use walks::{first_by_the_map, nearest_to_each, nearest_within_each, round_trip};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
+use walks::{ways_out, ASKED, FAR_SHORT, NEAR_ENOUGH};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.waypoint");
@@ -374,7 +374,7 @@ pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<
         return Ok(None);
     }
     let mut places: Vec<(String, Pos)> =
-        elsewhere(player, host)?.into_iter().filter(|(place, at)| flat_distance(*at, barred) >= CLEAR_AT + CLEAR_OF_IT && !player.story.waypoints.no_walk_out.contains(place)).collect();
+        ways_out(player, host)?.into_iter().filter(|(place, at)| flat_distance(*at, barred) >= CLEAR_AT + CLEAR_OF_IT && !player.story.waypoints.no_walk_out.contains(place)).collect();
     places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
     for (place, at) in places {
         let towards = format!("clear of the bar on travel, towards {place}");
@@ -437,7 +437,7 @@ pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step
         return Ok(Some(Step::Acted(format!("{name}: by the map to where a camp is to be had"))));
     }
     let Some(from) = player.bridge.position(host)?.filter(|_| !over) else { return Ok(None) };
-    let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(place, _)| !player.story.waypoints.no_walk_out.contains(place)).collect();
+    let mut places: Vec<(String, Pos)> = ways_out(player, host)?.into_iter().filter(|(place, _)| !player.story.waypoints.no_walk_out.contains(place)).collect();
     places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
     for (place, at) in places {
         let towards = format!("out to rest, towards {place}");
@@ -538,6 +538,9 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         if ends {
             return Ok(None);
         }
+    }
+    if super::chart::pocket_of_its_own(player, host, from)? {
+        return Ok(Some(Step::Acted(format!("{name}: out of a pocket of the map's own making"))));
     }
     // (Nor where ground that hurts bars the way out for the moment: it burns out.)
     if player.story.ground.passing() {
@@ -676,6 +679,12 @@ pub fn travel(player: &mut Player, place: &str) -> bool {
     // (A journey to another region is asked about: the bot is the one asking.)
     player.asked = Some(Instant::now());
     true
+}
+
+/// Whether the bot asked for a journey by the map since `then`, whatever for.
+pub(crate) fn asked_since(player: &Player, then: Instant) -> bool {
+    let w = &player.story.waypoints;
+    w.stage != Stage::Idle || w.last.as_ref().is_some_and(|(_, at)| *at >= then) || w.started.is_some_and(|at| at >= then)
 }
 
 /// Starts a fast travel out of camp to the waypoint named `place`, for a host the camp's own way out does not take out of it (see

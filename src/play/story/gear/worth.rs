@@ -47,7 +47,7 @@ const ON_CONDITION: f64 = 0.4;
 /// What a passive that does something by itself (heals its wearer, harms whoever strikes it) is worth beside its boosts.
 const DOES: f64 = 0.5;
 /// Things worth more, or less, than their boosts tell, by a part of the name: to strikers, to casters.
-const KNOWN: [(&str, Gift); 12] = [
+const KNOWN: [(&str, Gift); 23] = [
     // (Two points more on every spell for each fire thrown, up to ten: no hat does more for a wizard with a fireball.)
     ("ArcaneAcuityOnFireDamage_Hat", Gift { striker: 0.0, caster: 5.0 }),
     ("ArcaneAcuity", Gift { striker: 0.5, caster: 3.0 }),
@@ -55,6 +55,22 @@ const KNOWN: [(&str, Gift); 12] = [
     ("PsionicMovement_Boots", Gift { striker: 2.5, caster: 1.5 }),
     ("RadiatingOrb", Gift { striker: 0.5, caster: 2.0 }),
     ("LegendaryEvasion", Gift::both(1.5)),
+    // (Two points of radiance on every hit at whoever stands in the light: the ring by the Gauntlet's necromancer.)
+    ("DamageBonusOnIlluminatedTarget", Gift { striker: 2.0, caster: 2.0 }),
+    // (A second leap, dash or drink with every fire spell cast, and one more a turn for whoever is under half its life.)
+    ("BonusActionOnFireSpell", Gift { striker: 0.0, caster: 3.5 }),
+    ("LowHP_BonusAction_Helmet", Gift { striker: 2.5, caster: 1.0 }),
+    // (Moves a third farther from a fight's first turn on.)
+    ("MomentumOnCombatStart", Gift { striker: 1.5, caster: 0.8 }),
+    // (A second blow with the scimitar each turn.)
+    ("OfSpeed_Scimitar", Gift { striker: 3.0, caster: 0.0 }),
+    // (A slot of every level but the highest given back a day, and the storm it is bound to.)
+    ("TheChromatic_Staff", Gift { striker: 0.0, caster: 4.0 }),
+    ("OfSpellPower_Quarterstaff", Gift { striker: 0.0, caster: 2.0 }),
+    ("TheAmplifier", Gift { striker: 0.0, caster: 1.0 }),
+    ("ArcaneTrickster_Ring", Gift { striker: 0.8, caster: 1.0 }),
+    ("Radiant_Radiating_Helmet", Gift::both(1.0)),
+    ("HeatOnWeaponDamage", Gift { striker: 0.8, caster: 0.0 }),
     ("ParalyzingCritical", Gift { striker: 2.0, caster: 0.0 }),
     ("Barbarian_Magic_Armor", Gift { striker: 1.0, caster: 0.0 }),
     // (For those of another calling, or for show.)

@@ -365,10 +365,11 @@ const HOMES: &[(&str, &str, Pos, f64)] = &[
 ];
 
 /// The keepers of shops whom no story of the party's makes a foe: a fight with one is a mishap. (Not the hag, whoever is of the cult or the goblins, nor those some quest may set against the
-/// party: Mystic Carrion, Danthelon, Rolan and Lorroakan.)
+/// party: Mystic Carrion, Danthelon, Rolan and Lorroakan. Nor the two at Felogyr's, who are of Bane's people and are beaten for the toys' quest: held for a mishap, that fight was taken back three
+/// times in as many minutes, 2026-12-27.)
 const PEACEFUL: &[&str] = &[
-    DAMMON, ARRON, OKTA, MATTIS, MOL, BLURG, DERRYTH, OMELUUM, TALLI, BARCUS, HUMBLETOES, FENTONSON, FYTZ, TEFOCO, NANSI, TOLNA, MOHAN, HELSIK, THRUMBO, TAMARA, AVERY, DONDO, BAREKI, GANNET, ARKLEIA,
-    HORST, GLYNDA, GRISKA, EXXVIKYAP, BUMPNAGEL, POPPER, BONEY,
+    DAMMON, ARRON, OKTA, MATTIS, MOL, BLURG, DERRYTH, OMELUUM, TALLI, BARCUS, HUMBLETOES, FENTONSON, FYTZ, TEFOCO, NANSI, TOLNA, MOHAN, HELSIK, THRUMBO, DONDO, BAREKI, GANNET, ARKLEIA, HORST, GLYNDA,
+    GRISKA, EXXVIKYAP, BUMPNAGEL, POPPER, BONEY,
 ];
 
 /// Whether `who` keeps a shop and has no quarrel with the party ([`PEACEFUL`]).
@@ -430,6 +431,15 @@ mod tests {
             assert!(trader.len() > 37 && trader.as_bytes()[trader.len() - 37] == b'_' && trader.starts_with("S_"), "{trader}");
         }
         assert!(known("S_GOB_Festivities_Trader_3c9f9d17-835c-46bf-929d-240e3b4adb55") && !known("S_GOB_PainPriest_cad1854b-8f41-4038-b640-156ee0272f81"));
+    }
+
+    #[test]
+    fn nobody_the_walkthrough_beats_is_held_for_a_peaceful_keeper() {
+        for o in MAIN_LINE {
+            if let Goal::Attack(foe) = o.goal {
+                assert!(!peaceful(foe), "{}: {foe} is beaten by the plan, and the fight taken back", o.name);
+            }
+        }
     }
 
     #[test]

@@ -29,9 +29,9 @@ const ANTIDOTE: &str = "S_UND_InjuredGnome_DuergarAntidote_a176e33f-37f4-4035-a1
 /// Thulla, the poisoned gnome on Spaw's platform (Act1_UND_LoneDuergar.txt:434).
 const THULLA: &str = "S_GLO_InjuredGnome_fcf53ac7-1805-4e57-b6ed-4f7b0f90cf96";
 /// Derryth Bonecloak, the dwarf who trades in the colony and sent her husband out for mushrooms (Act1_UND_MushroomHunter.txt:46).
-const DERRYTH: &str = "S_GLO_Derryth_2b537d2a-14c8-43b3-ab71-d537c925a2a7";
+pub(in crate::play::story::walkthrough) const DERRYTH: &str = "S_GLO_Derryth_2b537d2a-14c8-43b3-ab71-d537c925a2a7";
 /// Baelen Bonecloak, her husband, caught in the field of bibberbang (Act1_UND_MushroomHunter.txt:13).
-const BAELEN: &str = "S_GLO_Baelen_711bd763-780d-4132-9662-3a8a06da6b1b";
+pub(in crate::play::story::walkthrough) const BAELEN: &str = "S_GLO_Baelen_711bd763-780d-4132-9662-3a8a06da6b1b";
 /// Bernard, the Arcane Tower's automaton on its top floor, about (-27, 52, -284) (Act1_UND_ArcaneTower.txt:6).
 const BERNARD: &str = "S_UND_Automaton_5038c0f2-0022-4699-82ce-a319b30616bb";
 /// The play on the floor below him, about (-26, 43, -296), whose opening stanza is his riddle (Act1_UND_ArcaneTower.txt:72).
@@ -167,15 +167,20 @@ const THULLA_HEARD: (&[&str], &[&str]) = (
 /// What Blurg is answered (the tadpole told, the mind flayer sent for and heard out), and what is not.
 const BLURG_HEARD: (&[&str], &[&str]) = (
     &[
+        // (The tadpole comes up only once his Society is asked of: a host who asked for his wares first was never told more, and Omeluum never came, 2026-12-27.)
+        "never heard of the society",
         "a mind flayer infected me with a tadpole",
         "explain the whole story",
         "stifle your revulsion",
         "relax and let omeluum",
+        "swallow your disgust",
         "the myconids wouldn't appreciate",
+        "do you know anything about ceremorphosis",
+        "never seen a hobgoblin",
         "tell blurg about the tadpole",
         "can i talk to omeluum again",
     ],
-    &["never mind", "nothing to do with you", "attack", "die", "i'd rather not", "i'd never trust", "not refraining", "you'll die", "not your business", "slaves"],
+    &["never mind", "nothing to do with you", "attack", "die", "i'd rather not", "i'd never trust", "not refraining", "you'll die", "not your business", "slaves", "a privilege"],
 );
 /// What Omeluum is answered when the tadpole is first put to him, and what is not.
 const OMELUUM_HEARD: (&[&str], &[&str]) = (

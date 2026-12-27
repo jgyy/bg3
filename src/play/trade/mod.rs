@@ -71,7 +71,7 @@ pub const LARDER: i64 = 1200;
 /// How many camp supplies the party has to have before it spends a night it does not need (to go into a hunt fresh).
 pub const SPARE: i64 = 280;
 /// How many camp supplies the party buys up to when it trades.
-const FILL: i64 = LARDER;
+const FILL: i64 = 15 * NIGHT;
 /// How far about the host the traders of a level are looked for, in metres.
 const SCAN_RADIUS: f64 = 3000.0;
 /// How long the traders found on a level are taken to be all there are.
@@ -248,9 +248,9 @@ pub struct Trade {
 }
 
 impl Trade {
-    /// Forgets what was under way (a game loaded).
+    /// Forgets what was under way (a game loaded), but for how often a fight was taken back so: counted from nothing after each load, it would be taken back for ever.
     pub fn loaded(&mut self) {
-        *self = Trade::default();
+        *self = Trade { peace: std::mem::take(&mut self.peace), ..Trade::default() };
     }
 
     /// Forgets the count of the party's supplies (what the packs hold changed): they are counted afresh.
@@ -569,11 +569,11 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             // (Only when the party is free to go (it is at a hunt, or exploring), or the trader stands by its way: an
             // errand across the land in the middle of what the story asks next is one the story does not wait for (a
             // party fresh into the cursed lands once left for the inn's trader, unwarded, past the convoy it was there
-            // to meet). Short of two nights' worth the trader is gone to; passing by, the stock is filled up.)
+            // to meet). Short of two nights' worth the trader is gone to; passing by, one is stopped at for ten.)
             // (And nothing is bought out of the way while two nights and more are held.)
             let passing = player.bridge.position(host)?.is_some_and(|here| passing_by(here, at));
             let short = if player.story.lead.quests { SHORT_OF_QUESTS } else { SHORT };
-            if have >= if passing { FILL } else { short } || !(free || passing) {
+            if have >= if passing { SHORT } else { short } || !(free || passing) {
                 return if have >= short { kit::errand(player, host, &region, purse, free) } else { Ok(None) };
             }
             let place = match place {

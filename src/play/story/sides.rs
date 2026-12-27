@@ -161,7 +161,7 @@ impl Story {
     /// shops is given up. Whether it was (the story cannot go on without the others).
     pub(crate) fn put_off_crashing(&mut self, name: &'static str) -> bool {
         match super::walkthrough::branches::step_named(name) {
-            Some(o) if !o.optional && !matches!(o.goal, Goal::Shop(_)) => return false,
+            Some(o) if !o.optional && !matches!(o.goal, Goal::Shop(_) | Goal::Prizes) => return false,
             Some(o) => self.give_up(o.name),
             None => {
                 self.sides.crashing.insert(name, Instant::now() + CRASHING);
@@ -188,10 +188,28 @@ fn guarded(player: &mut Player, host: &str, name: &'static str, activity: impl F
     Ok(Some(step))
 }
 
+/// Whether the `host` is in the middle of a jump or on a ladder, which its walk sees to.
+fn on_its_way_over(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if super::chart::jumping(player) || super::chart::mid_jump(player, host) {
+        return Ok(true);
+    }
+    // (Asked of the game only where a climb was ordered of late.)
+    if !player.travel.ladders.contains_key(crate::bridge::osi::guid(host)) {
+        return Ok(false);
+    }
+    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
+    super::travel::ladder::on_one(player, host, at)
+}
+
 /// Sees to the party by the way, out of fights and talks: the first of its activities that has something to do, if one
 /// has (`began`: when this pass began).
 pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instant) -> Result<Option<Step>, BridgeError> {
     player.story.sides.at = None;
+    // (Nothing is picked up, opened or gone to out of the air or off a ladder: a herb asked for a second into a jump took Lae'zel back out of it, the jump counted as one that does not land,
+    // and the party went by the map to a waypoint for it, 2026-12-27.)
+    if on_its_way_over(player, host)? {
+        return Ok(None);
+    }
     // (Whoever of the party wears the "!" is heard before anything else, where the objective under way can wait for it.)
     let free = o.unseen.is_empty() && !o.unsaved && o.wards.is_empty();
     if free {
@@ -332,7 +350,7 @@ mod tests {
         story.loaded();
         assert!(story.sides.sits_out("foraging", Instant::now()) && !story.sides.sits_out("looting", Instant::now()), "the load after the crash changes nothing");
         assert!(story.given_up().contains_key(shops), "a round of shops is done with");
-        let must = MAIN_LINE.iter().find(|o| !o.optional && !matches!(o.goal, Goal::Shop(_))).expect("the line has steps it cannot do without");
+        let must = MAIN_LINE.iter().find(|o| !o.optional && !matches!(o.goal, Goal::Shop(_) | Goal::Prizes)).expect("the line has steps it cannot do without");
         assert!(!story.put_off_crashing(must.name), "the story cannot go on without it");
     }
 

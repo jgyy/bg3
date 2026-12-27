@@ -392,7 +392,7 @@ mod tests {
 
     /// A cast of `spell` at the event `seq`.
     fn cast(seq: i64, spell: &str, refused: bool) -> Cast {
-        Cast { seq, spell: spell.into(), refused }
+        Cast { seq, spell: spell.into(), refused, at: std::time::Instant::now() }
     }
 
     #[test]

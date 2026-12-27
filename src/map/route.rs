@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use super::barrier::{crossing, Line, HALF_DOOR};
+use super::falls::off_a_sliver;
 use super::grid::{Cells, Floor, Grid, Node, CELL, STEP};
 use crate::bridge::osi::Pos;
 
@@ -61,6 +62,8 @@ const DANGER_COST: f32 = 2.5;
 /// How near a spot where a jump did not land no jump starts or lands (the next spot along a wall mistaken for a gap
 /// is no better than the last).
 pub const NO_JUMP: f64 = 6.0;
+/// How near a spot a jump was refused from no other starts, in metres.
+const SAME_LIP: f64 = 0.6;
 /// The farthest a jump goes on any way, between the middles of the cells it joins (whoever jumps farther is not
 /// asked to: the map does not tell what a longer leap would clear).
 pub const MAX_JUMP: f64 = 5.0;
@@ -258,6 +261,8 @@ pub struct Avoid<'a> {
     pub shut: &'a [Kept],
     /// spots no jump starts or lands near ([`NO_JUMP`] about them: where jumps did not land, a wall that is no gap)
     pub no_jump: &'a [Pos],
+    /// spots the game has just refused a jump from: none starts within [`SAME_LIP`] of them (a step along the edge one may well be made)
+    pub lips: &'a [Pos],
     /// where enemies too strong for the walker's party stand (kept clear of where another way is not much longer)
     pub danger: &'a [Pos],
     /// the longest jump made over a drop, where it is shorter than the walker's own: its weakest follower's (None: any)
@@ -473,12 +478,13 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
     let danger: Vec<(Pos, f64)> = avoid.danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
     let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
     let toward = |p: Pos| to.map_or(0.0, |to| distance(p, to));
-    let start = start_near(grid, from)?;
+    let start = off_a_sliver(grid, start_near(grid, from)?, avoid.no_jump);
     let off = kept_off(grid, avoid.shut, grid.position(start));
     let bars = barred(avoid.bars);
     // (No jump starts or lands about the spots where jumps did not: they are a wall, a rail or a door the map does not
     // know, taken for a gap, and the next spot along it is no better than the last.)
     let no_jump = |p: Pos| avoid.no_jump.iter().any(|z| distance(p, *z) <= NO_JUMP);
+    let no_start = |p: Pos| no_jump(p) || avoid.lips.iter().any(|z| distance(p, *z) <= SAME_LIP);
     // (Ground on another floor than the target's is no place to stop at: the whole way is looked for the better.)
     let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
@@ -539,7 +545,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 let Some((n, cells)) = jump(grid, node, height, de, dn, leap, over_drop) else { continue };
                 let n = grid.floor(n);
                 // (No jump through a space the story kills in.)
-                if off[n.number] == OFF || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                if off[n.number] == OFF || no_start(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
                     continue;
                 }
                 let length = if k >= 4 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
@@ -550,13 +556,14 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
             // Where a ledge parts two floors: a jump up onto it, or down off it.
             for (_, (de, dn)) in AROUND[..4].iter().enumerate().filter(|(k, _)| leap >= LEDGE_JUMP && beside[*k].is_none()) {
                 let Some(n) = ledge(grid, node, height, *de, *dn).map(|n| grid.floor(n)) else { continue };
-                if off[n.number] == OFF || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                if off[n.number] == OFF || no_start(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
                     continue;
                 }
                 next.push((n, (n.height - height).abs() + company + LEDGE_COST, JUMPED));
             }
         }
         if !linked.is_empty() && linked[this.number] {
+            // (A leap known by hand has one edge to start from: refused once, it is made from there again.)
             along(grid, links, &joins, &this, |far, jumped| !jumped || !(off[far.number] == OFF || no_jump(here) || no_jump(far.position())), &mut next);
         }
         if next.is_empty() {

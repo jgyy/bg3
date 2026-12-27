@@ -44,6 +44,10 @@ const LAST_ROUNDS: &str = "IRN_IronThrone_State_EnteredFinalTurns_4cb05568-302e-
 const WHEEL: &str = "S_IRN_SubmersibleWheel_a98df4a1-6ea9-4e56-9630-46931647f971";
 /// The duke, who walks with the party once he is let out.
 const DUKE: &str = "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03";
+/// The mind flayer of the Society of Brilliance, held there where he was met in the Underdark, and set where he is.
+const OMELUUM: &str = "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53";
+/// See [`OMELUUM`].
+const OMELUUM_THERE: &str = "IRN_IronThrone_State_OmeluumPresent_ea0d5354-ea67-4518-b885-df0105230f9f";
 /// One who runs from the hub to the dock at the first alarm.
 const FIRST_OUT: &str = "S_GLO_IronThrone_EscapingHostage_614ceeec-24a5-4491-98b3-a83ab235f158";
 /// Set on each of the freed who has got to the submersible.
@@ -84,6 +88,8 @@ pub(super) const WARD_REACH: f64 = 17.0;
 const DUKE_WORN: f64 = 0.5;
 /// The wing the duke's cell is in.
 const DUKES_WING: usize = 1;
+/// The wing nobody is told off to: the first whose own cells are open, and who is back in time from there, takes it.
+const ANYBODYS: usize = 4;
 /// How many metres farther than another cell of its wing the duke's may lie to be opened first all the same: his way home is the longest.
 const DUKE_FIRST: f64 = 12.0;
 /// What halves the fire that bursts about the duke, and its mark (kept in mind by who cast it, at arm's length).
@@ -124,7 +130,7 @@ struct Cell {
 }
 
 /// The cells, wing by wing: west (48 m from the ladder), east (the duke's), south, and the hub by the ladder.
-const CELLS: [Cell; 8] = [
+const CELLS: [Cell; 10] = [
     Cell {
         wing: 0,
         of: "the first three of the west wing",
@@ -169,6 +175,15 @@ const CELLS: [Cell; 8] = [
         way: Way::Hand("S_GLO_IronThrone_Group4_Prisoner1_a1831c84-e443-4ba9-95b2-49758d576bf5"),
         inmates: &["S_GLO_IronThrone_Group4_Prisoner1_a1831c84-e443-4ba9-95b2-49758d576bf5"],
     },
+    // (Omeluum, where Blurg sent for him in the Underdark: tied to a bed as the other in the south, in the room south-west of the hub. He walks with whoever let him out, as the duke does.
+    // "Save Omeluum" was done in no campaign: 2026-12-27.)
+    Cell {
+        wing: ANYBODYS,
+        of: "nobody yet: the room of the mind flayer Omeluum",
+        way: Way::Lever("S_IRN_OmeluumRoom_Lever_22db60cd-b212-4763-aaa9-fb833b5f63a9", "S_IRN_OmeluumRoom_Door_6835ebd2-276a-491d-b055-e9555bcefa39"),
+        inmates: &[],
+    },
+    Cell { wing: ANYBODYS, of: "the mind flayer Omeluum", way: Way::Hand(OMELUUM), inmates: &[OMELUUM] },
     Cell {
         wing: 3,
         of: "the one in the torture room",
@@ -204,6 +219,8 @@ pub(in crate::play::combat) struct Rescue {
     pulled: BTreeMap<&'static str, Instant>,
     /// how many rounds the Throne stands, once asked
     rounds: Option<i64>,
+    /// who has taken the wing nobody was told off to
+    extra: Option<String>,
 }
 
 /// How many rounds `metres` of way take one who walks `pace` metres in a turn, dashing.
@@ -305,8 +322,10 @@ fn next(player: &mut Player, who: &str, t: &Turn, mine: usize, (here, wheel): (P
     }
     let (pace, stride) = (pace(player, who), reach::stride(player, who, t)?);
     let mut best: Option<(bool, f64, Cell, Pos, f64)> = None;
+    let extra = player.combat.rescue.extra.as_ref().is_none_or(|by| same(by, who)) && player.bridge.flag(OMELUUM_THERE, story::NULL_GUID)?;
     for cell in CELLS {
-        if (cell.wing != mine && !fallen.contains(&cell.wing)) || player.combat.rescue.pulled.get(cell.at()).is_some_and(|t| t.elapsed() < OPENS) || open(player, &cell)? {
+        let told = cell.wing == mine || fallen.contains(&cell.wing) || cell.wing == ANYBODYS && extra;
+        if !told || player.combat.rescue.pulled.get(cell.at()).is_some_and(|t| t.elapsed() < OPENS) || open(player, &cell)? {
             continue;
         }
         let Some(at) = player.bridge.position(cell.at())? else { continue };
@@ -321,6 +340,9 @@ fn next(player: &mut Player, who: &str, t: &Turn, mine: usize, (here, wheel): (P
         if best.as_ref().is_none_or(|(o, d, ..)| (other, counts) < (*o, *d)) {
             best = Some((other, counts, cell, at, there));
         }
+    }
+    if best.as_ref().is_some_and(|(_, _, cell, ..)| cell.wing == ANYBODYS) {
+        player.combat.rescue.extra = Some(who.to_string());
     }
     Ok(best.map(|(_, _, cell, at, there)| (cell, at, there)))
 }
@@ -396,7 +418,7 @@ fn all_aboard(player: &mut Player) -> Result<bool, BridgeError> {
             free.extend(cell.inmates);
         }
     }
-    for one in free.into_iter().filter(|one| *one != DUKE) {
+    for one in free.into_iter().filter(|one| ![DUKE, OMELUUM].contains(one)) {
         if !player.bridge.flag(REACHED, one)? && !player.bridge.is("IsDead", one)? {
             return Ok(false);
         }
@@ -557,14 +579,15 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
         return Ok(None);
     }
     let duke = same(who, DUKE);
+    let led = duke || same(who, OMELUUM);
     let mine = wing(player, who)?;
-    if mine.is_none() && !duke {
+    if mine.is_none() && !led {
         return Ok(None);
     }
     let (Some(here), Some(wheel)) = (player.bridge.position(who)?, player.bridge.position(WHEEL)?) else { return Ok(None) };
     let left = left(player)?;
     let late = player.bridge.flag(LAST_ROUNDS, story::NULL_GUID)?;
-    if !duke {
+    if !led {
         if let Some(step) = quicken(player, who, t)? {
             return Ok(Some(step));
         }
@@ -630,7 +653,7 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
                 return Ok(None);
             }
         }
-        let hurry = late || duke || time_to_go(far, left, pace(player, who));
+        let hurry = late || led || time_to_go(far, left, pace(player, who));
         if !hurry {
             return Ok(None);
         }

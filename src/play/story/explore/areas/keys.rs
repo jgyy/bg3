@@ -102,7 +102,7 @@ pub(super) fn under_way(player: &mut Player, who: &str, name: &str) -> Result<Op
     }
     player.travel.heading(&target, name);
     if !travel::walk_up(player, who, &target, USE_NEAR, TAKE_RANGE, name)? {
-        if travel::walk_up_stalled(player, who, &target) {
+        if travel::in_vain(player, who, &target) {
             leave(player, "no way to it");
             return Ok(None);
         }

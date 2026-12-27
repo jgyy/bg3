@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use about::caches;
 pub use about::reward;
 
 use super::travel;
@@ -54,6 +55,11 @@ impl Loot {
     /// Whether the container `chest` was emptied, or left for good.
     pub(crate) fn is_emptied(&self, chest: &str) -> bool {
         self.emptied.iter().any(|c| c == chest)
+    }
+
+    /// Whether a treasure was laid in `what` that nobody has opened yet.
+    pub(crate) fn is_sealed(&self, player: &Player, what: &str) -> bool {
+        about::sealed(player, what)
     }
 
     /// Leaves `thing` for a while.
@@ -109,6 +115,8 @@ const SEARCH_NEAR: f64 = 18.0;
 
 /// How close the host stands to a container to open it (the game walks it the last steps, as it does for a click).
 const OPEN_REACH: f64 = 5.0;
+/// How near whoever is sent to empty a container walks up to it, in metres, and from how far at the most it is opened.
+const AT_IT: (f64, f64) = (1.5, 3.5);
 /// How long the window of a container or a body opened is waited for before it is left as nothing that opens.
 const OPEN_TIME: Duration = Duration::from_secs(6);
 /// How long a window told to open is taken to be on its way or on show, where something else is to be asked of the game.
@@ -239,6 +247,10 @@ pub struct Loot {
     closes: u32,
     /// whether the container opened now was told to be opened once more, no window having come up
     asked_again: bool,
+    /// where whoever opens something was last seen come farther, and when (see `about::walks_up`)
+    walking_up: Option<(crate::bridge::osi::Pos, Instant)>,
+    /// the container opened anew, something being in it still after its Take All, and how many times
+    reopened: (String, u32),
     /// the bodies whose window did not come up when opened, each once for every time: opened again before they are left
     unopened: Vec<String>,
     /// when the game was last asked for the party's belongings in a prison's chest
@@ -272,10 +284,10 @@ pub struct Loot {
 }
 
 impl Loot {
-    /// Notes the fallen of a fight won.
+    /// Notes the fallen of a fight won, but for what was called up in it: a summon has nothing on it (seven skeletons were gone through one by one, 2026-12-27).
     pub fn fallen(&mut self, bodies: impl IntoIterator<Item = String>) {
         let now = Instant::now();
-        for body in bodies {
+        for body in bodies.into_iter().filter(|body| body.starts_with("S_") || !body.contains("_Summon")) {
             if !self.bodies.iter().any(|(b, _)| *b == body) {
                 self.bodies.push((body, now));
             }
@@ -326,53 +338,6 @@ impl Loot {
 /// The party's gold.
 pub fn gold(player: &Player, host: &str) -> Result<i64, BridgeError> {
     Ok(player.bridge.query("PartyGetGold", &[json!(host), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
-}
-
-/// The level's containers worth a walk, asked of the game once a level: nobody's, with something in them (those that
-/// stand locked are noted in `Loot::locked`).
-fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
-    let (level, mut names) = super::chart::objects_named(player, &CACHES);
-    names.retain(|n| !NOT_CACHES.iter().any(|w| n.contains(w)));
-    if let Some((of, known)) = &player.story.loot.caches {
-        if *of == level {
-            return Ok(known.clone());
-        }
-    }
-    let mut found = Vec::new();
-    let mut locked = Vec::new();
-    let mut asks = Vec::new();
-    for n in &names {
-        asks.push(json!({ "query": "IsInventoryEmpty", "args": [n, null] }));
-        asks.push(json!({ "query": "GetOwner", "args": [n, null] }));
-        asks.push(json!({ "query": "IsLocked", "args": [n, null] }));
-        asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
-        asks.push(json!({ "query": "IsContainer", "args": [n, null] }));
-    }
-    let answers = player.bridge.batch(&asks)?;
-    for (i, n) in names.iter().enumerate() {
-        let arg = |k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
-        let full = arg(0, 1).and_then(Value::as_i64) == Some(0);
-        let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
-        let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
-        let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
-        // (A crate that is scenery holds things and opens for nobody: the ship's two on its platforms were walked
-        // to again at every start, down a ladder and back up.)
-        let opens = arg(4, 1).and_then(Value::as_i64) == Some(1);
-        if let (true, true, Some(at)) = (full && opens, free, at) {
-            found.push((n.clone(), [at[0], at[1], at[2]]));
-            // (A locked one is picked, where nobody could see it done: see `lock`.)
-            if shut {
-                locked.push(n.clone());
-            }
-        }
-    }
-
-    if !level.is_empty() {
-        log_info!(LOG, "{level}: {} containers worth a walk (nobody's, not empty; {} of them locked)", found.len(), locked.len());
-        player.story.loot.caches = Some((level, found.clone()));
-        player.story.loot.locked = locked;
-    }
-    Ok(found)
 }
 
 /// Whether somebody the party is no match for stands by a container: a living enemy, or anybody two levels above
@@ -426,7 +391,7 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
         Some((opened, since)) if opened == what => *since,
         _ => {
             player.story.loot.opened = Some((what.to_string(), Instant::now()));
-            (player.story.loot.took, player.story.loot.asked_again) = (None, false);
+            (player.story.loot.took, player.story.loot.asked_again, player.story.loot.walking_up) = (None, false, None);
             log_debug!(LOG, "opening {what}");
             // (The walk up to it is over here: opened on the run, the window was lost to the rest of the walk one time in three.)
             player.bridge.stand_still(host)?;
@@ -442,19 +407,27 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     };
     let taken = player.story.loot.took.is_some_and(|t| t.elapsed() >= TAKEN_TIME);
     let mut how = Taking::Done;
-    if !taken && !player.bridge.is("IsInventoryEmpty", what)? {
+    // (One nobody opened yet is empty until its lid is up, and what was laid in it is rolled then.)
+    let walks = !body && !taken && about::walks_up(player, host, since.elapsed())?;
+    let rolled = body || since.elapsed() >= CHEST_OPEN_TIME && !walks || !about::sealed(player, what);
+    if !taken && !(rolled && player.bridge.is("IsInventoryEmpty", what)?) {
         // (Told once more where the order went unheard, as one in eight does, 2026-12-23. Never one the game is at: a slow lid's window came up as it was told again, and was closed by that, 2026-12-25.)
         let heard = player.state.last_use.as_ref().is_some_and(|(used, at)| *at >= since && crate::bridge::osi::guid(used) == crate::bridge::osi::guid(what));
-        if !body && !heard && player.story.loot.took.is_none() && !player.story.loot.asked_again && since.elapsed() >= ASKED_AGAIN {
+        // (And one whose lid is up with no window of it: a chest just unlocked with its key was left so, full, 2026-12-27.)
+        let ajar = !body && since.elapsed() >= CHEST_OPEN_TIME && player.bridge.is("IsOpened", what)?;
+        if !body && !walks && (!heard || ajar) && player.story.loot.took.is_none() && !player.story.loot.asked_again && since.elapsed() >= ASKED_AGAIN {
             player.story.loot.asked_again = true;
             log_debug!(LOG, "{what}: no window yet (open: {}): told to be opened once more", player.bridge.is("IsOpened", what)?);
             player.bridge.call("Use", &[json!(host), json!(what), json!(1), json!(1), json!("bg3bot_open")])?;
             return Ok(Taking::Underway);
         }
-        if player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME } {
+        if walks || player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME * if ajar { 2 } else { 1 } } {
             return Ok(Taking::Underway);
         }
         how = Taking::Shut;
+    }
+    if taken && !body && about::full_still(player, what)? {
+        return Ok(Taking::Underway);
     }
     player.story.loot.opened = None;
     player.story.loot.took = None;
@@ -476,6 +449,9 @@ const KEY_EVERY: u32 = 10;
 /// one that stays open has it pressed once more and is closed. The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     if let Some(step) = super::upkeep::camp::chest_panel(player, screen)? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = super::pocket::window(player, screen)? {
         return Ok(Some(step));
     }
     let Some(shown) = screen.widget(WINDOW.0) else {
@@ -749,7 +725,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     }
     // (Not through a closed door a few metres off: the engine, told to open what lies behind one, puts its user on the far side at once. The
     // walk to it goes by the map, and the door is opened, or its lock picked, on the way.)
-    if d <= OPEN_REACH && !travel::behind_a_door(player, host, &cache)? {
+    if about::in_reach(player, host, &cache, d)? {
         if locked {
             match lock::pick(player, host, &cache)? {
                 lock::Picked::Underway => return Ok(Some(Step::Acted("picking a lock".into()))),
@@ -766,11 +742,13 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
             Taking::Underway => return Ok(Some(Step::Acted("opening a container".into()))),
             Taking::Done => {
                 log_info!(LOG, "emptied {cache} (the party has {} gold)", gold(player, host)?);
+                player.travel.got_something();
                 player.story.loot.had.push(cache.clone());
             }
             Taking::Shut => log_info!(LOG, "leaving {cache}: it does not open"),
         }
         player.story.gear.check = true;
+        player.story.loot.finds.opened(&cache);
         player.story.loot.emptied.push(cache);
         player.story.loot.foraging = None;
         // (Kept now and then: a fall on the way to the next would take it all back.)
@@ -807,6 +785,34 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
         return Ok(None);
     }
     Ok(Some(Step::Acted("walking to a container".into())))
+}
+
+/// Empties `container`, the one thing the objective `name` is after: walked up to, its lock picked, or the container struck open where the rolls do not do it, and all it holds
+/// taken out. (Whoever goes alone or unseen picks up nothing by the way, see [`keep`], and what they came for would stay in its chest.)
+pub(super) fn empty_out(player: &mut Player, who: &str, container: &'static str, name: &'static str) -> Result<Step, BridgeError> {
+    if !travel::walk_up(player, who, container, AT_IT.0, AT_IT.1, name)? {
+        return Ok(Step::Acted(format!("{name}: walking up")));
+    }
+    match lock::pick(player, who, container)? {
+        lock::Picked::Underway => return Ok(Step::Waited(format!("{name}: its lock is being picked"))),
+        lock::Picked::No(why) => {
+            if !lock::batter(player, who, container, name)? {
+                log_info!(LOG, "{name}: {container} stays shut ({why})");
+                player.story.give_up(name);
+            }
+            return Ok(Step::Acted(format!("{name}: striking it open")));
+        }
+        lock::Picked::Open => {}
+    }
+    if matches!(take_all(player, who, container, false)?, Taking::Underway) {
+        return Ok(Step::Acted(format!("{name}: opening it")));
+    }
+    log_info!(LOG, "{name}: emptied {container}");
+    player.story.gear.check = true;
+    player.story.loot.emptied.push(container.to_string());
+    // (Kept over a restart of the bot, and taken back with an older save: asked of the game, an unopened container is as empty as one emptied.)
+    player.story.give_up(name);
+    Ok(Step::Acted(format!("{name}: emptied")))
 }
 
 /// Looks for the dead lying about the host with something on them still (the fallen of fights the bot no longer
@@ -908,11 +914,15 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             player.story.loot.done(&body);
             continue;
         }
-        if d > NEAR || !player.bridge.is("IsDead", &body)? {
+        // (One the story takes away as it falls is no body: at the doubles of the Self-Same trial's four empty spots windows were waited for, five seconds each, 2026-12-27.)
+        if d > NEAR || !player.bridge.is("IsDead", &body)? || !player.bridge.is("IsOnStage", &body)? {
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }
-        found.push((d, body));
+        // (One in the flames is left for later.)
+        if !player.story.ground.burns_at(player.bridge.position(&body)?) {
+            found.push((d, body));
+        }
     }
     // (The one walked to stays the one until it is looted: the nearest changes as the walk goes, and bodies on the
     // platform above and the floor below took turns, up and down the ladder between them.)

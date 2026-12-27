@@ -8,6 +8,7 @@ pub(super) mod rivington;
 pub(in crate::play::story::walkthrough) mod road;
 pub(crate) mod urge;
 pub(super) mod valeria;
+pub(super) mod wheel;
 pub(super) mod wyrmway;
 
 /// The journey back to Rivington and Wyrm's Rock from the Lower City.

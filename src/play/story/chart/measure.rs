@@ -270,7 +270,7 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
     let found: Vec<Option<Costs>> = std::thread::scope(|scope| {
         let (grid, links, no_jump, shut, bars) = (&map.grid, &links, &no_jump, &shut, &bars);
         let searches: Vec<_> =
-            froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, danger: &[], drop_leap, company, bars }, jumps))).collect();
+            froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, lips: &[], danger: &[], drop_leap, company, bars }, jumps))).collect();
         searches.into_iter().map(|search| search.join().ok().flatten()).collect()
     });
     Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
@@ -419,6 +419,15 @@ pub(super) fn plates(player: &Player, map: &LevelMap) -> Result<Vec<Pos>, Bridge
 /// keeping off them: only where the one that keeps off them falls short of the target, and the other gets well nearer.
 fn worth_the_traps(kept: f64, past: f64) -> bool {
     kept > DARK_SHORT && past + TRAP_GAIN <= kept
+}
+
+/// How much longer, in metres, a way that keeps out of the light may be than the plain one: being seen costs whoever is led past watchers a walk of half a minute.
+pub(super) const DARK_ROUND: f64 = 30.0;
+
+/// Whether one led past watchers takes the plain way `lit` rather than `dark`, the one that keeps out of the light: it gets nearer, or the dark one leads far round. (To the door of
+/// the Soft-Step trial's gem the dark way led out of the hall: Astarion broke down its door and walked about the corridors, 2026-12-27.)
+pub(super) fn worth_the_light(from: Pos, dark: &Route, lit: &Route) -> bool {
+    lit.short < dark.short || lit.short <= dark.short + DARK_SHORT && length(from, &lit.legs) + DARK_ROUND < length(from, &dark.legs)
 }
 
 /// The way for a step of the story's line (one that has to be done: no side matter, no exploring or hunting): where the way
@@ -688,6 +697,15 @@ pub(super) fn fence(player: &Player, grid: &Grid) -> Vec<Kept> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_in_the_dark_is_taken_unless_it_leads_far_round_or_ends_farther_off() {
+        let way = |east: f64, short: f64| Route { legs: vec![Leg::Walk([east, 0.0, 0.0])], short };
+        let from = [0.0, 0.0, 0.0];
+        assert!(!worth_the_light(from, &way(40.0, 0.5), &way(20.0, 0.5)), "twenty metres more to stay unseen");
+        assert!(worth_the_light(from, &way(120.0, 0.5), &way(20.0, 0.5)), "out of the hall and round");
+        assert!(worth_the_light(from, &way(10.0, 9.0), &way(20.0, 0.5)), "the dark way ends short");
+    }
 
     #[test]
     fn the_cells_a_walker_stands_on_are_done_with_so_the_door_after_them_is_next() {

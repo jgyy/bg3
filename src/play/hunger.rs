@@ -309,7 +309,7 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Waited("the gift is being picked".into())));
     }
     log_warning!(LOG, "nothing is given ({} artefacts in the window: {}): closing it", listed.len(), listed.join(", "));
-    note(player);
+    note(player, "gift");
     player.story.hunger.barred = true;
     if last_denial(player)? {
         log_warning!(LOG, "closed on nothing a third time, the window would cost the party Gale for good: a save is loaded instead");
@@ -324,14 +324,14 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     Ok(Some(Step::Acted("closed the gift's window".into())))
 }
 
-/// Writes the screen down as it stands, for a window that could not be worked to be learnt from.
-fn note(player: &Player) {
+/// Writes the screen down as it stands, for a window that could not be worked (`what` it was for) to be learnt from.
+pub(crate) fn note(player: &Player, what: &str) {
     let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return };
     let Ok(tree) = player.bridge.post("/ui/tree", &json!({ "all": true })) else { return };
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let file = dir.join(format!("gift-{at}.json"));
+    let file = dir.join(format!("{what}-{at}.json"));
     if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, tree.to_string()).is_ok() {
-        log_info!(LOG, "the gift's window as it stands is written to {}", file.display());
+        log_info!(LOG, "the window of the {what} as it stands is written to {}", file.display());
     }
 }
 

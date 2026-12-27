@@ -1,5 +1,5 @@
 //! What is done to a thing only with another thing in hand: the Orphic Hammer's own spell on Hope's chains, and a plain blow with it on the crystals that hold
-//! Orpheus's.
+//! Orpheus's; so is the cursed portrait of the Lower City struck with the Torch of Revocation.
 
 use serde_json::{json, Value};
 
@@ -73,7 +73,8 @@ mod tests {
 
     #[test]
     fn a_thing_struck_with_the_hammer_is_the_hosts_alone() {
-        assert!(STRUCK_WITH.iter().all(|(obj, thing)| hosts_alone(obj) && *thing == hope::HAMMER));
+        assert!(STRUCK_WITH.iter().all(|(obj, thing)| hosts_alone(obj) && !thing.is_empty()));
+        assert_eq!(STRUCK_WITH.iter().filter(|(_, thing)| *thing == hope::HAMMER).count(), 2, "Orpheus's chains");
         assert!(!hosts_alone("S_END_BlockingDoor"));
         assert!((cast_from(hope::CHAIN_BREAKER) - IN_HAND_FROM).abs() < f64::EPSILON);
     }

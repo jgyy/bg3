@@ -108,6 +108,14 @@ impl Menu {
         self.texts.iter().chain(self.earlier.iter().flat_map(|(texts, ..)| texts)).map(String::as_str).collect()
     }
 
+    /// When the answers `texts` were last given one of, if they were of late.
+    fn given(&self, texts: &[String]) -> Option<Instant> {
+        if self.texts == texts {
+            return Some(self.at);
+        }
+        self.earlier.iter().find(|(said, ..)| said == texts).map(|(_, _, at)| *at)
+    }
+
     /// Notes that the answers are off the screen: shown again, they have come back.
     fn left(&mut self) {
         self.gone = true;
@@ -196,7 +204,16 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     player.story.rolls = if player.story.rolling.as_deref() == Some(check.as_str()) { player.story.rolls + 1 } else { 1 };
     player.story.rolling = Some(check.clone());
     if player.story.rolls > ROLL_TRIES {
-        if let Some(host) = player.story.host().map(str::to_string) {
+        // (Not away from one of the party who is spoken to: a guard held Jaheira to account, the host was taken back at every second click, her talk sought again a second later, and one roll took
+        // 45 s, 2026-12-27.)
+        let mut its_own = false;
+        for member in crate::play::party::party(player)? {
+            if player.bridge.controlled(&member)? {
+                its_own = player.bridge.speaks_in(&member)?.is_some_and(|instance| player.state.dialogs.contains_key(&instance));
+                break;
+            }
+        }
+        if let Some(host) = player.story.host().map(str::to_string).filter(|_| !its_own) {
             if !player.bridge.controlled(&host)? {
                 log_info!(LOG, "the dice do not roll: taking the host back under control for its check");
                 player.bridge.control(&host)?;
@@ -623,7 +640,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let pick = wished.or(bribe).or(led).or(opened).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
     let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let mut picked = picked;
-    if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
+    // (What an earlier step wished for of the same answers is no talk going in circles: each companion in turn is offered the Emperor's gift in the same words.)
+    let another_s = wished == Some(i) && player.story.menu.as_ref().and_then(|m| m.given(&texts)).is_some_and(|at| player.story.current_since().is_some_and(|since| at < since));
+    if let Some(other) = not_again(&offered, &picked, i, wished == Some(i), &avoid).filter(|_| !another_s) {
         // (A talk begun, given the answer wished for, and left, over and over: the statue of a trial was bled for and left for half a minute, the trial running
         // already and its hall shut, 2026-12-23. "conversation looping fix it".)
         let begun = player.story.current().filter(|o| matches!(o.goal, Goal::Use(_) | Goal::Talk(_)) && o.prefer.iter().any(|p| texts[i].to_lowercase().contains(&p.to_lowercase())));
@@ -737,6 +756,7 @@ mod tests {
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
         let menu = Menu::answered(hub.clone(), vec![0], at(0), None);
+        assert_eq!((menu.given(&hub), menu.given(&sure)), (Some(at(0)), None), "when they were last answered is remembered");
         let menu = Menu::answered(sure.clone(), vec![0], at(1), Some(menu));
         assert_eq!(showing(Some(&menu), &hub, at(2)), Showing::Fresh(vec![0]), "picked once before");
         let menu = Menu::answered(hub, vec![0, 0], at(2), Some(menu));

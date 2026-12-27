@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::travel;
-use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -32,6 +32,9 @@ const ROLL: &str = "bg3bot_disarm";
 /// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out
 /// exploring or hunting, in metres.
 pub(super) const REACHES: (f64, f64) = (8.0, 12.0);
+/// How far from the host one that a check of the party's has shown is gone up to, flat, and up or down, in metres. ("for all the perception checks when character discovers ANYTHING, just
+/// interact with it", the user, 2026-12-27: 131 of 229 finds were traps, told in the log and walked past unless they lay within eight metres of the way.)
+const NOTICED: (f64, f64) = (25.0, 3.0);
 /// How far apart in height a trap is still on the host's floor.
 const SAME_FLOOR: f64 = 4.0;
 /// How far above or below the host a trap is that it goes to in passing: on its floor, not at the bottom of a ditch beside it. (The host jumped three metres down
@@ -133,9 +136,21 @@ pub(crate) struct Traps {
     beside: Option<Beside>,
     /// when the others were last sent out of such a trap's blast
     sheltered: Option<Instant>,
+    /// the GUIDs of those a check of the party's has shown: gone up to from farther off (see [`NOTICED`])
+    noticed: BTreeSet<String>,
 }
 
 impl Traps {
+    /// Notes that a check of the party's has shown `trap`: it is gone up to and made safe, not only where it lies by the way.
+    pub(super) fn notice(&mut self, trap: &str) {
+        self.noticed.insert(guid(trap).to_string());
+    }
+
+    /// Whether the trap `name` at `at` is one a check has shown, near enough to one who stands `here` to be gone up to for that.
+    fn shown_near(&self, name: &str, at: Pos, here: Pos) -> bool {
+        flat_distance(at, here) <= NOTICED.0 && (at[1] - here[1]).abs() <= NOTICED.1 && self.noticed.contains(guid(name))
+    }
+
     /// Whether a roll against a trap is in the air.
     pub(super) fn rolling(&self) -> bool {
         self.asked.is_some()
@@ -194,6 +209,11 @@ impl Traps {
     /// Whether `id` is a trap that goes off as it is opened: armed still, spotted or not.
     pub(crate) fn bites(&self, id: &str) -> bool {
         self.armed.iter().chain(&self.hidden).any(|(name, _)| same(name, id))
+    }
+
+    /// Whether the trap `id` was tried to be undone and is let be now.
+    pub(super) fn is_let_be(&self, id: &str) -> bool {
+        self.left.iter().any(|left| same(left, id))
     }
 
     /// The armed traps seen, each with where it stands.
@@ -283,6 +303,7 @@ pub(crate) fn look(player: &mut Player) -> Result<(), BridgeError> {
             player.story.loot.traps.sweep = Some((level, next, found));
             return Ok(());
         }
+        found.retain(|id| !FIRED.iter().any(|start| id.starts_with(start)));
         log_info!(LOG, "{level}: {} traps", found.len());
         player.story.loot.traps.shapes = shapes(player, &found)?;
         player.story.loot.traps.all = Some((level, found));
@@ -359,6 +380,10 @@ fn sorted(all: &[String], answers: &[Value]) -> (Lying, Lying) {
 /// and nothing that goes off under the party.
 const LET_BE: [&str; 7] =
     ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_CRE_PUZ_Trap_TeleportGlyph_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
+
+/// What a tripwire sets off and nothing else does (by the start of their names): no trap to the bot, as the wire is one. The rockets in Arfur Gregorio's cellar:
+/// fourteen were disarmed one after the other with its three wires cut already, five seconds and now and then a kit for each (2026-12-27).
+const FIRED: [&str; 1] = ["S_WYR_MerchantBasementTrap_Explosive"];
 
 /// Traps that lie by the dozen in open ground and do next to nothing (by the start of their names): gone round, disarmed only where one bars the way, and
 /// nobody is held back by them. The spikes in the hag's wetlands, two points of damage at a tread: twelve were gone up to one after the other, five to
@@ -612,7 +637,8 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     }
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| {
-        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING)
+        let near = flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING);
+        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && (near || traps.shown_near(name, *at, here))
     };
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
@@ -652,7 +678,7 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     match &player.story.loot.traps.going {
         Some((going, since)) if *going == trap => {
             let far = if player.story.loot.traps.in_the_way(&trap) { FAR_WALK } else { WALK_TIME };
-            if since.elapsed() > far || travel::walk_up_stalled(player, host, &trap) {
+            if since.elapsed() > far || travel::in_vain(player, host, &trap) {
                 // (Tried again in a while: a wire behind a locked door was left for good after a second, and walked through once the
                 // door was open, 2026-12-16.)
                 if player.story.loot.traps.unreached(&trap) {
@@ -786,6 +812,16 @@ mod tests {
         let refused = json!({ "ok": false });
         let glyph = ["LOW_CountingHouse_Traps_TeleportGlyph01".to_string()];
         assert_eq!(sorted(&glyph, &[refused.clone(), refused, is(1), at, is(0)]).1.len(), 1, "the game does not say of a glyph whether it is armed");
+    }
+
+    #[test]
+    fn a_trap_a_check_has_shown_is_gone_up_to_from_farther_off() {
+        let mut traps = Traps::default();
+        let mine = "PUZ_CONST_GTY_Mine_A_003_8b1c284a-3c0b-41ed-b9eb-e1a6de1f742e";
+        assert!(!traps.shown_near(mine, [20.0, 0.0, 0.0], [0.0; 3]), "nobody has seen it");
+        traps.notice("S_Mine_8b1c284a-3c0b-41ed-b9eb-e1a6de1f742e");
+        assert!(traps.shown_near(mine, [20.0, 0.0, 0.0], [0.0; 3]), "the same one, whatever it is called");
+        assert!(!traps.shown_near(mine, [30.0, 0.0, 0.0], [0.0; 3]) && !traps.shown_near(mine, [10.0, 8.0, 0.0], [0.0; 3]), "far off, or another floor");
     }
 
     #[test]

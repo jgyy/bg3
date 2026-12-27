@@ -126,6 +126,31 @@ pub(super) fn let_be(player: &mut Player, host: &str, member: &str, stands: Pos)
     Ok(flies || waits)
 }
 
+/// Notes that `member` is called now, unless it comes by itself this very moment: whether it does. (Looked at once more right before the call: one linked jumps after the host by itself, and
+/// a walk ordered in the air drops it into the gap. Nor is one `linked` called between one's climb of a ladder and the next one's: Shadowheart, on it by then, climbed it a second time as
+/// ordered, down, and once more to come up, 2026-12-27.)
+pub(super) fn comes_by_itself(player: &mut Player, member: &str, linked: bool, now: Instant) -> Result<bool, BridgeError> {
+    player.read_events()?;
+    if chart::mid_jump(player, member) || linked && super::ladder::queues(player) {
+        return Ok(true);
+    }
+    // (One whose turn to jump has not come, another being in the air, is called again as soon as it has.)
+    let sooner = if chart::in_the_air(player) { super::RECALL.div_f64(player.speed.max(1.0)).max(super::RECALL_LEAST).saturating_sub(super::NEXT_JUMP) } else { Duration::ZERO };
+    if let Some(recall) = player.travel.recalls.get_mut(member) {
+        recall.called = now.checked_sub(sooner).unwrap_or(now);
+    }
+    Ok(false)
+}
+
+/// How long after its last call one called back is called again: it has walked its hop to the end (`arrived`, told by the game) and came nearer by it, so it is told the next at once; else it is
+/// given the time a hop takes. (Led out of the hatchery's acid a metre or two at a time, Astarion stood a second and more after each, 2026-12-27.)
+pub(super) fn next_call(recall: &Recall, arrived: Option<&Instant>, at_the_gap: bool, speed: f64) -> Duration {
+    if at_the_gap || recall.walked.1 > recall.called && arrived.is_some_and(|t| *t > recall.called) {
+        return super::AT_THE_GAP;
+    }
+    super::RECALL.div_f64(speed.max(1.0)).max(super::RECALL_LEAST)
+}
+
 /// Whose turn it is to come over the gap the host has just jumped: whoever is in the middle of a jump, else the one nearest its lip.
 fn turn_at_the_gap(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
     let Some(gap) = player.travel.across else { return Ok(None) };
@@ -187,17 +212,53 @@ pub(crate) fn make_room(player: &mut Player, from: Pos, ahead: &[Pos]) -> Option
     let (landing, lip) = (gap.landing, gap.from);
     // (With no walk ahead, another jump or a door next, to any open ground by it: the host stood on the one spot of the mess hall's wall that takes a jumper, the three after it were
     // sent to spots the game refused, and the party stood there for nineteen seconds: "fix the idling", the user, 2026-12-26.)
-    room_from(landing, from, ahead).or_else(|| {
-        let open = |p: &Pos| chart::clear(player, from, *p) == Some(true);
-        spots_aside(landing, lip).into_iter().find(open)
-    })
+    room_from(landing, from, ahead).or_else(|| spots_aside(landing, lip).into_iter().find_map(|p| ground_aside(player, from, p)))
 }
 
-/// The spots about `landing` for the host to step aside to, away from the `lip` it jumped from first: three metres and more off, for another to land there.
+/// The ground at `spot`, a step aside for one who stands at `from`, when it lies there in truth and the straight line to it is ground all the way. (A spot off a ledge a metre wide was taken for
+/// its nearest ground and ordered as it was: the game walked the host back up to the ledge it had come down from, the others were called up after it, and down and up it went again on each of the
+/// terraces by Rivington's well, for eighty seconds: "stuck looping fix it", the user, 2026-12-27.)
+fn ground_aside(player: &Player, from: Pos, spot: Pos) -> Option<Pos> {
+    let near = chart::ground_about(player, spot, OFF_SPOT, 0.5).into_iter().filter(|p| (p[1] - from[1]).abs() <= LEVEL_WITH);
+    let there = near.min_by(|a, b| flat_distance(*a, spot).total_cmp(&flat_distance(*b, spot)))?;
+    (chart::clear(player, from, there) == Some(true)).then_some(there)
+}
+
+/// How far about a spot asked for its ground is looked for, in metres.
+const OFF_SPOT: f64 = 0.8;
+/// How much higher or lower than the walker the ground aside may lie, in metres.
+const LEVEL_WITH: f64 = 1.0;
+
+/// How near a landing one who is over the gap already stands in the way of the next, in metres.
+const IN_THE_WAY: f64 = 1.8;
+
+/// Has whoever of the party is over the gap and stands about its `landing` walk on from there, for `who` to have a spot within its reach. (Three on the only ground Astarion could jump to, and
+/// Astarion was told of a spot too far off every half second for seven seconds, at each crossing, 2026-12-27.)
+pub(crate) fn clear_the_landing(player: &mut Player, who: &str, landing: Pos) -> Result<(), BridgeError> {
+    let Some(gap) = player.travel.across.filter(|gap| flat_distance(gap.landing, landing) <= ROOM) else { return Ok(()) };
+    let mut stands = Vec::new();
+    for member in party(player)? {
+        if let Some(at) = player.bridge.position(&member)?.filter(|_| !same(&member, who)) {
+            stands.push((member, at));
+        }
+    }
+    let mut taken: Vec<Pos> = stands.iter().map(|(_, at)| *at).collect();
+    for (member, at) in stands.iter().filter(|(_, at)| flat_distance(*at, landing) <= IN_THE_WAY && (at[1] - landing[1]).abs() < 2.0) {
+        let free = |p: &Pos| taken.iter().all(|t| flat_distance(*t, *p) > 1.0);
+        if let Some(aside) = spots_aside(landing, gap.from).into_iter().filter_map(|p| ground_aside(player, *at, p)).find(free) {
+            log_info!(LOG, "{member} steps aside from the landing for {who}");
+            walk_to(player, member, aside, "bg3bot_aside")?;
+            taken.push(aside);
+        }
+    }
+    Ok(())
+}
+
+/// The spots about `landing` for the host to step aside to, away from the `lip` it jumped from first: three metres and more off, for another to land there, and two where the ground is no wider.
 fn spots_aside(landing: Pos, lip: Pos) -> Vec<Pos> {
     let away = (landing[2] - lip[2]).atan2(landing[0] - lip[0]);
     let turns = [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1];
-    [ROOM - 1.0, BESIDE].iter().flat_map(|far| turns.iter().map(move |turn| [landing[0] + far * (away + turn).cos(), landing[1], landing[2] + far * (away + turn).sin()])).collect()
+    [ROOM - 1.0, BESIDE, BESIDE - 1.0].iter().flat_map(|far| turns.iter().map(move |turn| [landing[0] + far * (away + turn).cos(), landing[1], landing[2] + far * (away + turn).sin()])).collect()
 }
 
 /// Has the host go back for `member` at once, whose jump over the gap was given up: called again and again, it stood where it was for nine seconds more first.
@@ -450,79 +511,6 @@ fn landed(player: &mut Player, member: &str, host: &str) -> Result<bool, BridgeE
 /// Whether one at `at` is over the gap between `from` and `landing`: nearer its far side, the height counted.
 fn over_it(at: Pos, from: Pos, landing: Pos) -> bool {
     super::distance3(at, landing) < super::distance3(at, from)
-}
-
-/// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
-const NO_WAY_LOOKS: u32 = 6;
-
-/// How far a walker has gone since the last look for it to be on its way, in metres.
-const STIRRED: f64 = 0.25;
-/// How far one walks round about without coming nearer before that counts as getting no nearer, in metres.
-const ROUND_ABOUT: f64 = 60.0;
-/// How near a spot it stood at before the walker comes for it to be going to and fro, in metres.
-const BACK_AT: f64 = 0.6;
-
-/// The walk up to something.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Nearing {
-    /// who walks up to what (`who>what`)
-    key: String,
-    /// the nearest it got, in metres
-    best: f64,
-    /// how many looks in a row it has been no nearer
-    pub(super) looks: u32,
-    /// where it stood at the last look
-    at: Pos,
-    /// how far it has walked since it was at its nearest, in metres
-    round: f64,
-    /// the spots it was seen at since then, the last one last
-    stood: Vec<Pos>,
-}
-
-impl Nearing {
-    /// The next look, the walker at `at` and `d` metres from what it goes up to. (One on its way round something gets no nearer for a while: the look is not
-    /// held against it. Six metres from an orb and twenty-two by the way, whose first steps led off from it, the host left it after a second, 2026-12-23.)
-    /// (But one back where it has stood is on no way round: before the cave-in over Nere the map's way ended at one spot and the engine's at another two metres off, and the
-    /// host went from the one to the other twenty seconds long, a bomb in hand: "now walking back and forrth fix it", the user, 2026-12-23.)
-    fn next(&self, d: f64, at: Pos) -> Self {
-        let apart = |a: Pos| flat_distance(a, at) + (a[1] - at[1]).abs();
-        let gone = apart(self.at);
-        // (Not the last two: whoever walks slowly is still by those.)
-        let back = self.stood.iter().rev().skip(2).any(|spot| apart(*spot) <= BACK_AT);
-        let (looks, round) = match () {
-            () if d < self.best - 0.3 => (0, 0.0),
-            () if gone >= STIRRED && !back && self.round + gone <= ROUND_ABOUT => (self.looks, self.round + gone),
-            () => (self.looks + 1, self.round),
-        };
-        let mut stood = if d < self.best - 0.3 { Vec::new() } else { self.stood.clone() };
-        if gone >= STIRRED {
-            stood.push(at);
-        }
-        Self { key: self.key.clone(), best: d.min(self.best), looks, at, round, stood }
-    }
-}
-
-/// Takes a look at the walk of `who` up to `target`, `d` metres off: how many looks in a row it has been no nearer.
-pub(super) fn looked(player: &mut Player, who: &str, target: &str, d: f64) -> Result<u32, BridgeError> {
-    let (key, at) = (format!("{who}>{target}"), player.bridge.position(who)?.unwrap_or_default());
-    // (One on a ladder or in the air gets no nearer for a while, and is on its way all the same. Karlach, on the ladder down to the High Hall's restoration pod, was
-    // called off it after two seconds, and the party went into the hall's fight with three of its sixteen slots, and fell, 2026-12-26.)
-    if super::ladder::on_one(player, who, at)? || chart::jumping(player) {
-        return Ok(player.travel.nearing.as_ref().filter(|n| n.key == key).map_or(0, |n| n.looks));
-    }
-    let next = match player.travel.nearing.take().filter(|n| n.key == key) {
-        Some(before) => before.next(d, at),
-        None => Nearing { key, best: d, looks: 0, at, round: 0.0, stood: vec![at] },
-    };
-    let looks = next.looks;
-    player.travel.nearing = Some(next);
-    Ok(looks)
-}
-
-/// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
-pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
-    let key = format!("{who}>{target}");
-    player.travel.nearing.as_ref().is_some_and(|n| n.key == key && n.looks >= NO_WAY_LOOKS)
 }
 
 /// How near the end of an errand that only one may go on the host parts from the others, in metres, and how far from it they are together
@@ -871,14 +859,15 @@ mod tests {
     }
 
     #[test]
-    fn a_way_round_something_is_not_held_against_the_walker() {
-        let start = Nearing { key: "host>orb".into(), best: 6.0, looks: 0, at: [0.0; 3], round: 0.0, stood: vec![[0.0; 3]] };
-        let round = (1..=20).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i), 0.0, 0.0]));
-        assert_eq!(round.looks, 0, "twenty metres round about");
-        assert_eq!((0..6).fold(round, |n, _| n.next(7.0, [20.0, 0.0, 0.0])).looks, 6, "stood still, no nearer");
-        let to_and_fro = (1..=10).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i % 2), 0.0, 0.0]));
-        assert!(to_and_fro.looks >= NO_WAY_LOOKS, "to and fro is soon told from a way round: {}", to_and_fro.looks);
-        assert_eq!(start.next(5.0, [1.0, 0.0, 0.0]).best, 5.0);
+    fn a_hop_walked_to_its_end_is_followed_by_the_next_at_once() {
+        let (called, ms) = (Instant::now(), Duration::from_millis);
+        let mut recall = Recall { called, since: called, walked: ([0.0; 3], called - ms(500), 20.0), left: None, fetched: None };
+        let there = called + ms(300);
+        assert_eq!(next_call(&recall, Some(&there), false, 2.0), ms(1500), "it came no nearer: an order that was cut off");
+        recall.walked.1 = called + ms(200);
+        assert_eq!(next_call(&recall, Some(&there), false, 2.0), super::super::AT_THE_GAP);
+        assert_eq!(next_call(&recall, Some(&(called - ms(100))), false, 2.0), ms(1500), "still on its way");
+        assert_eq!(next_call(&recall, None, true, 2.0), super::super::AT_THE_GAP);
     }
 
     #[test]
