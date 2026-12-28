@@ -346,6 +346,11 @@ impl Explorer {
     /// Leaves what is walked to now (a tile, a waypoint, a lever, a quest marker) for this pass, the party having stood in one
     /// place for long; whether there was something.
     pub(crate) fn skip_current(&mut self, level: &str) -> bool {
+        // (A mound gone to is what the party is about, whatever else is under way: none was known of here, and the whole of the Lower City's exploring was given up for one grave the
+        // shovel was slow at, 2026-12-28.)
+        if self.treasure.leave_mound() {
+            return true;
+        }
         if self.visits.skip_current() {
             return true;
         }
@@ -419,7 +424,7 @@ impl Explorer {
         }
         let ship = super::loot::touch::everything_on(level);
         let near = |t: &Tile| {
-            let (reach, height) = walled::sight(t, ship);
+            let (reach, height) = walled::sight(level, t, ship);
             flat_distance(t.spot, from) <= reach && (t.spot[1] - from[1]).abs() <= height
         };
         let looked: Vec<&Tile> = all.iter().filter(|t| near(t)).collect();
@@ -790,9 +795,11 @@ fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64) -> bo
         () => WORTH_WALKING.2,
     };
     let together = open.iter().filter(|t| flat_distance(t.spot, to.spot) <= GROUP && (t.spot[1] - to.spot[1]).abs() <= NEIGHBOUR_HEIGHT);
+    // (A way in is only a way: ninety metres were walked to the foot of a climb, a hundred to a dock's doors, and off again, 2026-12-28.)
+    let trip = if level.is_some_and(|level| guide::a_way_in(level, to.key)) { GROUND_TRIP } else { TRIP };
     // (The floors of one of a guide's places are one place.)
     let mut places = BTreeSet::new();
-    walk <= TRIP || walk <= together.filter(|t| !guide::guided(t.key) || places.insert((t.key[0], t.key[1]))).map(worth).sum()
+    walk <= trip || walk <= together.filter(|t| !guide::guided(t.key) || places.insert((t.key[0], t.key[1]))).map(worth).sum()
 }
 
 /// Of the unseen `spots`, the one to journey to when none is a short walk off: that of the largest group for the walk to

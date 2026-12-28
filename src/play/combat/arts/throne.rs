@@ -369,11 +369,12 @@ pub(super) fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: P
         }
     }
     // (Flown along the tunnels and the halls, home as far as the ladder; not through the dock's floor, and not again this turn where
-    // the game refused it.)
+    // the game refused it. Nor where the turn's walk gets there: two in the Foundry's laboratory were refused flights to a switch within their walk, and the game ran
+    // one of them out of metres looking for a spot to fly from, 2026-12-28.)
     let over = if to[1] > DOCK { player.bridge.position(LADDER)? } else { Some(to) };
     let here = player.bridge.position(who)?.filter(|at| at[1] < DOCK);
     if let (Some(over), Some(here), 0) = (over, here, t.refused) {
-        if flat_distance(over, here) > WORTH_A_FLIGHT && reach::over_to(player, who, t, what, over, movement)? {
+        if flat_distance(over, here) > WORTH_A_FLIGHT && far + 1.0 > movement && reach::over_to(player, who, t, what, over, movement)? {
             return Ok(Some(Step::Acted(format!("went over, for {what}"))));
         }
     }

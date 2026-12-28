@@ -848,6 +848,10 @@ pub(super) const LINE_C: &[Objective] = &[
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
     // (Last Light's wares are new by now, and the purse fuller.)
     Objective { optional: true, ..plain("buy from Last Light's traders once more", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders once more")) },
+    // (Karlach's engine, with the irons of the battlefield and the orthon's lair in hand: after Moonrise is stormed Dammon is on the road to the city, and she went without, 2026-12-27.)
+    side::FORGE[0],
+    side::FORGE[1],
+    side::FORGE[2],
     super::undone::mol::ASKED,
     grow!("grow to level 8 for the Shadowfell", "SCL_Main_A", 8),
     trip::DOWN_BY_THE_MAP,

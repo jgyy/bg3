@@ -1,6 +1,7 @@
 //! The Sorcerous Vault with the djinni's lamp in it (Act3b_LOW_DjinniTrap.txt), and Gale and the Crown of Karsus (Act3b_ORI_Gale.txt): the
 //! Annals read, Elminster heard, Mystra asked. Every answer keeps him from the crown: swayed to it he ends as a god, or dead.
 
+use super::super::act1::side::cellar::{THAY_TOME, TOME_FINISHED};
 use super::super::act3::{CLASPED_BOOK, FROM_VAULT, TO_VAULT};
 use super::super::{plain, Done, Goal, Objective, ASTARION, GALE};
 
@@ -36,6 +37,16 @@ const LAMPS_CHEST: &str = "CONT_GEN_Chest_Jewel_A_Small_A_007_7558997a-ef25-49ed
 const SHUT_IN: Done = Done::Near(LAMPS_CHEST, 100.0);
 /// The scroll in that chest that calls a quasit.
 const QUASIT: &str = "S_LOW_DjinniTrap_Scroll_SummonQuasit_5a51cd6e-3069-47cf-b718-28c040676564";
+/// The Tharchiate Codex, the key to the Necromancy of Thay's last page, and the glass case it lies under, locked, in the vault's wing of Elminster.
+const CODEX: (&str, &str) = ("S_UNI_TharchiateCypher_0addb171-6e14-4b4c-8d97-c9af9ba1dcb8", "S_LOW_DisplayCase_Tharchiate_60b8b79c-ac17-4e7f-8616-f2a2f9c4cc81");
+/// The Codex has been read.
+const CODEX_READ: Done = Done::Flag("LOW_SorcerousSundries_Event_CypherRead_2dd1c3d5-53b1-4884-849d-b0b72d3602b0");
+/// It is had, or was.
+const CODEX_HAD: Done = Done::Either(&Done::Held(CODEX.0), &CODEX_READ);
+/// The party carries the tome of Thay, read as far as it can be without the Codex.
+const TOME_WAITS: Done = Done::Both(&Done::Held(THAY_TOME), &Done::Flag(TOME_FINISHED));
+/// The tome's answers on its last page: read on, whatever it costs (a lost roll sets back nobody but by a curse the spell lifts), never shut or thrown away.
+const LAST_PAGE: (&[&str], &[&str]) = (&["read on"], &["close the book", "put the book away", "drop", "destroy", "give the book"]);
 /// The djinni's answer that is none.
 const ATTACK: &[&str] = &["attack"];
 /// Answers that keep Gale from the Crown of Karsus.
@@ -130,7 +141,34 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: ATTACK,
         ..plain("call the quasit in the party's place", "CTY_Main_A", Goal::Use(QUASIT), Done::Far(LAMPS_CHEST, 100.0))
     },
+    // (What the tome of Thay's last page waits for since the first act. The curse the Codex lays on its reader is lifted by the spell, `combat::kit::days`. The way back down is for a party that
+    // left the vault without it, as the one of 2026-12-28 had.)
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&Done::Both(&TOME_WAITS, &OFFICE_OPEN)),
+        ..plain("go down into the Sorcerous Vault for the Tharchiate Codex", "CTY_Main_A", Goal::Use(TO_VAULT), Done::Either(&CODEX_HAD, &Done::Near(FROM_VAULT, 150.0)))
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&TOME_WAITS),
+        ..plain("break the glass over the Tharchiate Codex", "CTY_Main_A", Goal::Attack(CODEX.1), Done::Either(&Done::Destroyed(CODEX.1), &CODEX_HAD))
+    },
+    Objective { optional: true, alone: true, apart: true, needs: Some(&TOME_WAITS), ..plain("take the Tharchiate Codex", "CTY_Main_A", Goal::Take(CODEX.0), CODEX_HAD) },
     Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
+    // (Read by whoever the tome is bound to, and handed to them for it: `travel::cut_off::BOUND`.)
+    Objective { optional: true, needs: Some(&Done::Both(&TOME_WAITS, &Done::Held(CODEX.0))), ..plain("read the Tharchiate Codex", "CTY_Main_A", Goal::Use(CODEX.0), CODEX_READ) },
+    Objective {
+        optional: true,
+        guided: true,
+        prefer: LAST_PAGE.0,
+        avoid: LAST_PAGE.1,
+        needs: Some(&Done::Both(&TOME_WAITS, &CODEX_READ)),
+        ..plain("read the Necromancy of Thay's last secret", "CTY_Main_A", Goal::Use(THAY_TOME), Done::Step("FOR_DangerousBook", "FinishedTome"))
+    },
     // (The book is a thing in the pack, where `Goal::Use` walks to things in the world. `Talk(GALE)` does it too, once the book is in the pack.)
     Objective {
         optional: true,

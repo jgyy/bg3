@@ -288,7 +288,7 @@ pub(crate) fn fetch(player: &mut Player, template: &str, to: &str) -> Result<boo
 /// Whether `what` belongs to somebody. The lock of what belongs to nobody is picked before anybody's eyes: the game makes a
 /// crime only of what is done to another's (the catacombs' doors and the hatch of Crimson Draughts are nobody's, and were gone
 /// round for hours for the people in the street, 2026-12-15).
-pub(super) fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
+pub(crate) fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
     let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?;
     Ok(belongs(owner.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str)))
 }
@@ -371,7 +371,7 @@ fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, Bridge
     // (The party's own summons tell nobody: its deva "saw" the warehouse's lock, and the four stood shut in behind it, 2026-12-22.)
     let party = player.bridge.players()?;
     let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
-    let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
+    let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !same(c, what) && !party.iter().any(|m| same(m, c))).collect();
     let asks: Vec<Value> = around
         .iter()
         .flat_map(|c| {

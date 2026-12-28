@@ -19,7 +19,7 @@ const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valv
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
 /// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 53] = [
+const LEFT_ALONE: [&str; 54] = [
     // (The third act's: the buttons of the Elfsong's wine cask, behind which githyanki wait; the Foundry's switch that drowns the
     // Iron Throne, and its machines; the submersible's wheel and the Upper City sewers' lever, which are the walkthrough's.)
     "elfsong_hiddenbutton",
@@ -55,6 +55,8 @@ const LEFT_ALONE: [&str; 53] = [
     "irn_",
     "gluttony",
     "bench",
+    // (Of the two buttons in Grymforge's old refectory the one the walkthrough presses opens the wall, and the other, tried by the explorer, shut it on the runaway gnome behind it, 2026-12-27.)
+    "nightfall_button",
     // (A poison trap's button, the levers that let the wolves out of their pens, the forge's lava valve.)
     "poisonbutton",
     "wolfpens_leverforcage",
@@ -89,6 +91,18 @@ const LEFT_ALONE: [&str; 53] = [
     "infirmary",
     "device",
 ];
+/// What the names of mere things begin with, or hold, whatever else they are called: a wheelbarrow, a whetstone and a wheel of cheese are no wheels to turn, nor is a book of a switch one. (Half of the
+/// Lower City's eighty-eight "levers" were such, 2026-12-28.)
+const NO_TOOLS: ([&str; 4], [&str; 4]) = (["dec_", "cons_", "tool_", "book_"], ["cheese", "wagon", "vfxhelper", "loot_gen_lever"]);
+/// How far a party that plays for its quests walks to try one, in metres: what its quests need, the walkthrough works by itself.
+pub(super) const TOOL_TRIP: f64 = 25.0;
+
+/// Whether `name` tells of something to pull, turn or press that is nobody's business but the explorer's.
+fn a_tool(name: &str) -> bool {
+    let n = name.to_lowercase();
+    PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l)) && !NO_TOOLS.0.iter().any(|w| n.starts_with(w)) && !NO_TOOLS.1.iter().any(|w| n.contains(w))
+}
+
 /// How many steps in a row the travel finds no way on toward a lever before it is left.
 const LEVER_NO_WAY: u32 = 4;
 /// How long the walk up to one of them may take before it is left.
@@ -111,8 +125,7 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
                 if super::super::loot::touch::everything_on(level) {
                     return super::super::loot::touch::touched(&o.name);
                 }
-                let n = o.name.to_lowercase();
-                PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l)) && !the_line_s(&o.id())
+                a_tool(&o.name) && !the_line_s(&o.id())
             })
             .map(|o| o.id())
             .collect();
@@ -278,6 +291,15 @@ pub(super) fn look_again(player: &mut Player, level: &str, name: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_of_cheese_is_no_wheel_to_turn() {
+        assert!(a_tool("S_LOW_CargoDoor_InsideLever") && a_tool("PUZ_GEN_Button_A"));
+        for thing in ["CONS_GEN_Food_Cheese_Wheel_A", "DEC_GEN_Wheelbarrow_A", "TOOL_Smith_Whetstone_Wheel_A", "BOOK_LOW_BaldursMouth_SwitchToAutomatedPrinting", "S_Lever_PortalActivation_VFXHelper"]
+        {
+            assert!(!a_tool(thing), "{thing}");
+        }
+    }
 
     #[test]
     fn what_the_line_uses_is_not_tried_by_the_exploring() {

@@ -464,6 +464,8 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Ride(t, _)
         | Goal::Socket(t, ..)
         | Goal::Vanish(&walkthrough::Gap { shrine: t, .. })
+        | Goal::Tread(&walkthrough::Code { sign: t, .. })
+        | Goal::Smith(&walkthrough::Smithy { furnace: (t, _), .. })
         | Goal::Throw(_, t, _)
         | Goal::Pocket(t, _)
         | Goal::Empty(t)
@@ -634,9 +636,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(b) = was.filter(|_| won) {
             walkthrough::note_come_to(player, &host, b)?;
         }
-        // (Nor when it only flickered in between, one the party is back from: a companion stepped out of the party for
-        // a moment of a scene, a flag that goes on and off. A save in the middle of such a scene is one to fall back
-        // on into the same fight.)
+        // (Nor when it only flickered in between, one the party is back from: a companion stepped out of the party for a moment of a scene, a flag that goes on
+        // and off. A save in the middle of such a scene is one to fall back on into the same fight.)
         // (Nor where it was a deed nobody was to see: whoever heard it comes asking within the minute, and the save to go back to is one from
         // before it.)
         let deed = was.filter(|b| b.unwatched);
@@ -677,9 +678,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             return Ok(step);
         }
     }
-    // (No moment to lose: the order itself, and nothing of what is seen to in between.)
+    // (No moment to lose: the order itself, and nothing of what is seen to in between but how its walk goes: a walk over and not looked at was "under way" for three minutes before Haarlep, 2026-12-28.)
     if o.hurried && !player.state.in_combat() && !player.state.in_dialog() && player.story.last_order.is_none_or(|t| t.elapsed() >= HURRIED) {
-        return order(player, &host, o);
+        return travel::walking(player, &host).and_then(|_| order(player, &host, o));
     }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     travel::goes_alone(player, &host, o, target(&o.goal))?;
@@ -794,7 +795,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 waypoint::Reach::Walk => {}
                 waypoint::Reach::Travel(place) => {
                     // (A side matter's journey is owed while what lies near is done: `waypoint::owed`, 2026-12-18.)
-                    if let Some(step) = waypoint::for_objective(player, &host, o, &bound, &place) {
+                    if let Some(step) = waypoint::for_objective(player, &host, o, &bound, &place)? {
                         return Ok(step);
                     }
                     // (Asked again once the party can go: asked once only, with a companion far off at that moment, the
@@ -994,7 +995,6 @@ mod tests {
         assert!(s.in_talks(), "a companion's recruiting is seen through");
         s.current = Some(("take the road to the Mountain Pass", Instant::now()));
         assert!(!s.in_talks() && s.dialog_wishes(&GameState::default()).0.contains(&"play along"));
-        assert_eq!(target(&Goal::Talk("S_x")), Some("S_x"));
-        assert_eq!(target(&Goal::Hunt), None);
+        assert!(target(&Goal::Talk("S_x")) == Some("S_x") && target(&Goal::Hunt).is_none());
     }
 }

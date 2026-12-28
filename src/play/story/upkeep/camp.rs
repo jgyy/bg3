@@ -49,6 +49,8 @@ const ABSENT_FOR: Duration = Duration::from_secs(1800);
 const SETTLES: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(30));
 /// How long going to camp waits for the whole party to be linked to the host before it is gone to all the same.
 const LINKED_BY: Duration = Duration::from_secs(15);
+/// How long going to camp waits for one of the party who stands where the game allows no travel.
+const KEPT_BEHIND: Duration = Duration::from_secs(60);
 /// How many times leaving the camp is asked for one not in it before the camp is taken not to let the host out.
 const LEAVES: u32 = 2;
 /// How near another of the party out of camp one out of camp stands to be with it, in metres.
@@ -152,6 +154,21 @@ pub(super) fn linked_for_camp(player: &mut Player) -> Result<bool, BridgeError> 
         }
         player.bridge.call("AttachToPartyGroup", &[json!(member), json!(host)])?;
         loose.push(member);
+    }
+    // (Nor while one of them stands where the game allows no travel: the camp would be gone to without it, and says nothing of it. It is told over to the host.)
+    if loose.is_empty() {
+        if let Some(who) = crate::play::story::waypoint::kept_behind(player, &host)? {
+            let since = *player.story.upkeep.camp.loose.get_or_insert_with(Instant::now);
+            if since.elapsed() < Duration::from_millis(300) {
+                log_info!(LOG, "to camp: not before {who} is out of where the game allows no travel");
+            }
+            if since.elapsed() < KEPT_BEHIND {
+                if crate::play::story::waypoint::call_out(player, &host)?.is_none() && who != host {
+                    travel::join(player, &who, &host)?;
+                }
+                return Ok(false);
+            }
+        }
     }
     let camp = &mut player.story.upkeep.camp;
     let Some(first) = loose.first() else {

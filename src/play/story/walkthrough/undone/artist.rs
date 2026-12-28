@@ -1,6 +1,6 @@
 //! "Free the Artist" to its end, which no campaign had come to (the audit of all journals, 2026-12-27): Oskar Fevras, bought free of the Zhentarim in the first act, is home at Lady
-//! Jannath's estate in the Lower City and possessed. The spirits about him are put down and he is knocked out, never killed; the note by the hidden door of his atelier opens it; the
-//! cursed portrait in there is struck with the Torch of Revocation (out of Mystic Carrion's chest); and the ghost that comes out of it is talked round. (Act3b_LOW_OskarsBeloved.txt; the
+//! Jannath's estate in the Lower City and possessed. The spirits about him are put down and he is knocked out, never killed; the note by the hidden door of his atelier tells of it, and his own likeness, set
+//! on the easel before it, opens it; the cursed portrait in there is struck with the Torch of Revocation (out of Mystic Carrion's chest); and the ghost that comes out of it is talked round. (Act3b_LOW_OskarsBeloved.txt; the
 //! dialogs LOW_OskarsBeloved_PossessionScene, _Kerri, _OskarPostCombat.) Nobody leaves the house between the portrait and the talk: Oskar dies of it.
 
 use super::super::allies::errands::REVOCATION;
@@ -13,8 +13,10 @@ const OSKAR: &str = "S_GLO_DoubtingArtist_3ae152be-8ff6-420c-81a0-68d6a55cd5bd";
 const JANNATH: &str = "S_LOW_Jannath_f64fa57e-8061-4eb4-8d46-1ac743e1852d";
 /// The note that tells of the hidden door, once it is read.
 const DOOR_NOTE: &str = "S_LOW_AtelierDoorNote_eda67de2-1682-4fda-9402-2bd948a3e3ab";
-/// The hidden door of the atelier.
-const ATELIER: &str = "S_LOW_AtelierDoor_52eab9da-3bdf-42ab-aaa3-e1fc3596944c";
+/// The easel before the hidden door of the atelier, which opens it once Oskar's own likeness stands on it.
+const EASEL: &str = "S_UNI_OskarInteractableEasel_bf01a01b-5d2d-46f7-9e1f-32358d231908";
+/// Oskar's likeness, by the easel. (Any other of the portraits there burns, and calls a fiend up.)
+const LIKENESS: &str = "S_UNI_LOW_OskarPortrait_1836435f-a6c0-4ed0-9be3-7a64bd391e85";
 /// The cursed portrait behind it.
 pub(crate) const PORTRAIT: &str = "S_LOW_KerriPortrait_5815b9d5-052d-480a-a207-c455eda33f92";
 /// The house is haunted: Oskar is home, and possessed.
@@ -40,9 +42,11 @@ const THANKED: Done =
 
 /// The artist's quest in the Lower City.
 pub(crate) const LINE: &[Objective] = &[
+    // (The spirits of the corridor throw what lies about at whoever comes by, till Oskar is quelled: gone through, not kept clear of. The party turned back at the bedroom's door, 2026-12-28.)
     Objective {
         optional: true,
         rested: true,
+        braves: true,
         needs: Some(&HAUNTED),
         knock_out: &[OSKAR],
         focus: &["S_LOW_Poltergeist"],
@@ -63,16 +67,30 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("ask Lady Jannath what ails Oskar", "CTY_Main_A", Goal::Talk(JANNATH), Done::Either(&ASKED, &Done::Either(&PORTRAIT_GONE, &Done::Dead(JANNATH))))
     },
     Objective { optional: true, needs: Some(&QUELLED), ..plain("read the note by Oskar's hidden atelier", "CTY_Main_A", Goal::UseOnce(DOOR_NOTE), PORTRAIT_SEEN) },
-    Objective { optional: true, needs: Some(&QUELLED), ..plain("open the hidden door of Oskar's atelier", "CTY_Main_A", Goal::Use(ATELIER), PORTRAIT_SEEN) },
+    // (Locked, and pulled at four times over in vain. The house's skulls clap their thunder at whoever goes by until the cursed portrait is no more, Oskar quelled or not: gone in for with the
+    // torch in hand, and through to the portrait with no night between. With one of the party at 110 of 187 it went to camp from the corridor, and had to come back through it, 2026-12-28.)
     Objective {
         optional: true,
-        rested: true,
+        sleepless: true,
+        needs: Some(&Done::Both(&QUELLED, &Done::Held(REVOCATION))),
+        ..plain("take Oskar's likeness by the easel", "CTY_Main_A", Goal::Take(LIKENESS), Done::Either(&Done::Held(LIKENESS), &PORTRAIT_SEEN))
+    },
+    Objective {
+        optional: true,
+        sleepless: true,
+        needs: Some(&Done::Held(LIKENESS)),
+        ..plain("set Oskar's likeness on the easel of his atelier", "CTY_Main_A", Goal::Socket(EASEL, &[LIKENESS], 1), PORTRAIT_SEEN)
+    },
+    Objective {
+        optional: true,
+        sleepless: true,
         needs: Some(&Done::Both(&PORTRAIT_SEEN, &Done::Held(REVOCATION))),
         ..plain("strike the cursed portrait with the Torch of Revocation", "CTY_Main_A", Goal::Cast(BLOW, PORTRAIT), PORTRAIT_GONE)
     },
     Objective {
         optional: true,
         held: true,
+        sleepless: true,
         needs: Some(&PORTRAIT_GONE),
         prefer: &["calm yourself, shade", "what happened to you", "you had a message", "kind and gentle", "share it - let it set you free"],
         avoid: &["attack", "leave oskar to his fate", "i'll destroy", "take him"],

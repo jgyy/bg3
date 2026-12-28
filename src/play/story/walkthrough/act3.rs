@@ -126,7 +126,7 @@ const PARENTS_DEAD: &str = "ORI_Shadowheart_State_RejectShar_KilledParents_e9060
 /// They were killed before her eyes (or behind her back: she leaves for it).
 const PARENTS_FELLED: &str = "LOW_SharGrotto_State_DefeatedParents_a97d7fe5-340d-4b78-b38a-1949627698bf";
 /// The party is down in the cloister, or done there. (Told by Viconia's hall, the steps that only lead to her wait for its level too.)
-const IN_CLOISTER: Done = Done::Either(&Done::Near(VICONIA, 130.0), &VICONIA_DONE);
+pub(super) const IN_CLOISTER: Done = Done::Either(&Done::Near(VICONIA, 130.0), &VICONIA_DONE);
 /// Cora Highberry, whose wine festival the Bhaalist Dolor means to end in murder.
 const CORA: &str = "S_LOW_CoraHighberry_8a520cf7-c5da-419f-bdd4-792b27c5c679";
 /// The Bhaalists' list of targets (UNI_LOW_TargetList) that lies by Alexander Rainforest's body, upstairs in his home.
@@ -338,6 +338,8 @@ const FISHER: &str = "S_LOW_FisherBrother_092b641b-7cac-4fc5-81e2-ef9f21186e67";
 const DOCK_HATCH: &str = "S_LOW_DockHatch_74ac4192-3b5b-47b8-9c0d-3e8aa7d6eb06";
 /// The quest of the waveservants' revenge in the journal.
 const WAVESERVANTS: &str = "LOW_AvengeWaveservant";
+/// Redhammer was met before the fisher was heard: the journal's lines of the way to him never come after it (`DB_QuestDef_State_ConditionalFlag`), however often the fisher is asked.
+const KNOWS_REDHAMMER: Done = Done::Flag("LOW_BellyOfTheBeast_State_TalkedToBeastmaster_6081a34a-dd2e-7830-fe29-acc57a233c71");
 /// Redhammer the Deviser, by the submersible under Flymm Cargo (Act3b_LOW_BellyOfTheBeast.txt).
 const REDHAMMER: &str = "S_GLO_Beastmaster_d999308c-8a20-4c31-b9e2-f89ff3ee1cd1";
 /// He will take the party down.
@@ -686,6 +688,8 @@ pub const TRIBUNAL: &[Objective] = &[
         prefer: &["wine is poisonous", "your life is in danger", "poison", "drink first", "attack the poisoner", "murderer"],
         avoid: &["love a glass", "bottoms up", "cheers", "drink up"],
         focus: &[DOLOR],
+        // (She fell to the four doppelgangers about her, the party fighting beside her, 2026-12-28.)
+        guard: &[CORA],
         ..plain("warn Cora Highberry of the poisoner at her festival", "CTY_Main_A", Goal::Talk(CORA), Done::Either(&DOLOR_DONE_WITH, &Done::Flag(DOLOR_AT_FIGARO)))
     },
     // Act3b_LOW_SerialKiller_FigarosCosmeticShop.txt: the one who pours her wine may be a doppelganger, and Dolor himself gone
@@ -794,12 +798,6 @@ pub const LAST: &[Objective] = &[
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER)
     },
-    super::undone::friend::REUNION,
-    // (Nocturne sells while the cloister is at peace: before Viconia is fought.)
-    Objective {
-        optional: true,
-        ..plain("buy from Nocturne in the cloister", "CTY_Main_A", Goal::Shop(shops::CLOISTER), Done::Either(&Done::GivenUp("buy from Nocturne in the cloister"), &VICONIA_DONE))
-    },
     Objective {
         optional: true,
         prefer: &["nothing to prove", "never.", "kill viconia", "kill her", "heard enough"],
@@ -813,7 +811,7 @@ pub const LAST: &[Objective] = &[
         stage: Some(CLOISTER_STAGE),
         // (Not before the twelfth level: the cloister's two dozen, the Justiciar and Viconia herself at the eleventh took the whole party
         // down in five minutes, 2026-12-21. Experience is had elsewhere first, and the potions, scrolls and grenades are bought.)
-        needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
+        needs: Some(&Done::Both(&IN_CLOISTER, &grown!("grow to level 12 for Bhaal's temple", 12))),
         ..plain("fight Viconia for Shadowheart", "CTY_Main_A", Goal::Reach(VICONIA, 8.0), VICONIA_DONE)
     },
     // Act3b_LOW_SharGrotto.txt, bg3.wiki "Daughter of Darkness": behind Viconia's hall lies the Threshold of Loss (locked, no blow
@@ -831,6 +829,13 @@ pub const LAST: &[Objective] = &[
         undo: &[PARENTS_DEAD, PARENTS_FELLED],
         needs: Some(&VICONIA_DONE),
         ..plain("free Shadowheart's parents from the Chamber of Loss", "CTY_Main_A", Goal::Talk(HER_FATHER), Done::Either(&Done::Flag(PARENTS_DONE), &Done::Dead(HER_FATHER)))
+    },
+    // (Nocturne's room lies beyond Viconia's hall, and no walk there passes its guards in peace: she is met, and sells, once the hall is won and the parents are free.)
+    super::undone::friend::REUNION,
+    Objective {
+        optional: true,
+        needs: Some(&IN_CLOISTER),
+        ..plain("buy from Nocturne in the cloister", "CTY_Main_A", Goal::Shop(shops::CLOISTER), Done::GivenUp("buy from Nocturne in the cloister"))
     },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
@@ -887,8 +892,11 @@ pub const THRONE: &[Objective] = &[
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
     plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the cellars by Gortash's people")),
-    Objective { optional: true, ..plain("hear the fisher about the Waveservants", "CTY_Main_A", Goal::Talk(FISHER), Done::Step(WAVESERVANTS, "TalkedToFisherman")) },
-    Objective { optional: true, ..plain("go into the dock warehouse again", "CTY_Main_A", Goal::Reach(DOCK_HATCH, 2.5), Done::Step(WAVESERVANTS, "EnteredWarehouse")) },
+    Objective { optional: true, ..plain("hear the fisher about the Waveservants", "CTY_Main_A", Goal::Talk(FISHER), Done::Either(&Done::Step(WAVESERVANTS, "TalkedToFisherman"), &KNOWS_REDHAMMER)) },
+    Objective {
+        optional: true,
+        ..plain("go into the dock warehouse again", "CTY_Main_A", Goal::Reach(DOCK_HATCH, 2.5), Done::Either(&Done::Step(WAVESERVANTS, "EnteredWarehouse"), &KNOWS_REDHAMMER))
+    },
     Objective {
         optional: true,
         prefer: &["gold", "pay", "take us", "iron throne", "submersible"],
@@ -937,6 +945,11 @@ pub const THRONE: &[Objective] = &[
 pub const GORTASH_FALL: &[Objective] = &[
     // Act3_WYR_KillDirectorGortash.txt: no pact. Every answer he takes leads to the fight once the Throne or the Foundry is gone, and what
     // he did to Karlach is settled where she stands by: his body, looted with her there, has her say it (GLO_Origin_Karlach_PostEA.txt).
+    // (Its ground, for a party that had the last level before it had walked it: what no errand of the city's led over, see `questing::LAST_LOOKS`.)
+    Objective {
+        with: &[ASTARION],
+        ..plain("walk what is left of the Lower City", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("walk what is left of the Lower City"), &Done::GivenUp("explore the Lower City")))
+    },
     // (Until his stone is the party's, not only until he is dead: with him dead and the stone left on him the party went for the brain without it, 2026-12-23. Nor for ever: given up there, it had the party go back and forth between the two lands.)
     Objective {
         with: &[KARLACH],

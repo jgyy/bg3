@@ -297,7 +297,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if o.anyone || o.each.is_some() {
                 let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
                 let by = match o.each {
-                    Some(ability) => travel::by_the_next(player, who, item, o.name, (ability, times))?,
+                    // (A roll that may be had as often as wanted is the ablest one's each time: Raphael's gem was tried at four times by Lae'zel, a wizard beside her, 2026-12-28.)
+                    Some(ability) => travel::by_the_next(player, who, item, o.name, (ability, if o.retries > 0 { 0 } else { times }))?,
                     None => travel::by_nearest(player, who, item, o.name)?,
                 };
                 if let Some((step, now)) = by {
@@ -316,7 +317,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
             if travel::walk_up(player, who, item, USE_NEAR, o.reach.max(USE_RANGE), o.name)? {
-                if !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !travel::together(player, who) {
+                let ahead = travel::gone_ahead(player, who, o)?;
+                if !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !ahead && !travel::together(player, who) {
                     // (A door or a device may lead elsewhere: used with the party gathered, not ahead of it. In a
                     // fight it is used by whoever's turn finds them at it, and where the walker was parted from the
                     // others on purpose nobody is waited for.)
@@ -328,7 +330,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(step);
                 }
                 // (A place left by a door is left with the party beside the host: the camp's, taken alone, was a fight of one against all.)
-                if o.passage && !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !super::chart::passages::gathered(player, who, item)? {
+                if o.passage && !ahead && !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !super::chart::passages::gathered(player, who, item)? {
                     return Ok(Step::Waited(format!("{}: waiting for the others beside it", o.name)));
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
@@ -558,6 +560,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 Some(holder) if player.bridge.in_party(&holder)? => return Ok(waiting_for_it(player, o, "the party has it")),
                 Some(holder) if !travel::walk_up(player, who, &holder, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 Some(holder) => {
+                    if let Some(step) = super::loot::jars::unlocked(player, who, &holder, o.name)? {
+                        return Ok(step);
+                    }
                     log_info!(LOG, "{}: {who} takes {item} out of {holder}", o.name);
                     player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
                 }
@@ -629,7 +634,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // (A land gone over: the game's areas not set foot in, and no more. The first time over it the ground comes first, its places in the order of the shortest walk
             // through them: that sets foot in its areas one after another, and each gone to first was a march over the land and back again for all that lay between, three hundred
             // and eighty metres to the owlbear's cave as the first of them, "a lot of back and forth fix it", the user, 2026-12-23. What areas the ground leaves come last.)
-            let gone_over = !explore::focus::only(o.name) && super::walkthrough::progress::gone_over(player, o.level);
+            let gone_over = !explore::focus::only(o.name) && (o.name == super::walkthrough::gone::AREAS_LEFT || super::walkthrough::progress::gone_over(player, o.level));
             let ground = !gone_over && !player.story.explore.visits.under_way();
             if ground {
                 if let Some(step) = explore::order(player, who, o.name)? {
@@ -673,6 +678,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
         Goal::Shock(struck) => return shock(player, who, o, struck),
         Goal::Play(games) => return super::strikes::board::play(player, who, o, games),
+        Goal::Tread(code) => return super::strikes::plates::tread(player, who, o, code),
+        Goal::Smith(smithy) => return gear::forge::smith(player, who, o, smithy),
         Goal::Vanish(gap) => return super::strikes::gap::vanish(player, who, o, gap),
         Goal::Pocket(owner, thing) => return super::pocket::pick(player, who, o, owner, thing),
         Goal::Empty(container) => return super::loot::empty_out(player, who, container, o.name),

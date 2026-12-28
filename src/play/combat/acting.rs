@@ -13,7 +13,7 @@ const HURT_CASTER: f64 = 0.5;
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
 const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
 /// The passive that kills the weak with a blow, on by itself until the non-lethal toggle (of its group) turns it off.
-const CULL: &str = "TAD_CullTheWeak";
+pub(crate) const CULL: &str = "TAD_CullTheWeak";
 
 /// How long a toggle of the party's blows is given to show before the party's blows are looked at again.
 const TOGGLES: std::time::Duration = std::time::Duration::from_secs(3);
@@ -61,6 +61,11 @@ pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Obj
     }
     if !player.combat.sparing {
         player.combat.to_draw = None;
+        return Ok(false);
+    }
+    // (What is broken under fire is shot at: the bows stay out, and are put away by whoever is about to strike the one spared, `blade_first`. Told to all with a bow out, the party drew its
+    // blades after each shot at the hag's mushrooms, up to fifty steps in a row and four seconds a time, 2026-12-28.)
+    if objective.is_some_and(|o| o.in_combat.is_some()) && player.combat.to_draw.is_none() {
         return Ok(false);
     }
     blade::draw_melee(player)
@@ -111,6 +116,22 @@ fn kept_alive_about(player: &Player, host: &str) -> Result<bool, BridgeError> {
 /// Whether `name` is knocked out, or won over, rather than killed: the objective has it so, or it is one of [`KEPT_ALIVE`].
 pub(super) fn spared(objective: Option<&'static Objective>, name: &str) -> bool {
     KEPT_ALIVE.iter().any(|k| crate::bridge::osi::same(k, name)) || objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name))) || won_over(objective, name)
+}
+
+/// Where those are who are to come out of the fight alive: the enemies among them, and who of them lies beaten already, no enemy any more but for the game still one a blast finds. (Minsc lay
+/// knocked out by Lae'zel's four blows, and Gale's chain lightning, thrown at a doppelganger, leapt to him: dead for good, and the save loaded, 2026-12-28.)
+pub(super) fn spots_of_the_spared(player: &Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Result<Vec<crate::bridge::osi::Pos>, BridgeError> {
+    let mut spots: Vec<crate::bridge::osi::Pos> = foes.iter().filter(|f| spared(objective, &f.name)).map(|f| f.at).collect();
+    if !player.combat.sparing {
+        return Ok(spots);
+    }
+    for name in objective.map_or(&[][..], |o| o.knock_out).iter().chain(&KEPT_ALIVE) {
+        if foes.iter().any(|f| crate::bridge::osi::same(&f.name, name)) || crate::play::party::teammate(player, name) || player.bridge.in_party(name)? || player.bridge.is("IsDead", name)? {
+            continue;
+        }
+        spots.extend(player.bridge.position(name)?);
+    }
+    Ok(spots)
 }
 
 /// Whether the objective has `name` won over by a spell: no blow at all is struck at them.
@@ -353,8 +374,14 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // (What the story needs under fire before walking off: in the High Hall nothing was struck at, and the party walked off from the
     // nautiloid's mind flayers turn after turn, the way up left alone, 2026-12-17.)
-    let pursued = if whole { needed(player, who, foes, objective)? } else { None };
-    if let Some(o) = pursued {
+    let breaking = !whole && objective.is_some_and(|o| closing::goes_on(t, o));
+    let pursued = if whole || breaking { needed(player, who, foes, objective)? } else { None };
+    if let Some(o) = pursued.filter(|_| breaking) {
+        if let Some(step) = closing::make_for(player, who, t, o, movement)? {
+            return Ok(Some(step));
+        }
+    }
+    if let Some(o) = pursued.filter(|_| whole) {
         if let Some(step) = closing::go_through(player, who, t, o, movement)? {
             return Ok(Some(step));
         }
@@ -455,13 +482,15 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
         if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
             // (Not into the way of one of the others who is on the walk: a moment later, once they stand.)
-            if super::blasts::walked_through(player, who, t, spell, &target, &afar)? {
-                return Ok(None);
+            if !super::blasts::walked_through(player, who, t, spell, &target, &afar)? {
+                log_info!(LOG, "{who} casts {spell} on {target}");
+                player.combat.strikes(player.state.round);
+                cast(player, who, t, spell, &cost, &target)?;
+                return Ok(Some(Step::Acted(format!("cast {spell}"))));
             }
-            log_info!(LOG, "{who} casts {spell} on {target}");
-            player.combat.strikes(player.state.round);
-            cast(player, who, t, spell, &cost, &target)?;
-            return Ok(Some(Step::Acted(format!("cast {spell}"))));
+            if held_back(player, t) {
+                return Ok(Some(Step::Waited(format!("{who} holds {spell} back until the others stand"))));
+            }
         }
         if let Some(step) = arts::double(player, who, t, foes)? {
             return Ok(Some(step));
@@ -818,6 +847,15 @@ fn struck_from_afar(player: &mut Player, who: &str, t: &mut Turn, spell: &'stati
     log_info!(LOG, "{who} casts {spell} at {enemy}");
     cast(player, who, t, spell, cost, enemy)?;
     Ok(Some(Step::Acted(format!("struck at {enemy}"))))
+}
+
+/// How long a spell is held back in a turn for others who walk through where it would go off, in the game's time.
+const HOLDS_BACK: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Whether a spell is held back still for the others' walks: past that, something else is done with the action. (Told "nothing" for "a moment later", the turn was over: Gale stood idle in the
+/// first round against Gortash, nine metres off, and before Hope's cell, with four enemies in sight, 2026-12-28.)
+fn held_back(player: &Player, t: &mut Turn) -> bool {
+    t.waits.get_or_insert_with(Instant::now).elapsed() < paced(player, HOLDS_BACK)
 }
 
 /// How long an enemy who has a hold on one of the party is left to play its turn.

@@ -51,8 +51,9 @@ impl Explorer {
 
 /// How near a tile the party has been to have seen it, across and up or down: a guide's place from nearer than plain ground, and on
 /// the ship, where everything is touched, from nearer still.
-pub(super) fn sight(tile: &Tile, ship: bool) -> (f64, f64) {
-    if guide::guided(tile.key) {
+pub(super) fn sight(level: &str, tile: &Tile, ship: bool) -> (f64, f64) {
+    // (A way in is seen as the ground about it is: nothing is had there.)
+    if guide::guided(tile.key) && (ship || !guide::a_way_in(level, tile.key)) {
         GUIDE_SEEN
     } else if ship {
         SHIP_SEEN
@@ -71,7 +72,7 @@ pub(super) fn look_for(player: &mut Player, who: &str, level: &str, from: Pos) -
     let Some((_, all)) = explore.tiles.as_ref().filter(|(of, _)| of == level) else { return Ok(()) };
     let seen = explore.seen.get(level);
     let ship = super::super::loot::touch::everything_on(level);
-    let wanted: Vec<(Tile, (f64, f64))> = all.iter().filter(|t| !seen.is_some_and(|s| s.contains(&t.key))).map(|t| (*t, sight(t, ship))).collect();
+    let wanted: Vec<(Tile, (f64, f64))> = all.iter().filter(|t| !seen.is_some_and(|s| s.contains(&t.key))).map(|t| (*t, sight(level, t, ship))).collect();
     let Some((map, links)) = crate::play::story::chart::every_way(player, who)? else { return Ok(()) };
     let ids: Vec<String> = map.objects.iter().filter(|o| o.name.to_lowercase().contains("waypoint")).map(|o| o.id()).collect();
     let at = player.bridge.positions(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
@@ -148,7 +149,7 @@ mod tests {
     #[test]
     fn a_guide_s_place_is_seen_from_nearer_than_plain_ground() {
         let ground = Tile { key: [1, 1, 0], spot: [0.0; 3] };
-        assert_eq!(sight(&ground, false), (SEEN, SEEN_HEIGHT));
-        assert_eq!(sight(&ground, true), SHIP_SEEN);
+        assert_eq!(sight("CTY_Main_A", &ground, false), (SEEN, SEEN_HEIGHT));
+        assert_eq!(sight("CTY_Main_A", &ground, true), SHIP_SEEN);
     }
 }

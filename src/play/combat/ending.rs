@@ -154,7 +154,7 @@ pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<
 /// the fight stood for five and a half seconds each round, every round Us fought in, until the ends were looked at again. "No delay between actions", the user, 2026-12-26.)
 fn call_off(player: &mut Player, turns: &[String]) -> Result<(), BridgeError> {
     for who in turns {
-        if !player.combat.turn.get(who).is_some_and(|t| t.ready.is_some() && t.called.is_none()) || !ours(player, who)? || player.bridge.is("IsPlayer", who)? {
+        if !player.combat.turn.get(who).is_some_and(|t| t.ready.is_some() && t.called.is_none() && !t.unheard) || !ours(player, who)? || player.bridge.is("IsPlayer", who)? {
             continue;
         }
         player.bridge.call("EndTurn", &[json!(who)])?;
@@ -188,7 +188,8 @@ fn called_off(player: &mut Player, who: &str, t: &mut Turn, settled: bool) -> Re
         // the djinni's jungle so for three minutes, its owner off on an errand meanwhile, 2026-12-27.)
         _ if t.asked.is_none() && player.state.running.iter().any(|running| same(running, who)) => {
             log_info!(LOG, "{who}'s turn runs on though it was called off: ended on the HUD");
-            (t.called, t.selected, t.pressed) = (None, None, None);
+            // (Called off again at once, it was never got to on the HUD: a deva's turn was called off for two minutes and more, 2026-12-28.)
+            (t.called, t.selected, t.pressed, t.unheard) = (None, None, None, true);
             Ok((Some(Step::Waited("the turn's end: the summon's is to be ended on the HUD".into())), false))
         }
         _ => Ok((Some(over(player, who)), true)),

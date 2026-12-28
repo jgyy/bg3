@@ -71,3 +71,18 @@ pub(super) fn foresee(player: &Player, host: &str, level: &str) -> Result<(), Br
     }
     player.bridge.ask_ahead(&all)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::guest;
+
+    #[test]
+    fn who_follows_the_party_for_a_while_is_no_measure_of_it() {
+        for with in ["S_Player_Wyll_c774d764", "S_GLO_Halsin_7628bc0e", "58a69333-40bf-8358-1d17-fff240d7fb12", "Tieflings_Male_Player_3f2a"] {
+            assert!(!guest(with), "{with} is one of the company");
+        }
+        for follower in ["S_LOW_GondianWorker08_Leader_3607ec31", "S_GOB_DrowCommander_25721313", "S_Hirelings_Bard_1"] {
+            assert!(guest(follower), "{follower} walks with it for a while");
+        }
+    }
+}

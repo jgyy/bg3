@@ -22,7 +22,7 @@
 //! player's books itself ([`budget`]): the turn's action and bonus action here, the spell slots and what else a rest
 //! brings back in a ledger. The metres walked the engine does count, and is asked.
 
-mod acting;
+pub(crate) mod acting;
 mod arts;
 pub(crate) mod blasts;
 pub mod budget;
@@ -228,6 +228,8 @@ pub struct Turn {
     refused: u32,
     /// since when an enemy plays the turn (see [`acting::another_s`])
     held: Option<Instant>,
+    /// since when a spell is held back for the others' walks (see `acting`)
+    waits: Option<Instant>,
     /// whether a spot with an enemy in sight, and one out of their sight, was looked for this turn (see `closing::sight`)
     sought: bool,
     /// where the enemies stood that were to be seen from there, till that is looked at
@@ -254,6 +256,8 @@ pub struct Turn {
     pressed: Option<Instant>,
     /// the summon's turn is ended by the story's call already, while the party's members still act (see [`ending`])
     called: Option<Instant>,
+    /// whether the story's call to end it was not heard: it is ended on the HUD, and called off no more
+    unheard: bool,
     /// how many actions and bonus actions the game's HUD shows of the turn (see [`budget`])
     shown: Option<(u32, u32)>,
 }
@@ -682,7 +686,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let all = foes.clone();
     let kept = plans::kept_for_the_air(player, &all, t)?;
     let foes = plans::without_bursting(plans::without_ansur(player, plans::without_spared(foes))?, !tactics::caster(who));
-    player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
+    player.combat.spared = acting::spots_of_the_spared(player, objective, &foes)?;
     let foes = arts::one_at_a_time(player, foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect());
     let mut focus = first_down(player, objective, &foes)?;
     // (Against Grym each keeps its post, dry ground in the lava, and works the forge.)

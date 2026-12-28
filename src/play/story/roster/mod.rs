@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::walkthrough::progress::done;
 use super::walkthrough::{GALE, KARLACH, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART, THE_BOAT};
-use super::{travel, upkeep, Objective, Player, Step};
+use super::{travel, upkeep, waypoint, Objective, Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -46,6 +46,8 @@ fn asks_for(who: &str) -> u32 {
 const VISIT_EVERY: Duration = Duration::from_secs(15);
 /// How long after the party came to camp those in it are looked for (they are set down a moment after it).
 const SETTLES: Duration = Duration::from_secs(6);
+/// How long one of the party may come to camp after the host before it is taken to have been left behind.
+const STRAGGLES: Duration = Duration::from_secs(3);
 /// How long the host may get no nearer to one it walks up to in camp before that is given up.
 const NO_WAY: Duration = Duration::from_secs(8);
 /// How far from the host somebody still counts as being in the camp, in metres.
@@ -81,8 +83,12 @@ pub(super) struct Roster {
     asks: HashMap<String, u32>,
     /// when a journey to camp was last asked for
     visit: Option<Instant>,
+    /// the step that visit is made for, while the party is on its way to the camp or in it
+    pub(super) visit_for: Option<&'static str>,
     /// since when the party has been in camp
     arrived: Option<Instant>,
+    /// whether one of the usual three is not to be found in the camp the party is in, and whoever waits there takes their place
+    makes_do: bool,
     /// who the host gets no nearer to, and since when
     far: Option<(String, Instant)>,
     /// the training of those who stay in camp
@@ -99,17 +105,18 @@ pub(super) struct Roster {
 
 /// The change that brings `party` (the host among them) nearer to having all of `wanted` in it; None where all are, or where
 /// nobody can make room. `kept` makes none for anybody: the one the Dark Urge courts. (Asked to stay in camp for Jaheira's sake, Karlach heard eight other
-/// questions of her partner's and stayed where she was, two minutes for nothing, 2026-12-24.)
-fn change(party: &[String], host: &str, wanted: &[&str], kept: Option<&str>) -> Option<Change> {
+/// questions of her partner's and stayed where she was, two minutes for nothing, 2026-12-24.) Those of `soon`, whom one of the next steps needs, make room last. (Astarion made it for
+/// Gale in Ramazith's Tower, and was fetched again for Tolna's lock ninety seconds later, a second journey to camp of its own, 2026-12-28.)
+fn change(party: &[String], host: &str, wanted: &[&str], kept: Option<&str>, soon: &[&str]) -> Option<Change> {
     let missing = wanted.iter().find(|w| !same(w, host) && !party.iter().any(|m| same(m, w)))?;
     if party.len() < FULL_PARTY {
         return Some(Change::In(missing.to_string()));
     }
     let spare = |m: &&String| !same(m, host) && !kept.is_some_and(|k| same(m, k)) && !wanted.iter().any(|w| same(w, m));
     // (A stand-in whose quest is done goes before any of the usual three.)
-    let stand_in = party.iter().filter(spare).find(|m| !LEAVES.iter().any(|l| same(l, m)));
-    let usual = || LEAVES.iter().find_map(|l| party.iter().filter(spare).find(|m| same(m, l)));
-    stand_in.or_else(usual).map(|m| Change::Out(m.clone()))
+    let stand_ins = party.iter().filter(spare).filter(|m| !LEAVES.iter().any(|l| same(l, m)));
+    let usual = LEAVES.iter().filter_map(|l| party.iter().filter(spare).find(|m| same(m, l)));
+    stand_ins.chain(usual).min_by_key(|m| soon.iter().any(|s| same(s, m))).map(|m| Change::Out(m.clone()))
 }
 
 /// Who goes along to the last battle: the `usual` three, Karlach in Gale's place. (The brain's mind is to be broken in five rounds, and in the battle won on
@@ -122,6 +129,9 @@ fn for_the_brain(usual: &[&'static str], host: &str) -> Vec<&'static str> {
 /// Whether the party, short of somebody now, is filled up by the changes here: in camp, for an objective played with somebody or in the
 /// lands where the usual three are had back.
 pub(super) fn sees_to_it(player: &Player, host: &str) -> bool {
+    if player.story.roster_of.makes_do {
+        return false;
+    }
     let asked = player.story.roster_of.asked.is_some();
     asked || player.state.in_camp(host) && player.story.current().is_some_and(|o| !o.with.is_empty() || HAD_BACK_IN.contains(&o.level))
 }
@@ -135,6 +145,7 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let camped = player.state.in_camp(host);
     if !camped {
         player.story.roster_of.arrived = None;
+        player.story.roster_of.makes_do = false;
     }
     let usual = walking_with(host, player.story.lead);
     let brain = for_the_brain(&usual, host);
@@ -195,18 +206,38 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
             party.push(who.to_string());
         }
     }
-    let Some(next) = change(&party, host, wanted, courted.then_some(KARLACH)) else {
+    let kept = courted.then_some(KARLACH);
+    let soon = if matches!(change(&party, host, wanted, kept, &[]), Some(Change::Out(_))) { needed_soon(player, host, o)? } else { Vec::new() };
+    let Some(next) = change(&party, host, wanted, kept, &soon) else {
         player.story.roster_of.asks.clear();
         return Ok(None);
     };
     if !camped {
+        // (Nobody is fetched for what is put off as soon as they are along.)
+        if !o.with.is_empty() && player.story.roster_of.visit.is_none_or(|t| t.elapsed() >= VISIT_EVERY) {
+            if let Some(step) = waypoint::before_the_company(player, host, o)? {
+                return Ok(Some(step));
+            }
+        }
         let step = to_camp(player, screen, o, &next)?;
         if o.with.is_empty() && matches!(step, Some(Step::Acted(_))) {
             player.story.roster_of.fetched = Some(Instant::now());
         }
         return Ok(step);
     }
-    if o.with.is_empty() && trained.is_empty() && !courted && wanted_soon(player, host, &party, o)? {
+    if o.with.is_empty() && player.story.roster_of.makes_do {
+        return Ok(None);
+    }
+    // (Nobody makes room for one who is not in camp.)
+    if matches!(next, Change::Out(_)) && o.with.is_empty() && trained.is_empty() {
+        for who in wanted {
+            if !same(who, host) && !party.iter().any(|m| same(m, who)) && !player.bridge.distance(host, who)?.is_some_and(|d| d <= CAMP_WIDE) {
+                return Ok(None);
+            }
+        }
+    }
+    // (Of those along nobody makes room; a party short of four asks for its fourth all the same.)
+    if matches!(next, Change::Out(_)) && o.with.is_empty() && trained.is_empty() && !courted && wanted_soon(player, host, &party, o)? {
         return Ok(None);
     }
     let arrived = *player.story.roster_of.arrived.get_or_insert_with(Instant::now);
@@ -215,6 +246,21 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let asked = player.story.roster_of.asks.get(&who).copied().unwrap_or_default();
     if here && super::walkthrough::call_awaited(player, &who)? {
         return Ok(Some(Step::Waited(format!("the Emperor is about to speak to {who}"))));
+    }
+    // (One of the usual three who is not in camp, a place in the party free for another who is: whoever waits there is asked along by the upkeep. Gale had gone ahead to Mystra's shrine, and the
+    // party that came to camp for its fourth left again after two seconds with nobody asked, three strong into Cazador's palace, 2026-12-28.)
+    if !here && o.with.is_empty() && trained.is_empty() && party.len() < FULL_PARTY && !player.story.roster_of.makes_do {
+        for c in crate::play::party::camp_candidates(host, player.story.lead) {
+            if !same(c, &who) && !player.bridge.in_party(c)? && player.bridge.distance(host, c)?.is_some_and(|d| d <= CAMP_WIDE) && !player.bridge.is("IsDead", c)? {
+                log_info!(LOG, "{who} is not in camp: {c} is asked along in their place");
+                player.story.roster_of.makes_do = true;
+                return Ok(None);
+            }
+        }
+    }
+    // (One of the party who did not come along to camp is fetched, by the upkeep: no step is given up for them.)
+    if !here && arrived.elapsed() >= STRAGGLES && player.bridge.in_party(&who)? && !player.bridge.is("IsDead", &who)? {
+        return Ok(None);
     }
     if !here && arrived.elapsed() < SETTLES {
         return Ok(Some(Step::Waited(format!("{who} is looked for in camp"))));
@@ -294,7 +340,14 @@ fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Resu
     if player.state.in_camp(host) || !may_leave(player, o) {
         return Ok(None);
     }
-    let size = super::party(player)?.len();
+    // (Asked of the game itself: one who joined a moment ago is on no list of the bot's yet. Jaheira was along, and the party went back to the camp for a fourth, 2026-12-28.)
+    let party = super::party(player)?;
+    let mut size = party.len();
+    for c in crate::play::party::camp_candidates(host, player.story.lead) {
+        if size < FULL_PARTY && !party.iter().any(|m| same(m, c)) && player.bridge.in_party(c)? {
+            size += 1;
+        }
+    }
     if size >= FULL_PARTY {
         player.story.roster_of.filled = None;
         return Ok(None);
@@ -359,6 +412,11 @@ fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective)
     if guests.is_empty() {
         return Ok(false);
     }
+    Ok(needed_soon(player, host, o)?.iter().any(|w| guests.iter().any(|g| same(g, w))))
+}
+
+/// Whom the next few objectives after `o` that ask for anybody need, those neither done nor given up.
+fn needed_soon(player: &mut Player, host: &str, o: &Objective) -> Result<Vec<&'static str>, BridgeError> {
     // (Those before it in the line are looked at too, the nearest to it first: a side matter is taken up in passing, before a step of the line
     // that stands above it. Karlach was left in camp for Gale between Gortash's fall and his stone, which is had with her by him, and fetched
     // again a minute later, 2026-12-23.)
@@ -366,13 +424,13 @@ fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective)
     let asks = |m: &&Objective| m.level == o.level && !m.with.is_empty();
     let after = MAIN_LINE.iter().skip(at + 1).filter(asks).take(SOON);
     let before = MAIN_LINE[..at].iter().rev().filter(asks).take(SOON);
+    let mut needed = Vec::new();
     for next in after.chain(before) {
-        let needed = next.with.iter().any(|w| guests.iter().any(|g| same(g, w)));
-        if needed && !player.story.given_up.contains_key(next.name) && !done(player, host, o.level, next)? {
-            return Ok(true);
+        if !player.story.given_up.contains_key(next.name) && !done(player, host, o.level, next)? {
+            needed.extend(next.with.iter().copied());
         }
     }
-    Ok(false)
+    Ok(needed)
 }
 
 /// Looks whether the change asked for has come about: the step while it is waited for, None once it has or is to be asked again.
@@ -396,6 +454,11 @@ fn answered(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeEr
     Ok(None)
 }
 
+/// The step the party has come to the camp for, to fetch who it needs or to make room for them: None out of the camp.
+pub(super) fn in_camp_for(player: &Player, host: &str) -> Option<&'static str> {
+    player.story.roster_of.visit_for.filter(|_| player.state.in_camp(host))
+}
+
 /// Goes to camp for the change `next`; None where the game lets nobody go there from here now (the party goes on, and it is asked again).
 fn to_camp(player: &mut Player, screen: &Screen, o: &Objective, next: &Change) -> Result<Option<Step>, BridgeError> {
     if player.story.roster_of.visit.is_some_and(|t| t.elapsed() < VISIT_EVERY) {
@@ -412,6 +475,7 @@ fn to_camp(player: &mut Player, screen: &Screen, o: &Objective, next: &Change) -
     let (Change::Out(who) | Change::In(who)) = next;
     log_info!(LOG, "{}: to camp, {} of {who}", o.name, if matches!(next, Change::Out(_)) { "to make room in place" } else { "for the company" });
     player.story.roster_of.visit = Some(Instant::now());
+    player.story.roster_of.visit_for = Some(o.name);
     player.story.roster_of.asks.clear();
     player.travel.walk = None;
     Ok(Some(Step::Acted(format!("{}: to camp for who it needs", o.name))))
@@ -484,25 +548,26 @@ mod tests {
     #[test]
     fn one_makes_room_and_the_one_needed_comes_along() {
         let usual = of(&[SHADOWHEART, LAEZEL, GALE]);
-        assert_eq!(change(&usual, TAV, &[ASTARION], None), Some(Change::Out(GALE.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[ASTARION], None), Some(Change::In(ASTARION.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL, ASTARION]), TAV, &[ASTARION], None), None);
-        assert_eq!(change(&usual, TAV, &[GALE, ASTARION], None), Some(Change::Out(LAEZEL.into())), "nobody needed is sent off");
+        assert_eq!(change(&usual, TAV, &[ASTARION], None, &[]), Some(Change::Out(GALE.into())));
+        assert_eq!(change(&usual, TAV, &[ASTARION], None, &[GALE]), Some(Change::Out(LAEZEL.into())), "whom the next step needs stays");
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[ASTARION], None, &[]), Some(Change::In(ASTARION.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL, ASTARION]), TAV, &[ASTARION], None, &[]), None);
+        assert_eq!(change(&usual, TAV, &[GALE, ASTARION], None, &[]), Some(Change::Out(LAEZEL.into())), "nobody needed is sent off");
     }
 
     #[test]
     fn the_one_the_dark_urge_courts_makes_room_for_nobody() {
         let walking = of(&[SHADOWHEART, LAEZEL, KARLACH]);
-        assert_eq!(change(&walking, TAV, &[JAHEIRA], Some(KARLACH)), Some(Change::Out(LAEZEL.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, JAHEIRA, KARLACH]), TAV, &[SHADOWHEART, LAEZEL, KARLACH], Some(KARLACH)), Some(Change::Out(JAHEIRA.into())), "and the usual are had back");
-        assert_eq!(change(&walking, TAV, &[JAHEIRA], None), Some(Change::Out(KARLACH.into())), "of another lead's party she is a stand-in");
+        assert_eq!(change(&walking, TAV, &[JAHEIRA], Some(KARLACH), &[]), Some(Change::Out(LAEZEL.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, JAHEIRA, KARLACH]), TAV, &[SHADOWHEART, LAEZEL, KARLACH], Some(KARLACH), &[]), Some(Change::Out(JAHEIRA.into())), "and the usual are had back");
+        assert_eq!(change(&walking, TAV, &[JAHEIRA], None, &[]), Some(Change::Out(KARLACH.into())), "of another lead's party she is a stand-in");
     }
 
     #[test]
     fn a_stand_in_goes_before_the_usual_three_who_are_had_back() {
         let lent = of(&[SHADOWHEART, LAEZEL, ASTARION]);
-        assert_eq!(change(&lent, TAV, &[KARLACH, JAHEIRA], None), Some(Change::Out(ASTARION.into())));
-        assert_eq!(change(&lent, TAV, &[SHADOWHEART, LAEZEL, GALE], None), Some(Change::Out(ASTARION.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[SHADOWHEART, LAEZEL, GALE], None), Some(Change::In(GALE.into())));
+        assert_eq!(change(&lent, TAV, &[KARLACH, JAHEIRA], None, &[]), Some(Change::Out(ASTARION.into())));
+        assert_eq!(change(&lent, TAV, &[SHADOWHEART, LAEZEL, GALE], None, &[]), Some(Change::Out(ASTARION.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[SHADOWHEART, LAEZEL, GALE], None, &[]), Some(Change::In(GALE.into())));
     }
 }

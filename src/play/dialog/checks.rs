@@ -787,6 +787,9 @@ pub(crate) fn before_talk(player: &mut Player, who: &str, npc: &str, o: &Objecti
     prepare(player, &ahead)
 }
 
+/// The checks of things tried one after the other that are known beforehand, of which each has one throw and no more.
+const KNOWN: [(&str, Check); 1] = [("look in the barn's hay for the dowry chest", Check::Skill(Skill::Perception))];
+
 /// The order in which the party tries the thing of the objective `name`, try `tried` under way: fixed as the first try begins, the
 /// best at the check its rolls showed before first (the party as it stands, the host first, where none was seen yet), and kept while
 /// the tries go on.
@@ -803,6 +806,7 @@ pub(crate) fn try_order(player: &mut Player, name: &'static str, tried: usize) -
         }
     }
     let check = player.story.boost.learned.get(name).and_then(|seen| seen.iter().find(|(c, _)| !matches!(c, Check::Save(_)))).map(|(c, _)| *c);
+    let check = check.or_else(|| KNOWN.iter().find(|(of, _)| *of == name).map(|(_, check)| *check));
     let order: Vec<String> = match check {
         Some(check) => {
             let hands = ranked(player, &members, check)?;

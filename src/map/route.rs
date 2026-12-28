@@ -62,6 +62,8 @@ const DANGER_COST: f32 = 2.5;
 /// How near a spot where a jump did not land no jump starts or lands (the next spot along a wall mistaken for a gap
 /// is no better than the last).
 pub const NO_JUMP: f64 = 6.0;
+/// How near an end of a leap known by hand such a spot must lie to shut it, in metres: a miss of its own, not one of the ledges beside it.
+const LEAP_MISSED: f64 = 1.0;
 /// How near a spot a jump was refused from no other starts, in metres.
 const SAME_LIP: f64 = 0.6;
 /// The farthest a jump goes on any way, between the middles of the cells it joins (whoever jumps farther is not
@@ -76,6 +78,11 @@ const JUMP_COST: f32 = 6.0;
 /// to nine seconds, the time of a walk of thirty to fifty metres; hopped over and back for a spot ten metres off, it cost the party a
 /// quarter of a minute, 2026-12-18.)
 const FOLLOWER_COST: f32 = 10.0;
+/// What a climb costs more for each one who comes after the walker up or down it, in metres: they go one after another, and the walker waits. (Twenty-seven ladders of a party of four in five hours
+/// cost it seven seconds of standing each, the time of a walk of some thirty metres, 2026-12-28.)
+const CLIMBER_COST: f32 = 8.0;
+/// How far apart in height a link's ends are at the least for it to be a climb and no gate or plank walked over, in metres.
+const A_CLIMB: f32 = 1.5;
 /// How far above the ground jumped from a jump may land.
 const JUMP_UP: f32 = 1.0;
 /// How far below the take-off there must be nothing for a gap to be one over a deadly drop: who comes up short falls to
@@ -483,7 +490,8 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
     let bars = barred(avoid.bars);
     // (No jump starts or lands about the spots where jumps did not: they are a wall, a rail or a door the map does not
     // know, taken for a gap, and the next spot along it is no better than the last.)
-    let no_jump = |p: Pos| avoid.no_jump.iter().any(|z| distance(p, *z) <= NO_JUMP);
+    let missed = |p: Pos, near: f64| avoid.no_jump.iter().any(|z| distance(p, *z) <= near);
+    let no_jump = |p: Pos| missed(p, NO_JUMP);
     let no_start = |p: Pos| no_jump(p) || avoid.lips.iter().any(|z| distance(p, *z) <= SAME_LIP);
     // (Ground on another floor than the target's is no place to stop at: the whole way is looked for the better.)
     let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
@@ -564,7 +572,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
         }
         if !linked.is_empty() && linked[this.number] {
             // (A leap known by hand has one edge to start from: refused once, it is made from there again.)
-            along(grid, links, &joins, &this, |far, jumped| !jumped || !(off[far.number] == OFF || no_jump(here) || no_jump(far.position())), &mut next);
+            along(grid, links, &joins, &this, avoid.company, |far, near| near.is_none_or(|near| off[far.number] != OFF && !missed(here, near) && !missed(far.position(), near)), &mut next);
         }
         if next.is_empty() {
             continue;
@@ -587,8 +595,8 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
 }
 
 /// Adds to `next` what the links lead to from the floor `this`, an end of one or more of them; `may` tells whether the far end
-/// may be landed on (asked of a jump and, which it always may, of a climb).
-fn along(grid: &Grid, links: &[Link], joins: &[(Node, Node, usize)], this: &Floor, may: impl Fn(&Floor, bool) -> bool, next: &mut Vec<(Floor, f32, u32)>) {
+/// may be landed on (asked of a jump, with how near its ends one that did not land shuts it, and, which it always may, of a climb), `company` how many come after the walker.
+fn along(grid: &Grid, links: &[Link], joins: &[(Node, Node, usize)], this: &Floor, company: u8, may: impl Fn(&Floor, Option<f64>) -> bool, next: &mut Vec<(Floor, f32, u32)>) {
     for &(a, b, i) in joins.iter().filter(|(a, b, _)| *a == this.node || *b == this.node) {
         let link = &links[i];
         for (near, far) in [(a, b), (b, a)] {
@@ -598,15 +606,19 @@ fn along(grid: &Grid, links: &[Link], joins: &[(Node, Node, usize)], this: &Floo
             let far = grid.floor(far);
             if link.item == LEAP || link.item == FALL {
                 // (A fall is taken one way, from its high end.)
-                if may(&far, true) && (link.item == LEAP || near == b) {
-                    next.push((far, distance(this.position(), far.position()) as f32 + LEDGE_COST, JUMPED));
+                if may(&far, Some(if link.item == LEAP { LEAP_MISSED } else { NO_JUMP })) && (link.item == LEAP || near == b) {
+                    // (A leap known by hand is sure: taken before a ledge's jump the game may refuse.)
+                    let dear = if link.item == LEAP { JUMP_COST } else { LEDGE_COST };
+                    next.push((far, distance(this.position(), far.position()) as f32 + dear + FOLLOWER_COST * f32::from(company), JUMPED));
                 }
                 if link.item == FALL && a == b {
                     break;
                 }
-            } else if !(link.one_way && near != a) && may(&far, false) {
+            } else if !(link.one_way && near != a) && may(&far, None) {
                 // (A door that leads elsewhere is used from its own side only, and costs its using wherever it leads.)
-                let cost = if link.one_way { PASSAGE_COST } else { (far.height - this.height).abs() + CLIMB_COST };
+                let rise = (far.height - this.height).abs();
+                let queue = if !link.item.is_empty() && rise >= A_CLIMB { CLIMBER_COST * f32::from(company) } else { 0.0 };
+                let cost = if link.one_way { PASSAGE_COST } else { rise + CLIMB_COST + queue };
                 next.push((far, cost, LINKED + i as u32));
             }
         }

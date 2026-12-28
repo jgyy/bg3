@@ -81,6 +81,9 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     Ok(Some(cur))
 }
 
+/// The Lower City's last look round, for a party that comes to it before Ansur: into the areas no errand led into, and over none of the ground between them again.
+pub(crate) const AREAS_LEFT: &str = "walk what is left of the Lower City";
+
 /// What is let be while the party is on its way to the end of the story: the city's side matters, but for the steps of the quests still open.
 #[derive(Debug, Default)]
 pub(super) struct Homeward {
@@ -180,6 +183,20 @@ fn still_ahead(player: &mut Player, host: &str, o: &Objective) -> Result<Option<
     Ok((open && !holds(player, host, next.level, &next.done)?).then_some(next.name))
 }
 
+/// Whether the party only comes through the place `o` is the way out of, on its way to a later step of the round over the land `level`: that way is not taken then. (Down the Elfsong's hatch
+/// for the sewers' Bhaalists, it was called back up the cellar's stairs, to go down the hatch again, 2026-12-28.)
+pub(super) fn comes_through(player: &Player, level: &str, o: &Objective) -> bool {
+    let Some((under_way, _)) = player.story.current.filter(|_| o.passage && !o.hurried && !super::act1::nearest::gathers(player, o)) else { return false };
+    let round: Vec<&str> = super::act1::nearest::ordered(player, level).into_iter().map(|(_, o)| o.name).collect();
+    comes_later(&round, under_way, o.name)
+}
+
+/// Whether `this` stands after `that` in the round.
+fn comes_later(round: &[&str], this: &str, that: &str) -> bool {
+    let at = |name: &str| round.iter().position(|step| *step == name);
+    matches!((at(this), at(that)), (Some(this), Some(that)) if this > that)
+}
+
 /// The step the line goes on with after `o`, a way into some place: what it is gone through for.
 pub(super) fn after(o: &Objective) -> Option<&'static Objective> {
     MAIN_LINE.iter().skip_while(|m| m.name != o.name).nth(1).filter(|next| o.passage && next.level == o.level)
@@ -234,6 +251,14 @@ mod tests {
         let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
         assert!(leads_in(&step("go down the hatch in the barn at Waukeen's Rest").done) && leads_in(&step("slide the Zhentarim's wardrobe aside").done));
         assert!(!leads_in(&step("leave the owlbear's cave").done) && !leads_in(&step("come back up from the hag's lair").done));
+    }
+
+    #[test]
+    fn a_party_that_comes_through_is_not_called_out() {
+        let round = ["open the cask", "come back up", "stop the Bhaalists"];
+        assert!(comes_later(&round, "stop the Bhaalists", "come back up"), "on its way to a later step");
+        assert!(!comes_later(&round, "open the cask", "come back up"), "it is through with the cellar");
+        assert!(!comes_later(&round, "come back up", "come back up") && !comes_later(&round, "elsewhere", "come back up"));
     }
 
     #[test]

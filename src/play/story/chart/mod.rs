@@ -49,7 +49,7 @@ pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, foot, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
-pub(crate) use measure::{afoot, approach_anyhow, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
+pub(crate) use measure::{afoot, approach_anyhow, approach_within, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use passages::{a_hole, doors_into, keys_to, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew, TOWER_ABOVE};
 use passages::{party_at, passages, usable};
@@ -261,8 +261,8 @@ pub struct Chart {
     missed_jumps: Vec<(Pos, Instant, usize, String)>,
     /// the landings the game has said no to, and when
     no_landings: Vec<(Pos, Instant)>,
-    /// the jump the game refused last: where to, how many times in a row, and when
-    refusal: Option<climbing::Refusal>,
+    /// the jumps the game refused of late: where to, the spots it refused each from, and when
+    refusals: Vec<climbing::Refusal>,
     /// the level and the spots where one led was told a jump three times in vain: no jump is made about them for the rest of the run
     /// (not let go of with the misses, and not kept across runs)
     given_up: Vec<(String, Pos)>,
@@ -980,7 +980,7 @@ mod tests {
         let landing = [77.75, 17.0, -238.25];
         let (here, there) = ([40.0, 0.0, 40.0], [90.0, 0.0, 90.0]);
         assert!((1..climbing::REFUSALS).all(|_| refused.once_more(here, landing)), "refused a few times: ordered again");
-        assert!(refused.once_more(there, [0.0, 0.0, 0.0]) && refused.once_more(here, landing), "another jump in between: counted afresh");
+        assert!(refused.once_more(there, [0.0, 0.0, 0.0]) && !refused.once_more(here, landing) && refused.once_more(here, landing), "each on its own, afresh once given up");
         assert!((2..climbing::REFUSALS).all(|_| refused.once_more(here, [60.0, 0.0, 0.0])), "wherever to, from one spot");
         assert!(!refused.once_more(here, [0.0, 0.0, 60.0]), "the last time in a row from one spot it is none, wherever to");
         assert_eq!(refused.no_jumps().len(), 1);

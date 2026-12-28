@@ -118,6 +118,41 @@ fn past_lintel(from: Pos, at: Pos) -> Option<f64> {
     (0.0..=TALL).contains(&(at[1] - from[1])).then(|| flat_distance(from, at))
 }
 
+/// From how hard on a lock asks for a practised hand, and what such a hand comes to without a roll.
+const PRACTISED: (i64, i64) = (30, 22);
+
+/// Whether the locked `what` is to be let be for now: nobody of the party opens it but by a twenty on the die, or somebody would see it done (why, where so). It is looked at again
+/// once somebody with a surer hand is along. (Eighteen sets of tools broke on the Counting House's vaults in Lae'zel's hand, which comes to 14 where they ask for 30, and Astarion, who comes
+/// to 27, sat in the camp, 2026-12-28.)
+pub(crate) fn let_be(player: &mut Player, what: &str) -> Result<Option<&'static str>, BridgeError> {
+    if out_of_hand(player, what)? {
+        return Ok(Some("nobody here has the hand for it"));
+    }
+    lock::forbidden_hidden(player, what, what)
+}
+
+/// Whether `what` is locked so hard that it takes a practised hand, and nobody of the party has one and the tools for it, nor its key.
+pub(crate) fn out_of_hand(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
+    let class = lock::class(player, what);
+    if class.dc < PRACTISED.0 || !player.bridge.is("IsLocked", what)? {
+        return Ok(false);
+    }
+    for key in chart::keys_to(player, what) {
+        if let Some(holder) = jars::holder(player, &key)? {
+            if player.bridge.in_party(&holder)? {
+                return Ok(false);
+            }
+        }
+    }
+    let (mut tools, mut surest) = (false, 0);
+    for member in story::party(player)? {
+        tools = tools || lock::equipped(player, &member)?;
+        let skill = player.bridge.query("CalculatePassiveSkill", &[json!(member), json!("SleightOfHand"), json!(null)])?;
+        surest = surest.max(skill.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)).unwrap_or(0));
+    }
+    Ok(class.beyond() || !tools || surest < PRACTISED.1)
+}
+
 /// Has the lock of `what`, which `who` stands before, opened with its key where one of the party holds it, or its key gone for where it lies near and the lock
 /// is a hard one. Whether the lock is to wait for either.
 pub(super) fn first(player: &mut Player, who: &str, what: &str) -> Result<bool, BridgeError> {

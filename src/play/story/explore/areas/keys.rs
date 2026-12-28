@@ -115,6 +115,17 @@ pub(super) fn under_way(player: &mut Player, who: &str, name: &str) -> Result<Op
             return Ok(None);
         }
     }
+    // (Out of a chest only once it stands open, as a player's hand would have it.)
+    if !same(&key, &target) && player.bridge.is("IsLocked", &target)? {
+        return Ok(match lock::pick(player, who, &target)? {
+            lock::Picked::Open => Some(Step::Acted(format!("{name}: a key's chest is open"))),
+            lock::Picked::Underway => Some(Step::Waited(format!("{name}: a key's chest is picked"))),
+            lock::Picked::No(why) => {
+                leave(player, why);
+                None
+            }
+        });
+    }
     log_info!(LOG, "{name}: {who} takes {key}");
     if same(&key, &target) {
         player.bridge.call("Pickup", &[json!(who), json!(key), json!("bg3bot_take"), json!(1)])?;

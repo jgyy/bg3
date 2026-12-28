@@ -25,16 +25,23 @@ fn bow_in_hand(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(named("GetEquippedItem", &[json!(who), json!(BOW), Value::Null])?.is_some_and(|bow| same(&bow, &held)))
 }
 
+/// Whether it is `who`'s turn.
+fn on_turn(player: &Player, who: &str) -> bool {
+    player.state.turns.iter().any(|turn| same(turn, who))
+}
+
 /// Draws the melee weapons of those with a bow out (the plain attack uses whichever weapons are out, and an arrow kills), one
 /// step at a time, as a player does: the member selected, then the hotbar's toggle clicked; whether a step was taken.
 ///
 /// Looked at again and again while somebody is to be spared: a member was passed over once its four steps had gone by, unselected yet, and nobody looked again.
 /// (Astarion, a crossbow newly in hand, shot Minthara dead from two metres off, 2026-12-27.)
+///
+/// Only of those whose turn it is: nobody else's weapons are changed, and twenty-five steps went by over each of them in every turn of the Stone Lord's fight, 2026-12-28.
 pub(in crate::play::combat) fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
     if player.combat.to_draw.is_none() {
         let mut drawing = vec![];
         for member in story::party(player)? {
-            if bow_in_hand(player, &member)? {
+            if on_turn(player, &member) && bow_in_hand(player, &member)? {
                 drawing.push(member);
             }
         }
@@ -46,7 +53,7 @@ pub(in crate::play::combat) fn draw_melee(player: &mut Player) -> Result<bool, B
     }) else {
         return Ok(false);
     };
-    if steps <= DRAW_STEPS && bow_in_hand(player, &who)? {
+    if steps <= DRAW_STEPS && on_turn(player, &who) && bow_in_hand(player, &who)? {
         if player.bridge.host_character()?.is_none_or(|selected| !same(&selected, &who)) {
             player.bridge.control(&who)?;
             return Ok(true);

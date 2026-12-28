@@ -8,6 +8,7 @@ use super::Shot;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::budget::{self, Cost};
 use crate::play::combat::things::{self, Way};
 use crate::play::{Player, Step};
 
@@ -76,6 +77,10 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
     player.travel.heading(&towards, o.name);
     if chart::hop(player, who, from, spot, &towards, o.name)? != Some(true) {
         travel::walk_to(player, who, spot, "bg3bot_stand")?;
+    }
+    // (Another's walk is not the host's: noted as the host's own, the host was "on its way" there already, and was sent nowhere, 2026-12-28.)
+    if player.story.host().is_some_and(|host| !same(host, who)) {
+        player.travel.walk = None;
     }
     Ok(Some(Step::Acted(format!("{}: walking to a clear shot", o.name))))
 }
@@ -189,15 +194,25 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
     }
     // (What is out of an arm's reach of the host, a crystal on the rocks, is blasted alone.)
     let by_hand = player.bridge.distance(who, obj)?.is_some_and(|d| d <= BESIDE.0 + BESIDE.1);
+    let least = super::threshold(player, obj)?;
+    let mut paid = None;
     let mut caster = None;
     for member in &able {
         if caster.is_none() && player.bridge.has_spell(member, super::FORCE)? {
             caster = Some((member.clone(), super::FORCE.to_string()));
         }
     }
+    if let (Some(least), None) = (least, &caster) {
+        if let Some((member, order, cost)) = burst(player, &able, obj, least, vain / 2)? {
+            (caster, paid) = (Some((member, order)), Some(cost));
+        } else if strong_enough(player, &able, obj, least)?.is_empty() {
+            log_info!(LOG, "{name}: a blow under {least:.0} does nothing to {obj}, and nobody along has more for it: it is let be");
+            return Ok(false);
+        }
+    }
     // (Nobody knows the blast: whoever's shot or cantrip harms it most, where the blows by hand did nothing. The crystal of the first barrier before the Blood of Lathander was struck at from
     // behind the barrier six times over, each blow refused at once, and the Blood was given up, 2026-12-27.)
-    if caster.is_none() && (!by_hand || vain > 0) {
+    if caster.is_none() && least.is_none() && (!by_hand || vain > 0) {
         let mut most = 0.0;
         for member in &able {
             let shot = things::way(player, member, obj, (false, true), |player, spell| player.story.shot.useless(spell, obj))?;
@@ -216,7 +231,7 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
         return Ok(true);
     }
     match caster {
-        Some((caster, order)) if vain % 3 != 2 || !by_hand => {
+        Some((caster, order)) if vain % 3 != 2 || !by_hand || paid.is_some() => {
             let Some(before) = spots.get((vain / 2) as usize % spots.len().max(1)).copied() else { return Ok(false) };
             // (Up to it first, by the map's way: over a jump, where the spot is on a ledge. Nobody calls it back meanwhile.)
             let off = player.bridge.position(&caster)?.map_or(0.0, |at| flat_distance(at, before).max((at[1] - before[1]).abs()));
@@ -225,12 +240,7 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
                     log_info!(LOG, "{name}: {caster} walks {off:.0} m to where {obj} is blasted from");
                     player.story.shot.up_to = Some((obj.to_string(), vain / 2, Instant::now()));
                 }
-                if player.story.shot.sent.as_ref().is_none_or(|(member, at)| !same(member, &caster) || at.elapsed() >= ORDERED_ON) {
-                    player.story.shot.sent = Some((caster.clone(), Instant::now()));
-                    if same(&caster, who) || chart::lead(player, &caster, before)? != Some(true) {
-                        travel::walk_to(player, &caster, before, "bg3bot_stand")?;
-                    }
-                }
+                send_up(player, who, &caster, before)?;
                 return Ok(true);
             }
             player.story.shot.sent = Some((caster.clone(), Instant::now()));
@@ -244,22 +254,114 @@ pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &s
                 return Ok(true);
             }
             log_info!(LOG, "{name}: {caster} casts {order} at {obj} ({life:?} hit points)");
-            if order == super::FORCE {
+            if let Some(paid) = &paid {
+                player.combat.ledger.charge(&caster, paid, &order);
+            }
+            if order == super::FORCE || paid.is_some() {
                 player.bridge.use_spell(&caster, &order, obj)?;
             } else {
                 player.bridge.use_spell_here(&caster, &order, obj)?;
             }
         }
         _ => {
-            able.retain(|member| same(member, who) || player.bridge.distance(member, obj).ok().flatten().is_some_and(|d| d <= BESIDE.0 + BESIDE.1));
-            log_info!(LOG, "{name}: {} strikes {obj} by hand ({life:?} hit points)", able.join(", "));
-            for member in &able {
+            // (By whose weapon harms it, the one that harms it most called up to it: stone takes nothing of a blade. The sewers' wall was struck at with Lae'zel's greatsword and Jaheira's
+            // blade, Shadowheart and her mace a few steps behind them, and the party went round it, 2026-12-28.)
+            let mut blunt = strong_enough(player, &able, obj, least.unwrap_or(0.0))?;
+            let beside = |player: &Player, member: &str| player.bridge.distance(member, obj).ok().flatten().is_some_and(|d| d <= BESIDE.0 + BESIDE.1);
+            if let (Some((does, ablest)), Some(before)) = (blunt.first().filter(|(_, member)| !beside(player, member)), spots.first().copied()) {
+                let called = player.story.shot.up_to.as_ref().filter(|(at, ..)| same(at, obj)).map(|(.., since)| since.elapsed());
+                if called.is_none_or(|since| since < WALK_TIME) {
+                    if called.is_none() {
+                        log_info!(LOG, "{name}: {ablest} is called up to {obj}, which its blows harm most ({does:.0} each)");
+                        player.story.shot.up_to = Some((obj.to_string(), vain / 2, Instant::now()));
+                    }
+                    send_up(player, who, ablest, before)?;
+                    return Ok(true);
+                }
+            }
+            blunt.retain(|(_, member)| same(member, who) || beside(player, member));
+            let striking: Vec<&str> = blunt.iter().map(|(_, member)| member.as_str()).collect();
+            log_info!(LOG, "{name}: {} strikes {obj} by hand ({life:?} hit points)", if striking.is_empty() { "nobody whose blows harm it".to_string() } else { striking.join(", ") });
+            for member in striking {
                 player.bridge.use_spell(member, BY_HAND, obj)?;
             }
         }
     }
     player.story.shot.struck(obj, life);
     Ok(true)
+}
+
+/// Whose blows by hand do `least` to `obj` or more, and how much each does, the most first.
+fn strong_enough(player: &mut Player, able: &[String], obj: &str, least: f64) -> Result<Vec<(f64, String)>, BridgeError> {
+    let mut strong = Vec::new();
+    for member in able {
+        if let Some((_, does)) = things::way(player, member, obj, (true, false), |_, _| true)?.filter(|(_, does)| *does >= least) {
+            strong.push((does, member.clone()));
+        }
+    }
+    strong.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(strong)
+}
+
+/// The spells of thunder that stone takes whole, each with the dice of eight it rolls beyond the level of its slot, and the least slot it takes.
+const THUNDER: [(&str, i64, i64); 2] = [(super::BREAKER, 2, 1), ("Target_Shatter", 1, 2)];
+
+/// The slot of least level, from `lowest` on, with which a spell that rolls `more` dice of eight than its slot's level does `least` or more on the whole.
+fn slot_for(least: f64, more: i64, lowest: i64) -> i64 {
+    (lowest..=6).find(|slot| 4.5 * (slot + more) as f64 >= least).unwrap_or(6)
+}
+
+/// Who of `able` casts which spell at `obj`, a blow under `least` at which does nothing, and what it costs: the cheapest burst of thunder that breaks through. (Astarion stood by with two such
+/// spells while the sewers' wall was struck at with swords, 2026-12-28.) After every two in vain the next of them has a try (`round`): six of his went off without a slot behind them, Gale with
+/// all of his beside him, and Voss was given up for it, the same day.
+fn burst(player: &mut Player, able: &[String], obj: &str, least: f64, round: u32) -> Result<Option<(String, String, Cost)>, BridgeError> {
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let mut ways = Vec::new();
+    for (spell, more, lowest) in THUNDER {
+        for member in able {
+            if player.story.shot.useless(spell, obj) || !player.bridge.has_spell(member, spell)? {
+                continue;
+            }
+            let asked = Cost { slot: Some(slot_for(least, more, lowest)), ..player.combat.costs.of(spell) };
+            if let Some(paid) = budget::payable(player, member, spell, &asked, 0.0)? {
+                let order = player.combat.costs.ordered(spell, paid.slot);
+                ways.push((member.clone(), order, paid));
+            }
+        }
+    }
+    let next = round as usize % ways.len().max(1);
+    Ok(ways.into_iter().nth(next))
+}
+
+/// Those of `walls` that stand up to all that this party has: no way leads through one for now, for the host or for anybody led. (A companion was led to the sewers' wall over and over, the
+/// others waiting for it at a ladder for a quarter of a minute, 2026-12-28.)
+pub(in crate::play::story) fn withstanding(player: &mut Player, walls: Vec<String>) -> Result<Vec<String>, BridgeError> {
+    let able = crate::play::story::party(player)?;
+    for member in &able {
+        if player.bridge.has_spell(member, super::FORCE)? {
+            return Ok(Vec::new());
+        }
+    }
+    let mut stand = Vec::new();
+    for wall in walls {
+        let Some(least) = super::threshold(player, &wall)? else { continue };
+        if burst(player, &able, &wall, least, 0)?.is_none() && strong_enough(player, &able, &wall, least)?.is_empty() {
+            stand.push(wall);
+        }
+    }
+    Ok(stand)
+}
+
+/// Sends `member` up to `before`, where it strikes or blasts from, now and then while it is on its way.
+fn send_up(player: &mut Player, who: &str, member: &str, before: Pos) -> Result<(), BridgeError> {
+    if player.story.shot.sent.as_ref().is_some_and(|(sent, at)| same(sent, member) && at.elapsed() < ORDERED_ON) {
+        return Ok(());
+    }
+    player.story.shot.sent = Some((member.to_string(), Instant::now()));
+    if same(member, who) || chart::lead(player, member, before)? != Some(true) {
+        travel::walk_to(player, member, before, "bg3bot_stand")?;
+    }
+    Ok(())
 }
 
 /// Goes on with the breaking of a way through that is under way ([`break_down`]), at every step until the thing is broken or let be: the step, or None while none is. (Seen to only as often as
@@ -316,5 +418,13 @@ mod tests {
         assert!(!shot.struck_in_vain("S_Door", Some(35)), "another thing");
         shot.struck("S_Barrel", Some(12));
         assert!(!shot.struck_in_vain("S_Barrel", Some(12)), "counted afresh once harmed");
+    }
+
+    #[test]
+    fn a_wall_is_burst_from_the_least_slot_that_breaks_through() {
+        assert_eq!(slot_for(10.0, 2, 1), 1, "three dice, 13.5 on the whole");
+        assert_eq!(slot_for(10.0, 1, 2), 2, "never under the spell's own slot");
+        assert_eq!(slot_for(22.0, 2, 1), 3, "five dice, 22.5");
+        assert_eq!(slot_for(50.0, 2, 1), 6, "the highest there is");
     }
 }

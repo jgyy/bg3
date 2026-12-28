@@ -58,7 +58,7 @@ const SCOUTS: [&str; 4] = [
 /// Set once Findal was healed with one of the party in the passage (Act1_DEN_GoblinScouts.txt:367-392).
 const FINDAL_HEALED: &str = "DEN_GoblinScouts_Event_SavedCaptive_3b35e886-d24d-41ed-bc4b-c6950b261212";
 /// Set at the end of his thanks, whatever was answered but the threat (dialog DEN_GoblinScouts_Captive), and once he has walked off.
-const FINDAL_HOME: (&str, &str) = ("DEN_GoblinScouts_State_SavedDruid_3152e5bf-5767-9b96-1997-72f4ca1b4fb5", "DEN_GoblinScouts_Event_Freed_f5dea723-db2a-4e0f-9082-ba9ebc5ef8aa");
+pub(super) const FINDAL_HOME: (&str, &str) = ("DEN_GoblinScouts_State_SavedDruid_3152e5bf-5767-9b96-1997-72f4ca1b4fb5", "DEN_GoblinScouts_Event_Freed_f5dea723-db2a-4e0f-9082-ba9ebc5ef8aa");
 /// The scouts are all dead.
 const SCOUTS_DEAD: Done = Done::Both(&Done::Both(&Done::Dead(SCOUTS[0]), &Done::Dead(SCOUTS[1])), &Done::Both(&Done::Dead(SCOUTS[2]), &Done::Dead(SCOUTS[3])));
 /// Findal's matter is over or lost: thanked, gone home, or the leaders dead (the grove's state moves on and the script kills him
@@ -186,10 +186,10 @@ const DONI: &str = "S_GLO_GruntingKid_0f8ef61e-cb63-49e1-a242-677173bff5e0";
 /// Set once Doni has opened his hatch.
 const HATCH_OPENED: &str = "DEN_GruntingKid_State_HatchOpened_0ff8129d-c04b-4b7d-bf9b-60b55b40fbcc";
 /// The hatch behind Doni, about (227, 26, 554), and the ladder that leads back up from the hideout, about (58, 16, 46) there.
-const HIDEOUT_WAYS: (&str, &str) = ("S_DEN_GruntingKidHatch_4309dd70-89b1-44c7-a000-5790125ae6d1", "S_DEN_GruntingKid_Ladder_8bc74024-f380-4fb4-8c1d-17ecf31a1449");
+pub(super) const HIDEOUT_WAYS: (&str, &str) = ("S_DEN_GruntingKidHatch_4309dd70-89b1-44c7-a000-5790125ae6d1", "S_DEN_GruntingKid_Ladder_8bc74024-f380-4fb4-8c1d-17ecf31a1449");
 /// How far from its ladder the hideout reaches, in metres, and no farther (its far end is 51 m from it; Zevlor's cave begins
 /// 88 m from it on the level's map, the Underdark's myconids 117 m, the druids' vault 125 m).
-const HIDEOUT_WIDE: f64 = 70.0;
+pub(super) const HIDEOUT_WIDE: f64 = 70.0;
 /// Mol, the children's leader, about (85, 9, 74) in the hideout (dialog DEN_Thieflings_HideoutKid_001).
 const MOL: &str = "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925";
 /// The name of the talk with her.
@@ -301,7 +301,8 @@ pub(crate) const SCENES: [(&str, &[&str], &[&str]); 20] = [
     // and leaves both leaders alive; the blow at either of them is the knocked-out tiefling's way, and no booster.)
     (
         "RaidingParty_Confrontation",
-        &["more violence won't bring back", "stop and think", "you are leaders", "stop bickering", "want me to knock you both out", "if you want me to take both"],
+        // (The easy ones first, against 5 and 10; "more violence won't bring back" is against 15.)
+        &["you are leaders", "stop bickering", "if you want me to take both", "more violence won't bring back", "stop and think", "want me to knock you both out"],
         &["take a swing at the tiefling", "aim a blow at the human"],
     ),
     ("Prodigy_Group", &["you should all stay", "coin in it if you stay"], &["say nothing", "get out while you can", "why die for", "low blow", "leave"]),
@@ -635,6 +636,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
             Done::Either(&Done::Either(&Done::Flag(MIRKON_HOME), &Done::Step("DEN_HarpyMeal", "ToldDragonLair")), &MIRKON_PAST),
         )
     },
+    super::kids::TRICK,
+    super::kids::BY_BARTH,
+    super::kids::BY_MELI,
     // Back up in the Hollow: Doni, (227, 26, 551) (dialog DEN_General_GruntingKid). "Doni, isn't it? I want to see the Dragon's
     // Lair." is offered once the boy has named him: he opens his hatch (HatchOpened; journal DEN_HarpyMeal/DoniShownWay;
     // HIDDEN_WLD_Boosters/DEN_GruntingKid_Persuaded, 25 experience). Without the boy's word: "[INSIGHT] Where the hells did
@@ -704,8 +708,10 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: MIRKON_HEARD.1,
         ..plain("take the story the rescued boy wrote", "WLD_Main_A", Goal::Talk(MIRKON), Done::Either(&Done::Either(&Done::Held(MIRKON_STORY), &Done::Flag(MIRKON_LOST[0])), &NOT_IN_HIDEOUT))
     },
+    super::kids::STASH,
     // (Back up the ladder, which comes out at Doni's hatch.)
     Objective { optional: true, passage: true, ..plain("climb out of the children's hideout", "WLD_Main_A", Goal::Use(HIDEOUT_WAYS.1), Done::Far(HIDEOUT_WAYS.1, HIDEOUT_WIDE)) },
+    super::kids::TO_BARTH,
     // The True Souls' bodies the party left unsearched (GLO_Tadpole_PostEA.txt:232-290): a specimen is put on such a body only
     // when it is asked to be searched, and the first one of a game speaks first (dialog GLO_Tadpole_TrueSoulCorpse: "Let
     // your body guide you - welcome the tadpole's influence." has the specimen put in the speaker's pack; the two rolls that
@@ -813,7 +819,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&Done::Both(&Done::Dead(CHIEFS.0), &Done::Either(&IN_TEMPLE, &Done::Flag(crate::play::story::walkthrough::urge::COURTING)))),
-        ..plain("take the infernal iron out of the war chief's hoard", "WLD_Main_A", Goal::Take(HOARD_IRON), Done::Either(&Done::Flag(HAS_IRON), &Done::Flag(HEART.1)))
+        ..plain("take the infernal iron out of the war chief's hoard", "WLD_Main_A", Goal::Take(HOARD_IRON), Done::Either(&Done::Held(HOARD_IRON), &Done::Flag(HEART.1)))
     },
 ];
 

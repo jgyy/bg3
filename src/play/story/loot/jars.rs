@@ -54,6 +54,67 @@ pub(super) fn lift(player: &mut Player, who: &str, holder: &str) -> Result<bool,
     Ok(false)
 }
 
+/// How near a body its friends stand for what is taken off it to be stolen before their eyes, in metres.
+const MOURNED: f64 = 18.0;
+
+/// What is done in the window of what was opened before all is taken out of it: the parasites first, and where all the rest would be stolen (see [`mourned`]) it is closed with `close`, the
+/// rest left in it. None where all of it may be taken.
+pub(super) fn before_all(player: &mut Player, close: Option<i64>) -> Result<Option<Step>, BridgeError> {
+    let (Some((what, _)), Some(host)) = (player.story.loot.opened.clone(), player.story.host().map(str::to_string)) else { return Ok(None) };
+    if lift(player, &host, &what)? {
+        return Ok(Some(Step::Acted("took a parasite out of the open container".into())));
+    }
+    let Some(close) = close.filter(|_| player.story.loot.took.is_none()) else { return Ok(None) };
+    if !mourned(player, &host, &what)? {
+        return Ok(None);
+    }
+    log_info!(LOG, "{what}: its own people stand by: what else is on it is left there");
+    // (Counted as taken: its Take All is not pressed later either.)
+    (player.story.loot.took, player.story.loot.took_again) = (Some(Instant::now()), true);
+    player.bridge.ui_act(&json!({ "click": { "id": close } }))?;
+    Ok(Some(Step::Acted("left the rest on the body".into())))
+}
+
+/// Whether `body` is that of somebody who was no enemy, with one of its own side alive about it, for whom what is taken off it is stolen. (Edenosa Cracklewall's armour, taken with the
+/// parasite before two of the Flaming Fist, had the party stopped for arrest, a save loaded, and the same done again, 2026-12-28.)
+fn mourned(player: &Player, host: &str, body: &str) -> Result<bool, BridgeError> {
+    if !player.bridge.is("IsCharacter", body)? {
+        return Ok(false);
+    }
+    let around: Vec<String> = player.bridge.characters_around(body, MOURNED)?.into_iter().filter(|c| !same(c, body)).collect();
+    let mut asks = vec![json!({ "query": "IsEnemy", "args": [host, body, null] }), json!({ "query": "GetFaction", "args": [body, null] })];
+    asks.extend(around.iter().flat_map(|c| [json!({ "query": "IsDead", "args": [c, null] }), json!({ "query": "GetFaction", "args": [c, null] })]));
+    let answers = player.bridge.batch(&asks)?;
+    let told = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).cloned();
+    let side = told(1, "/args/1").and_then(|f| f.as_str().map(str::to_string));
+    let living = (0..around.len()).filter(|i| told(2 + 2 * i, "/args/1").and_then(|d| d.as_i64()) == Some(0));
+    let sides: Vec<String> = living.filter_map(|i| told(3 + 2 * i, "/args/1").and_then(|f| f.as_str().map(str::to_string))).collect();
+    Ok(told(0, "/args/2").and_then(|e| e.as_i64()) != Some(1) && among_its_own(side.as_deref(), &sides))
+}
+
+/// Whether one of `sides`, those of the living about a body, is the `side` it was of.
+fn among_its_own(side: Option<&str>, sides: &[String]) -> bool {
+    side.is_some_and(|side| !side.is_empty() && !side.starts_with("NULL_") && sides.iter().any(|s| same(s, side)))
+}
+
+/// Has the lock of `holder`, which `who` stands before, picked before anything is taken out of it, or the thing broken open where it gives way: the step meanwhile, None once it stands
+/// open. (The parasite of the Counting House's sixth vault was taken through its shut door, which no player's hand does, 2026-12-25.)
+pub(crate) fn unlocked(player: &mut Player, who: &str, holder: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if !player.bridge.is("IsLocked", holder)? {
+        return Ok(None);
+    }
+    Ok(Some(match lock::pick(player, who, holder)? {
+        lock::Picked::Open => Step::Acted(format!("{name}: its lock is open")),
+        lock::Picked::Underway => Step::Waited(format!("{name}: its lock is picked")),
+        lock::Picked::No(_) if lock::batter(player, who, holder, name)? => Step::Acted(format!("{name}: striking it open")),
+        lock::Picked::No(why) => {
+            log_info!(LOG, "{name}: {why}: given up");
+            player.story.give_up(MAIN_LINE.iter().find(|o| o.name == name).map_or("", |o| o.name));
+            Step::Acted(format!("gave up on {name}"))
+        }
+    }))
+}
+
 /// Takes the specimens out of `holder` (a crate, a chest), one a step, its lock picked first: the step.
 pub(crate) fn out_of(player: &mut Player, who: &str, holder: &str, name: &str) -> Result<Step, BridgeError> {
     if !travel::walk_up(player, who, holder, REACH.0, REACH.1, name)? {
@@ -64,16 +125,8 @@ pub(crate) fn out_of(player: &mut Player, who: &str, holder: &str, name: &str) -
             return Ok(step);
         }
     }
-    if player.bridge.is("IsLocked", holder)? {
-        return Ok(match lock::pick(player, who, holder)? {
-            lock::Picked::Open => Step::Acted(format!("{name}: its lock is open")),
-            lock::Picked::Underway => Step::Waited(format!("{name}: its lock is picked")),
-            lock::Picked::No(why) => {
-                log_info!(LOG, "{name}: {why}: given up");
-                player.story.give_up(MAIN_LINE.iter().find(|o| o.name == name).map_or("", |o| o.name));
-                Step::Acted(format!("gave up on {name}"))
-            }
-        });
+    if let Some(step) = unlocked(player, who, holder, name)? {
+        return Ok(step);
     }
     let left = held(player, holder)?;
     if !lift(player, who, holder)? {
@@ -225,6 +278,15 @@ mod tests {
         assert!(taking.goes_on([74.0, 40.0, 19.0], later(3000)));
         assert!(!taking.goes_on([74.0, 40.0, 19.0], later(4500)), "it stands: the walk is over");
         assert!(!taking.goes_on([60.0, 40.0, 19.0], later(21_000)), "not for ever");
+    }
+
+    #[test]
+    fn a_body_with_its_comrades_about_it_is_not_stripped() {
+        let guards = "Act3_LOW_ParkGuards_cf08cf76-401e-4cd2-99a6-a352560db8c4";
+        let sides = ["Act3_LOW_Citizens_00000000-0000-0000-0000-000000000001".to_string(), guards.to_string()];
+        assert!(among_its_own(Some(guards), &sides));
+        assert!(!among_its_own(Some(guards), &sides[..1]), "strangers only");
+        assert!(!among_its_own(None, &sides) && !among_its_own(Some("NULL_00000000-0000-0000-0000-000000000000"), &sides));
     }
 
     #[test]

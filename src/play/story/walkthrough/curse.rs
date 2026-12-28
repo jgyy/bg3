@@ -9,9 +9,12 @@
 //! after Ketheric's fall too (Act2_SCE_LiftingTheCurse_HalsinFollowUp.txt, Act2_CAMP_LiftingTheCurse.txt). Steps and
 //! answers from the scripts and their dialogs (research of 2026-12-10).
 
+use super::act2::side::{ARABELLA, PARENTS_TOLD};
 use super::act2::sweep::TORCHES;
 use super::{plain, Done, Goal, Objective, HALSIN};
 
+/// Withers told Arabella where her road goes: she comes to the last battle.
+const TOLD_TO_LEAVE: &str = "CAMP_ArabellaPowers_State_JergalToldToLeave_3d22614e-8762-8aec-4537-9d50abb97b23";
 /// Art Cullagh's body, in Last Light.
 const ART: &str = "S_HAV_AncientFist_MartCullagh_378938e2-2193-49a3-a06e-8e26cc128055";
 /// Oliver, the shadow child.
@@ -113,5 +116,19 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: &["lend thaniel your strength", "nobody's to blame", "of course he will"],
         ..plain("let Oliver give Thaniel his strength back", "SCL_Main_A", Goal::Reach(OLIVER, 8.0), LIFTED)
+    },
+    // (Told of her parents, she is heard out once more, with Withers beside her, which the story sets up as the party next sleeps in the camp: his word to her is what has her come to the last
+    // battle, and no run had ever heard it, 2026-12-28. Here, after nights enough, and before the land is left: with it the scene is gone.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(PARENTS_TOLD)),
+        prefer: &["i'm glad to see you're getting along", "where will she go", "who could teach the girl", "you can trust withers", "i'm sorry. i wish"],
+        avoid: &["fine with me", "outstayed", "not sending her out", "not going to make you go"],
+        ..plain(
+            "hear Withers out on where Arabella is to go",
+            "SCL_Main_A",
+            Goal::Talk(ARABELLA),
+            Done::Either(&Done::Step("TWN_FindArabellasParents", "ArabellaTalkedJergal"), &Done::Either(&Done::Flag(TOLD_TO_LEAVE), &Done::Dead(ARABELLA))),
+        )
     },
 ];

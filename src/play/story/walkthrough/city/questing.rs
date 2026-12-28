@@ -40,6 +40,12 @@ impl Questing {
 /// the party's level: "make sure every single map in all acts are fully explored", the user, 2026-12-27. Until then a sweep ended with the level its land was to be left with.)
 const FIRST_LOOKS: [&str; 2] = ["explore the wild country", "explore the shadow-cursed lands"];
 
+/// The explorings of the Lower City that a party of the last level goes by, its quests before it: no experience is left to be had by them, and the ground its errands lead over is seen as they are
+/// run. What is left then is walked as the last thing before Gortash ("walk what is left of the Lower City"). (Four hundred places were walked to and off again, an hour of it, with Orin, the
+/// cloister, the Foundry and the shops' tower still to be gone to over the same streets: "fix all the idling and walking around doing nothing", "try make walking even more efficient", the user,
+/// 2026-12-28.)
+const LAST_LOOKS: (i64, [&str; 3]) = (12, ["explore the Lower City", "look into the Lower City's depths", "look into the cellars by Gortash's people"]);
+
 /// The journeys back from the cursed lands into the first act's for what was left there: such a campaign goes down with those lands' quests done, and what it gave up there was tried as often as
 /// it is worth. (The journeys for the prison's level stay, for a party that is short of it.)
 const TRIPS_BACK: [&str; 2] = [act2::QUESTS_TRIP, act2::TRIP];
@@ -59,7 +65,7 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
         return true;
     }
     if o.goal == Goal::Explore {
-        return FIRST_LOOKS.contains(&o.name);
+        return FIRST_LOOKS.contains(&o.name) || lead.level >= LAST_LOOKS.0 && LAST_LOOKS.1.contains(&o.name);
     }
     for_its_own_sake(o) || o.name == OUT_ON_FOOT || TRIPS_BACK.contains(&o.name)
 }
@@ -144,6 +150,7 @@ pub(in crate::play::story::walkthrough) fn in_the_first_pass(first: bool, lead: 
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::allies::saving::{Cover, LEDGER};
     use super::*;
 
     /// Whether a party of level `level` goes by the step `name`.
@@ -162,8 +169,26 @@ mod tests {
         assert!(FIRST_LOOKS.iter().all(|name| passes(3, name)), "the quests first");
         for land in ["WLD_Main_A", "CRE_Main_A", "SCL_Main_A", "BGO_Main_A", "CTY_Main_A"] {
             let walked = |level: i64| MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Explore && !passes(level, o.name)).count();
-            assert!(walked(1) > 0 && walked(1) == walked(12), "{land}");
+            assert!(walked(1) > 0 && walked(12) > 0, "{land}");
+            assert!(land == "CTY_Main_A" || walked(1) == walked(12), "{land}");
         }
+    }
+
+    #[test]
+    fn no_step_that_wins_an_ally_of_the_last_battle_is_gone_by() {
+        for keeper in &LEDGER {
+            if let Cover::Walk(name) = keeper.cover {
+                assert!((1..=12).all(|level| !passes(level, name)), "{}: {name}", keeper.who);
+            }
+        }
+    }
+
+    #[test]
+    fn a_party_of_the_last_level_walks_the_city_s_leftovers_once_its_errands_are_run() {
+        assert!(LAST_LOOKS.1.iter().all(|name| passes(12, name) && !passes(11, name)));
+        let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
+        let last = at("walk what is left of the Lower City");
+        assert!(!passes(12, MAIN_LINE[last].name) && last > at("kill Orin") && last > at("climb out of the submersible") && last < at("go back to Wyrm's Rock for Gortash"));
     }
 
     #[test]

@@ -90,6 +90,12 @@ const BRITHVAR_HEARD: (&[&str], &[&str]) = (
     ],
     &["fine - i'm a true soul", "itching for a fight", "fight me for it", "spill are your guts", "thrinn should know", "count me out", "i expect half", "i want half"],
 );
+/// The scrying eye that floats over the duergar's camp and tells the Absolute's own what the party does there (a character of the story's, nine to hit), the flag of its end, and the one set
+/// as Brithvar asks for it ("Put it out", the journal's `MutineersTaskedKillEye`).
+const EYE: (&str, &str, &str) =
+    ("S_UND_ScryingEye_0bdd9214-953c-427a-87fa-7fdc25ef3b73", "UND_ScryingEye_PermaDefeated_dc0f5dbb-36df-46c1-af81-6428a8733e9a", "UND_Mutineers_Quest_KillEye_4d6b2dfd-ec3e-0a9d-c180-7dc064981566");
+/// Set as the duergar of the camp fall on the party.
+const DUERGAR_ROUSED: &str = "UND_DuergarCamp_State_BattleStarted_ff6b8579-5926-4406-a983-b9843f875159";
 /// Set where the elder would not let the gnomes go (a lost roll): the save before is loaded, the line that dares him is never said.
 const GNOMES_REFUSED: &str = "UND_Mutineers_Event_FailedtoFreeGnomes_398183e3-8ffa-607a-65b0-f71c7745e270";
 /// What the elder is told of the gnomes once Nere is dead (UND_DuergarCamp_Mutineers_FollowUp, 2026-12-18): asked, then talked round by
@@ -199,6 +205,7 @@ pub(crate) const A: &[Objective] = &[
         ..plain(DOWN_AGAIN, "WLD_Main_A", Goal::Use(WELL_WAY_DOWN), Done::Either(&IN_THE_DEPTHS, &DEPTHS_DONE))
     },
     Objective { optional: true, needs: Some(&IN_THE_DEPTHS), ground: Ground::Around(WELL_EXIT, DEPTHS_WIDE), ..plain(DEPTHS_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(DEPTHS_HUNT)) },
+    super::masterwork::BLADE,
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
     plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
@@ -226,13 +233,13 @@ const VILLAGE_WELL: &str = "S_FOR_VillageWell_21be1469-8f1c-4934-9235-112364aa3d
 /// What stands in the well's place once it was climbed down: used, it sets the party down in the depths (Act1_FOR_BottomlessWell.txt:74-76, 87-88).
 const WELL_WAY_DOWN: &str = "S_FOR_VillageWell_Teleporter_695ed0cb-8afb-499b-83f4-289f0eddb23e";
 /// The climb back up inside the well, by which the party is set down in the depths, about (-476, -401).
-const WELL_EXIT: &str = "S_FOR_Bottomless_WellExit_1a2eebce-4d20-47ce-a6a9-997aa1dafe2e";
+pub(super) const WELL_EXIT: &str = "S_FOR_Bottomless_WellExit_1a2eebce-4d20-47ce-a6a9-997aa1dafe2e";
 /// Set once the well was climbed down (the dialog's "Climb down the bucket rope").
 const WELL_DESCENDED: &str = "FOR_Bottomless_Event_DescendedWell_919fd0e7-ae61-4520-b869-9b19db7b88a6";
 /// Set once the Phase Spider Matriarch is down for good.
 const MATRIARCH_DOWN: &str = "FOR_Bottomless_SpiderQueen_State_PermaDefeated_b749271f-fbee-43ec-bbc7-b1199d0f794a";
 /// How far about the well's foot the depths reach, in metres (the caves lie between (-476, -401) and (-569, -337), far from all else of the land).
-const DEPTHS_WIDE: f64 = 140.0;
+pub(super) const DEPTHS_WIDE: f64 = 140.0;
 /// The party stands in the depths.
 const IN_THE_DEPTHS: Done = Done::Near(WELL_EXIT, DEPTHS_WIDE);
 /// The depths are done with: the Matriarch is dead, or their hunt was given up.
@@ -310,6 +317,9 @@ pub(crate) const B1: &[Objective] = &[
     Objective { optional: true, ..plain("camp in Grymforge", "WLD_Main_A", Goal::Camp(GRYMFORGE_WAYPOINT), Done::SetFoot("CAMP_DungeonShar")) },
 ];
 
+/// What Brithvar asks of whoever will stand with him.
+pub(crate) const PUT_OUT_THE_EYE: &str = "put out the scrying eye for Brithvar";
+
 /// The dark lake's far shore from the elder Brithvar's offer on: the cave-in, Nere, and the gnomes set free.
 pub(crate) const B2: &[Objective] = &[
     // Act1_UND_DuergarCamp_Excavation.txt (research of 2026-12-14, `probes/access/followers.md`): Barcus is one of the gnomes
@@ -327,9 +337,18 @@ pub(crate) const B2: &[Objective] = &[
         undo: &[MUTINEERS_SKIRMISH],
         ..plain("take up the duergar elder's offer", "WLD_Main_A", Goal::Talk(BRITHVAR), Done::Either(&Done::Flag(MUTINY_AGREED), &GNOMES_SETTLED))
     },
+    // The eye he wants put out before Nere is dug out, struck by the whole party at once while no duergar of Nere's looks: his rebels let it pass, the others draw on whoever they see at it
+    // (Act1_UND_DuergarCamp_Excavation.txt:286-296; the journal's "KilledEye", which no run had, audit of 2026-12-28).
+    Objective {
+        optional: true,
+        unwatched: true,
+        needs: Some(&Done::Both(&Done::Flag(EYE.2), &Done::Unset(DUERGAR_ROUSED))),
+        undo: &[DUERGAR_ROUSED],
+        ..plain(PUT_OUT_THE_EYE, "WLD_Main_A", Goal::Attack(EYE.0), Done::Either(&Done::Flag(EYE.1), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED)))
+    },
     // (The way to her goes by the secret door. With none known the party was ordered across the shelves beside it, which no walk leads over, and the engine set it down
     // behind them: the user, 2026-12-22, "characters teleporting through bookshelf fix it".)
-    Objective { optional: true, ..plain("press the hidden button in Grymforge's old refectory", "WLD_Main_A", Goal::UseOnce(REFECTORY.0), Done::Either(&Done::Opened(REFECTORY.1), &POWDER_OVER)) },
+    Objective { optional: true, ..plain("press the hidden button in Grymforge's old refectory", "WLD_Main_A", Goal::Use(REFECTORY.0), Done::Either(&Done::Opened(REFECTORY.1), &POWDER_OVER)) },
     // Philomeen and her runepowder (bg3.wiki, Find the Explosives; dialog UND_PanicRoom_HiddenGnome): the way the game gives to break the cave-in
     // over Nere, which no spell of this party's harms (thunder was cast at it and given up, 2026-12-18). She is talked down and spares a vial.
     // (Laying the vial at the cave-in and setting it off is not done yet: the party has no throw, and a blow struck beside it is the striker's

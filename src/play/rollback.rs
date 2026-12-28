@@ -393,15 +393,16 @@ impl Player {
         self.aside.picked = list.texts().into_iter().filter_map(menus::save_number).nth(at);
     }
 
-    /// The newest quicksave, `number`, is loaded by its key: none is gone back past.
-    pub(super) fn pick_newest(&mut self, number: Option<u64>) {
+    /// The newest save, `newest`, is loaded by the quicksave's key: none is gone back past. (It may be an autosave: the game writes no quicksave while it makes one of its own. Taken for the
+    /// quicksave of before the night's rest, the one before the Stone Lord had the party fight him with one spell slot of sixteen, 2026-12-28.)
+    pub(super) fn pick_newest(&mut self, newest: Option<(bool, u64)>) {
         self.aside.pass(&[], 0);
-        self.aside.picked = number.map(|number| (true, number));
+        self.aside.picked = newest;
     }
 
-    /// Whether the quicksave of this number is never loaded any more.
-    pub(super) fn laid_aside(&self, number: u64) -> bool {
-        self.aside.saves.contains(&(true, number))
+    /// Whether this save is never loaded any more.
+    pub(super) fn laid_aside(&self, save: (bool, u64)) -> bool {
+        self.aside.saves.contains(&save)
     }
 
     /// The save picked is loaded: when it was made (seconds of the calendar; 0 where not known), and what the party had spent then.

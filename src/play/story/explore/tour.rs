@@ -183,9 +183,11 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
     let Some(walks) = chart::walks_to(player, who, from, &spots)? else { return Ok(None) };
     let ship = crate::play::story::loot::touch::everything_on(level);
     let explorer = &player.story.explore;
+    let quests = player.story.lead.quests;
     let taken = |stop: &Stop, walk: f64| match stop {
-        // (Bare ground far off is no trip of its own where a guide tells what the land holds.)
-        Stop::Ground(t) => ship || walk <= TRIP && (explorer.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP),
+        Stop::Tool(_) if quests && !ship => walk <= super::tinker::TOOL_TRIP,
+        // (Bare ground far off is no trip of its own where a guide tells what the land holds, nor is a mere way in: what it leads into has places of its own.)
+        Stop::Ground(t) => ship || walk <= TRIP && (explorer.route.is_empty() || guide::guided(t.key) && !guide::a_way_in(level, t.key) || walk <= GROUND_TRIP),
         _ => ship || walk <= TRIP,
     };
     let mut places: Vec<Place> = stops.into_iter().zip(walks).filter_map(|((stop, at), walk)| walk.filter(|walk| taken(&stop, *walk)).map(|walk| Place { stop, at, walk })).collect();

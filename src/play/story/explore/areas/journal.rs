@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use super::gate::{Owed, Save, CLOSES};
 use super::LOG;
 use crate::bridge::BridgeError;
-use crate::play::story::walkthrough::{progress, Objective, BACK_OVER_THE_BRIDGE, MAIN_LINE, QUESTS};
+use crate::play::story::walkthrough::{ledger, progress, Objective, BACK_OVER_THE_BRIDGE, MAIN_LINE, QUESTS};
 use crate::play::Player;
 use crate::{log_info, log_warning};
 
@@ -54,6 +54,8 @@ pub(crate) struct Book {
     spent: BTreeSet<&'static str>,
     /// since when a gate holds with nothing left to try, and for which quests
     held: Option<(Instant, Vec<String>)>,
+    /// the acts whose quests were told of before their last step ([`ledger::tell`])
+    told: BTreeSet<&'static str>,
 }
 
 /// All the quests the line completes.
@@ -164,6 +166,10 @@ pub(super) fn owed(player: &mut Player, here: &str, before: &str) -> Result<Vec<
     if player.story.lead.urge {
         return Ok(out);
     }
+    let mut told = std::mem::take(&mut player.story.explore.visits.book.told);
+    let heard = ledger::tell(player, &host, before, &mut told);
+    player.story.explore.visits.book.told = told;
+    heard?;
     for quest in quests().filter(|quest| quest.before == before) {
         let visits = &player.story.explore.visits;
         if visits.book.closed.contains_key(quest.id) || visits.let_go.contains(&kept_as(quest)) {

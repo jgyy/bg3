@@ -171,7 +171,7 @@ pub struct GameState {
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
-    /// the event that told of the last use of anything each of the party was done with (a potion drunk, a device worked)
+    /// the event that told of the last use of anything each of the party was done with (a potion drunk, a device worked), and of each waypoint's shrine found
     pub uses: BTreeMap<String, i64>,
     /// whether one of the party is at a door it was sent to open, and when the last of those came open
     pub door: (bool, Option<std::time::Instant>),
@@ -518,9 +518,8 @@ impl GameState {
             }
             "EntityEvent" if e.s(1) == "bg3bot_use" => self.use_over = Some(std::time::Instant::now()),
             "EntityEvent" if e.s(1) == "bg3bot_door" => self.door.0 = true,
-            "UseFinished" if self.ours(e.s(0)) => {
-                self.uses.insert(guid(e.s(0)).to_string(), e.seq);
-            }
+            "UseFinished" if self.ours(e.s(0)) => drop(self.uses.insert(guid(e.s(0)).to_string(), e.seq)),
+            "DualEntityEvent" if e.s(2) == "WaypointDiscovered" => drop(self.uses.insert(guid(e.s(1)).to_string(), e.seq)),
             "Opened" if self.door.0 => self.door = (false, Some(std::time::Instant::now())),
             "EntityEvent" if e.s(1) == "bg3bot_tinker" => self.used_at = Some(std::time::Instant::now()),
             "RollResult" if e.s(0).starts_with("bg3bot_") => {

@@ -122,9 +122,81 @@ pub(super) fn far_leap(level: &str, landing: Pos) -> bool {
     LEAPS.iter().any(|(land, a, b)| *land == level && flat_distance(*a, *b) > crate::map::route::MAX_JUMP && [a, b].iter().any(|end| flat_distance(**end, landing) < 1.0))
 }
 
+/// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
+/// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
+pub(super) const REFUSING: [(&str, Pos); 10] = [
+    // (Railings of the Lower City, not one jump of 26 made over them, 2026-12-28: under the Basilisk Gate's manhole, down to the graveyard (two), by the tombstone shop.)
+    ("CTY_Main_A", [45.75, 23.73, 792.25]),
+    ("CTY_Main_A", [-21.75, 35.27, 5.5]),
+    ("CTY_Main_A", [-24.75, 35.51, 13.25]),
+    ("CTY_Main_A", [-156.75, 27.75, -46.75]),
+    // (The wall beside the back door of the Steel Watch's Foundry, up the stair on its south side: six of the host's jumps from the ledge by it were refused, the whole
+    // party up there and Enhance Leap cast for it, seven minutes long, 2026-12-26: "now characters not moving". The way in is the front door.)
+    ("CTY_Main_A", [-289.25, 6.89, -167.75]),
+    // (The wall of Lavernica's house in the Lower City, taken for a gap of 3 m before the hatch within: ten jumps of the host's refused in a minute, Gale's
+    // from the ledge under it as well, 2026-12-25: "stuck at jumping". The way in is the house's door.)
+    ("CTY_Main_A", [-79.75, 29.85, -77.25]),
+    // (The pit in which the three suspects of the Wyrmway's trial of Insight stand, 2.7 m under its rim: the host jumped down to the one it had just
+    // struck dead, the others after it, and no jump out of it was taken; three trials were given up from there, and the party left by the map
+    // without having seen Ansur, 2026-12-23. The guilty one is struck from the rim.)
+    ("BGO_Main_A", [-911.75, 28.4, -971.0]),
+    ("SCL_Main_A", [32.5, -0.5, -739.0]),
+    // (The Arcane Tower's railing breach, 4.5 m across to the ledge the fungus platforms start from (`ladders::CROSSINGS`): the host's jump
+    // there was refused every one of the seven times it was ordered, 2026-12-19 to 2026-12-20, from the tip of the entrance terrace at
+    // [2.75, 26.74, -297.75] and a step back of it, and each time the party had walked 100 m and more up the gulch for it. Until a
+    // take-off and a landing the game takes are found by hand, the garden, the generator room and the floors above are not planned.)
+    ("WLD_Main_A", [2.75, 26.74, -297.75]),
+    ("WLD_Main_A", [2.75, 26.81, -302.25]),
+];
+/// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
+/// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
+pub(super) const PROVEN: [(&str, Pos); 14] = [
+    // (The crates of the Blushing Mermaid's cellar: see [`LEAPS`].)
+    ("CTY_Main_A", MERMAID[0].0),
+    ("CTY_Main_A", MERMAID[0].1),
+    ("CTY_Main_A", MERMAID[1].0),
+    ("CTY_Main_A", MERMAID[1].1),
+    ("CTY_Main_A", MERMAID[2].0),
+    ("CTY_Main_A", MERMAID[2].1),
+    // (Both sides of the gap on the cliff round Wyrm's Rock's checkpoint: all four made it, one of them after three orders to where another stood, for which it was shut, 2026-12-27.)
+    ("BGO_Main_A", [31.25, 28.67, 47.25]),
+    ("BGO_Main_A", [28.25, 28.89, 50.75]),
+    ("WLD_Main_A", [-289.9, 20.7, 588.5]),
+    ("WLD_Main_A", [-292.25, 18.66, 590.25]),
+    // (Up the ledges to the forest door of the passage under the grove, 1.6 m each: refused the host once, for good, and the party stood
+    // under them with the goblin Sazza, one of the four on the first ledge already, 2026-12-22.)
+    ("WLD_Main_A", [-431.75, 17.5, -226.25]),
+    // (Down the last ledge before the Adamantine Forge, 2.7 m: refused to one spot and made to the next each time, by all four, and shut for the run
+    // for the three orders the others took, 2026-12-22.)
+    ("WLD_Main_A", [-585.75, 8.68, 257.25]),
+    ("WLD_Main_A", [-583.0, 6.02, 254.75]),
+    // (Up from the path under Rosymorn Monastery onto its brewery's terrace, 1.7 m: refused the host once in an earlier run, and as a refusal kept
+    // in memory.json counts anew from every start of the bot, the brewery and its kobolds were shut for good, 2026-12-22.)
+    ("CRE_Main_A", [63.75, 10.68, 32.25]),
+];
+/// The three jumps over the crates of the Blushing Mermaid's cellar, up to the illusory wall before the hag's ladder, each from where the game itself made it (the tracker's record of the
+/// host's two ways over them, 2026-12-28). The game refuses the jumps between most of the crates' edges, and the few that did not land shut the rest for good: she was given up three times
+/// with the party ten metres from her stair.
+const MERMAID: [(Pos, Pos); 3] = [([-2353.75, 5.1, -113.75], [-2355.75, 7.2, -113.25]), ([-2356.75, 7.38, -114.75], [-2356.75, 8.38, -118.25]), ([-2356.75, 8.15, -121.25], [-2354.25, 8.16, -121.25])];
+
+/// Edges the router would jump off of itself where the game refuses it, run after run, though a jump known by hand goes from another stretch of the same one: the level and the spot.
+pub(super) const LIPS: [(&str, Pos); 4] = [
+    // (The last of the crates but for its far end: the host stood at it with a post beside it, and three jumps of the same width were refused, 2026-12-28.)
+    ("CTY_Main_A", [-2356.25, 8.4, -117.75]),
+    ("CTY_Main_A", [-2356.75, 8.38, -118.25]),
+    ("CTY_Main_A", [-2356.75, 8.16, -119.25]),
+    ("CTY_Main_A", [-2356.75, 8.16, -120.25]),
+];
+
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 17] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 21] = [
+    // (The Sussur tree: from the hook horrors' perch over a crack of a metre to the ledge the bark grows on. Read off the game's ground, 2026-12-28.)
+    ("WLD_Main_A", [-21.75, 35.76, -142.25], [-20.25, 36.32, -141.75]),
+    // (The Blushing Mermaid's cellar: over its crates.)
+    ("CTY_Main_A", MERMAID[0].0, MERMAID[0].1),
+    ("CTY_Main_A", MERMAID[1].0, MERMAID[1].1),
+    ("CTY_Main_A", MERMAID[2].0, MERMAID[2].1),
     // (Ramazith's Tower: from the bridge of its top floor onto the first of the floating furniture, the way down to the middle one. Read off the game's ground, 2026-12-27.)
     ("CTY_Main_A", [4980.25, 0.0, 706.25], [4980.25, -1.7, 710.75]),
     // (The djinni's jungle: from the end of its path down into the hollow with the chest and the portal out, 9 m across and 6 m down. Read off the game's ground, 2026-12-27.)
@@ -233,7 +305,7 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 3] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 17] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 21] = [
     // (The hidden cave door of the myconids' refuge, Spaw's "guardian gate": the story destroys it once Spaw has told of the reward
     // (`UND_MyconidCircle_Event_RevealHiddenCave`, Act1_UND_MyconidCircle.txt:559-575), and a destroyed door has no position to ask for, so no
     // doorway was made of it and the map's ground ended 16 m short of the refuge, 2026-12-19. The corridor is 1.5 m wide: its sill and the hall
@@ -276,6 +348,12 @@ pub(super) const GATES: [(&str, &str, Pos, Pos); 17] = [
     // south of it: see `LEAPS`.)
     ("CRE_Main_A", "S_CRE_LathanderBarrier_Corridor01_a7ab0437-1474-4d3b-9aba-1ce04629ede2", [1135.25, -2.3, -781.25], [1132.75, -2.3, -781.25]),
     ("CRE_Main_A", "S_CRE_LathanderBarrier_Corridor03_c2d3eb3d-f3bb-4bc3-8257-25d751325d30", [1106.75, -2.3, -781.25], [1104.25, -2.8, -781.25]),
+    // (The Lower City's crumbling walls, twenty-two hit points each. The first, under a manhole of the sewers, stands 60 m from the Bhaalists who shoot at refugees: every jump over its gap was
+    // refused, and the party climbed out again for a way round of 365 m through the Elfsong's cellar, 2026-12-28.)
+    ("CTY_Main_A", "PUZ_GEN_Castle_Wall_Breakable_A_000_ab908ca7-e54e-4e5b-a4f5-04a1e2f4c946", [38.75, 26.0, 783.75], [36.75, 26.4, 783.75]),
+    ("CTY_Main_A", "PUZ_GEN_Castle_Wall_Breakable_A_000_b751bc55-d2cb-40a4-9edf-d42eb834758a", [388.25, 1.8, 769.75], [390.75, 2.0, 769.75]),
+    ("CTY_Main_A", "S_PUZ_Dungeon_Temple_Wall_Breakable_B_000_c7f46c6a-0bc4-477e-b6c9-6feb7f5c8be7", [1168.25, 0.1, 891.75], [1170.25, 0.0, 891.75]),
+    ("CTY_Main_A", "PUZ_GEN_Castle_Wall_Breakable_A_000_e4c5f766-27ac-4299-a2e3-dd1411307697", [-1957.25, 1.8, 619.75], [-1957.25, 1.8, 622.25]),
 ];
 
 /// The crystals the barriers of light draw on, each with the spots it is shot at from: the barrier falls as its crystal breaks (`DB_Destroyed`, Act1b_CRE_CrecheTraps.txt; bg3.wiki, Secret
@@ -289,8 +367,8 @@ const SOURCES: [(&str, &str, &[Pos]); 2] = [
 const BARRICADE: &str = "Barricade_";
 
 /// Whether `item` is boards across a way of the party's, or a crumbling wall: broken down, not opened.
-fn is_boarded(item: &str) -> bool {
-    item.contains(BARRICADE) || item.contains(super::doors::CRUMBLING)
+pub(in crate::play::story) fn is_boarded(item: &str) -> bool {
+    item.contains(BARRICADE) || super::doors::CRUMBLING.iter().any(|wall| item.contains(wall))
 }
 
 /// What is broken to open `item`, boards, a crumbling wall or a barrier of light, for one who stands at `from`, with the spots it is broken from. None for what is opened otherwise.

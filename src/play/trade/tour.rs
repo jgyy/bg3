@@ -25,6 +25,8 @@ use crate::play::{pack, Player, Step};
 
 /// The least gold a round of the shops is begun, or gone on, with.
 const PURSE: i64 = 60;
+/// The least gold a party grown to the last level begins a round with.
+const WORTH_A_ROUND: i64 = 1_500;
 /// How many times its worth a ware is taken to cost before the first is paid for (Wyll's way with words, on the easiest difficulty,
 /// brings it to 1.2; the game asks twice the worth of one with no such way).
 const RATE: f64 = 1.3;
@@ -169,7 +171,9 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         tour.left = shops.to_vec();
         log_info!(LOG, "{name}: there is more to sell, and the shops have gold again: round {}", tour.again + 1);
     }
-    while let Some(purse) = Some(purse).filter(|gold| *gold >= PURSE || last) {
+    // (Nor is a round begun for a purse that buys next to nothing: eight minutes went by from shop to shop with 899 gold, over the streets of the round before it, for nine potions, 2026-12-28.)
+    let thin = within.is_none() && player.story.lead.grown_up() && purse < WORTH_A_ROUND && tour.shop.is_none() && tour.left.len() == shops.len();
+    while let Some(purse) = Some(purse).filter(|gold| !thin && (*gold >= PURSE || last)) {
         let (shop, again) = match tour.shop {
             Some(shop) => (shop, true),
             None => match nearest(player, host, (&level, purse), here, within, &mut tour.left)? {

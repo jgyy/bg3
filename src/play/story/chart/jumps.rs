@@ -395,7 +395,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     }
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
-        (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
+        player.travel.chart.jumping = None;
+        player.travel.chart.refusals.clear();
         player.travel.landed = Some(Instant::now());
         player.story.waypoints.jumped(jump.from, jump.landing);
         player.travel.chart.jump_made(jump.from, jump.landing);
@@ -432,6 +433,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     // (And no jump about them: the next spot along the wall that was taken for a gap fares no better.)
     player.travel.chart.missed_jump(&[jump.landing, jump.from], told);
     if told {
+        // (Refused time after time, it counts for two: kept over a restart, too. Forgotten at each, the railing by the Basilisk Gate's manhole was jumped at three times over, 2026-12-28.)
+        player.travel.chart.missed_jump(&[jump.landing, jump.from], false);
         player.travel.chart.give_up_jump(&super::climbing::along_the_wall(jump.from, jump.landing));
     }
     player.travel.chart.way = None;
@@ -740,6 +743,12 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         for member in party(player)? {
             if !same(&member, who) {
                 taken.extend(player.bridge.position(&member)?);
+            }
+        }
+        if refused {
+            taken.extend(travel::others_about(player, who, reach + LANDED)?);
+            if !host_leads {
+                travel::clear_the_landing(player, who, landing)?;
             }
         }
         // (Nor where another is in flight to: told to the one spot a second apart, Karlach landed on Shadowheart, and six such landings

@@ -1,6 +1,7 @@
 //! The company's own quests in the third act, each with the one it is about along: what they came with is settled before the end.
 
 use super::act3::ULMA;
+use super::allies::hope::MOL;
 use super::{plain, Done, Goal, Objective, ASTARION, JAHEIRA, KARLACH, MINSC, RECRUIT};
 
 /// Dammon, the smith from the Grove and the Last Light, at his forge in the Lower City.
@@ -425,6 +426,15 @@ pub(super) const HIGH_HARPER: &[Objective] = &[
         prefer: &["potential for good", "trying not to die", "help", "ally"],
         avoid: &["do it", "kill her", "attack", "she deserves"],
         ..plain("hear Nine-Fingers' thanks", "CTY_Main_A", Goal::Talk(NINE_FINGERS), Done::Flag(GUILD_ALLY))
+    },
+    // (Mol, gone from Last Light by a contract with Raphael, has made her way up in the Guildhall: found there, the search for her is over but for the contract itself, which lies in the House
+    // of Hope. Only with the party in the Guildhall for its mistress anyhow: from Szarr Palace it set out for her over 800 m, 2026-12-28. No run had spoken with her, the audit of 2026-12-28.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Step("LOW_FindMol", "LearnedMolDisappeared"), &Done::Near(NINE_FINGERS, 80.0))),
+        prefer: &["good to see you again", "i found your eye patch", "how did you escape"],
+        avoid: &["raphael's dead", "i killed raphael", "attack", "leave"],
+        ..plain("meet Mol in the Guildhall", "CTY_Main_A", Goal::Talk(MOL), Done::Either(&Done::Step("LOW_FindMol", "MolInGuildhall"), &Done::Dead(MOL)))
     },
     Objective {
         optional: true,

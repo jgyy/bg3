@@ -27,6 +27,7 @@ use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::explore::{off_limits, tinker, treasure};
+use crate::play::story::walkthrough::urge::Lead;
 use crate::play::story::walkthrough::Objective;
 use crate::play::story::{chart, travel};
 use crate::play::{Player, Step};
@@ -271,7 +272,7 @@ fn kind(name: &str, look: &Look) -> Kind {
 /// What the game says of each of `things`.
 fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
     /// The questions asked of each, its place last.
-    const ASKED: [&str; 12] = [
+    const ASKED: [&str; 13] = [
         "IsOnStage",
         "GetInventoryOwner",
         "GetDirectInventoryOwner",
@@ -284,6 +285,7 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
         "IsTrapArmed",
         "GetTeleportTarget",
         "GetOwner",
+        "IsOpened",
     ];
     let mut asks = Vec::new();
     for thing in things {
@@ -304,12 +306,22 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
             full: arg(i, 4, 1).and_then(Value::as_i64) == Some(0) || about::sealed(player, &things[i]),
             locked: yes(i, 5),
             carried: yes(i, 6),
-            usable: yes(i, 7) && !yes(i, 8),
+            // (A door that stands open is made use of already: the hag's hidden one, let open by its lever, was noticed next, used, and shut before the party's nose, 2026-12-28.)
+            usable: yes(i, 7) && !yes(i, 8) && !yes(i, 12),
             armed: yes(i, 9),
             leads: named(i, 10).then(|| arg(i, 10, 1).and_then(Value::as_str).unwrap_or_default().to_string()),
             owned: named(i, 11),
         })
         .collect())
+}
+
+/// How far from the host a body may lie to be looted by the party of `lead`: a grown one stoops for what it walks by, and no more.
+pub(super) fn body_reach(lead: Lead) -> f64 {
+    if lead.grown_up() {
+        super::AT_HAND
+    } else {
+        super::NEAR
+    }
 }
 
 /// Sees to the nearest find not yet seen to, where the objective `o` can wait for it: the step, or None where there is nothing to do.
@@ -341,8 +353,11 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
     for (what, look) in due.into_iter().zip(looks) {
         let kind = kind(&what, &look);
         if kind == Kind::Trap {
-            log_info!(LOG, "{what}: a trap: gone up to and made safe");
-            player.story.loot.traps.notice(&what);
+            // (Five gas vents of a temple's cellar, one after another, were half a minute there and back for nothing, 2026-12-28.)
+            if !player.story.lead.grown_up() {
+                log_info!(LOG, "{what}: a trap: gone up to and made safe");
+                player.story.loot.traps.notice(&what);
+            }
             player.story.loot.finds.done(&what);
             continue;
         }
@@ -352,7 +367,7 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
             continue;
         };
         let prize = player.story.loot.finds.is_prize(&what);
-        if prize && off_limits(player, &level, at) {
+        if prize && off_limits(player, &level, at) || look.locked && look.container && super::keys::out_of_hand(player, &what)? {
             player.story.loot.finds.put_off(&what, Instant::now());
             continue;
         }
@@ -467,6 +482,13 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         let again = player.story.loot.finds.put_off(what, Instant::now());
         log_info!(LOG, "{what} is somebody's, and somebody looks: {}", if again { "later" } else { "left" });
         return Ok(None);
+    }
+    // (A crumbling wall gives way to blows, not to a hand.)
+    if kind == Kind::Used && chart::ladders::is_boarded(what) {
+        let from = player.bridge.position(host)?.unwrap_or(at);
+        if crate::play::story::strikes::blows::break_down(player, host, what, &[from], NAME)? {
+            return Ok(Some(Step::Acted(format!("{NAME}: breaking it down"))));
+        }
     }
     player.story.loot.finds.done(what);
     match kind {

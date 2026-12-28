@@ -121,6 +121,8 @@ const FINALE: &[Scene] = &[
             "i'll do it",
             "i'll do as you say",
             "make the sacrifice",
+            "my sacrifice to make",
+            "i'll become a mind flayer",
             "i will be illithid",
             "not long for this world",
             "embrace the parasite",
@@ -193,6 +195,10 @@ const FINALE: &[Scene] = &[
     (
         "BrainBattle_CombatOver",
         &[
+            // (Lae'zel the hero, asked by Orpheus to lead her people: she stays with those she fought beside. Flown off, she leaves whom she loves and the company behind, and Voss leads
+            // the rebels as well (Act3c_END_GameFinale.txt).)
+            "this will be my home",
+            "there's someone i care about",
             "i will take up your cause",
             "slay vlaakith and free our people",
             "you deserve to live",
@@ -238,6 +244,26 @@ const FINALE: &[Scene] = &[
             "i will join you",
             "fulfils her destiny",
         ],
+    ),
+    // (Lae'zel the hero, where Orpheus asked nothing of her on the docks: the same choice, put to herself. No rite calls her queen, and no blade ends her.)
+    (
+        "AvatarLaezelFinalChoice",
+        &["this is your home now", "you've found a lover", "you have found affection", "made allies and friends", "turn your back on your queen", "right to survive", "you will thrive"],
+        &["rite of ascension", "take your own life", "call on a red dragon", "call for one of orpheus"],
+    ),
+    ("SoloFates_Laezel", &["settle in baldur's gate", "seek far-off adventure"], &["go into hiding"]),
+    // (Gale, whom the hero loves, the morning after: he is not sent home alone.)
+    (
+        "RomanceFates_Gale",
+        &[
+            "i'll marry you, gale dekarios",
+            "of course i will. on one condition",
+            "are you asking me to marry you",
+            "i'm excited to meet this new you",
+            "i could get used to that feeling",
+            "what does freedom mean",
+        ],
+        &["i'm sorry, gale", "need me", "it all ends here", "i'm not going back", "you won't see many more", "say nothing"],
     ),
     // (Karlach the hero, left alone with it on the docks: back to Avernus rather than dead.)
     ("SoloFates_Karlach", &["time to celebrate", "there has to be another way", "better than dying"], &["time to die", "yes.", "i want to die"]),
@@ -552,6 +578,27 @@ mod tests {
         assert_eq!(said("END_BrainBattle_CombatOver_Nested_VlaakithLaezel_0", &laezel), laezel[2]);
         let gale = ["Wear it, and become a god?", "Such power was not meant for mortals. Retrieve the Crown, and give it to Mystra, as she asked.", "Perhaps it's best to leave it where it is."];
         assert_eq!(said("END_BrainBattle_CombatOver_0", &gale), gale[1]);
+    }
+
+    #[test]
+    fn laezel_the_hero_stays_with_the_company() {
+        let asked = [
+            "I will take up your cause. Together, we will vanquish Vlaakith for good.",
+            "I will slay Vlaakith and free our people. You have my promise, Orpheus.",
+            "It was on Faerûn that I learned how to be free. This will be my home.",
+        ];
+        assert_eq!(said("END_BrainBattle_CombatOver_0", &asked), asked[2]);
+        let mark = "END_GameFinale_AvatarLaezelFinalChoice_d10594c3-607a-0b0c-bd1d-96b1ee614091";
+        let hers = [
+            "Call for one of Orpheus' dragons. Vlaakith must be vanquished for good.",
+            "It was on Faerûn that you learned how to be free. This is your home now.",
+            "You've found a lover, a partner. You will stay here, find your own way forward.",
+        ];
+        assert_eq!(said(mark, &hers), hers[1]);
+        let last = ["You will not live as your queen's reject. Take your own life.", "Even without your queen's blessing, you have earned the right to survive."];
+        assert_eq!(said(mark, &last), last[1]);
+        let queen = ["Speak the Rite of Ascension. Vlaakith, ik sa'ith. Vlaakith, tri na'sa'zhi!", "You have seen through Vlaakith's lies. Turn your back on your queen."];
+        assert_eq!(said(mark, &queen), queen[1]);
     }
 
     #[test]

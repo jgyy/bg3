@@ -12,8 +12,13 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use super::LOG;
 use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::story::orders;
 use crate::play::story::walkthrough::{Goal, Objective};
+use crate::play::{Player, Step};
 
 /// How long a side matter waits for its journey before it is weighed again from where the party stands then.
 const OWED_HOLDS: Duration = Duration::from_secs(600);
@@ -33,11 +38,14 @@ pub(super) const BACK_AFTER: Duration = Duration::from_secs(300);
 /// pockets aside: see `super::APART`).
 const LEFT_NEAR: f64 = 500.0;
 
+/// How far from where a side matter was put off the party must have come for it to be weighed afresh, in metres.
+const COME_AWAY: f64 = 200.0;
+
 /// The side matters owed a journey by the map, and the waypoint last left.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Owed {
-    /// the side matters a journey is owed to: the waypoint it would be made to, and since when
-    marks: BTreeMap<&'static str, (String, Instant)>,
+    /// the side matters a journey is owed to: the waypoint it would be made to, since when, and where the party stood then
+    marks: BTreeMap<&'static str, (String, Instant, Pos)>,
     /// the side matter whose journey is made now, nothing near being left
     released: Option<&'static str>,
     /// when each side matter was first put off, kept over journeys until its journey is given leave
@@ -52,7 +60,7 @@ pub(crate) struct Owed {
 impl Owed {
     /// Whether the side matter `name` waits for its journey by the map.
     pub(crate) fn owes(&self, name: &str) -> bool {
-        self.marks.get(name).is_some_and(|(_, since)| since.elapsed() < OWED_HOLDS) && !self.overdue(name)
+        self.marks.get(name).is_some_and(|(_, since, _)| since.elapsed() < OWED_HOLDS) && !self.overdue(name)
     }
 
     /// Whether the side matter `name` has waited for its journey [`OWED_MOST`] and more.
@@ -76,12 +84,12 @@ impl Owed {
         self.released.replace(name) != Some(name)
     }
 
-    /// Owes `name` a journey to `place`; whether it was not owed one before.
-    pub(super) fn mark(&mut self, name: &'static str, place: &str) -> bool {
+    /// Owes `name` a journey to `place`, weighed from `here`; whether it was not owed one before.
+    pub(super) fn mark(&mut self, name: &'static str, place: &str, here: Pos) -> bool {
         self.first.entry(name).or_insert_with(Instant::now);
         let new = !self.owes(name);
         if new {
-            self.marks.insert(name, (place.to_string(), Instant::now()));
+            self.marks.insert(name, (place.to_string(), Instant::now(), here));
         }
         new
     }
@@ -89,7 +97,7 @@ impl Owed {
     /// Which of two side matters owed a journey has it first: `held`, unless the waypoint `o` is owed one to is wanted by more of them. (The line's first had the party off to the
     /// grove for a healer's thanks, with eight steps of Grymforge owed and the duergar there the experience it was short of, 2026-12-23.)
     pub(crate) fn busier(&self, held: Option<&'static Objective>, o: &'static Objective) -> Option<&'static Objective> {
-        let wanted = |o: &Objective| self.marks.get(o.name).map_or(0, |(place, _)| self.marks.iter().filter(|(name, (to, _))| to == place && self.owes(name)).count());
+        let wanted = |o: &Objective| self.marks.get(o.name).map_or(0, |(place, ..)| self.marks.iter().filter(|(name, (to, ..))| to == place && self.owes(name)).count());
         held.filter(|held| wanted(held) >= wanted(o)).or(Some(o))
     }
 
@@ -106,6 +114,12 @@ impl Owed {
         }
     }
 
+    /// Lets go of what was put off a good way from `here`, the party having walked or come through a passage since: it may lie near now. (Weighed inside the submersible, from where no way
+    /// leads on foot, the hag's cellar by the very docks was put off for ten minutes, the party climbing out beside it, 2026-12-28.)
+    fn come_to(&mut self, here: Pos) {
+        self.marks.retain(|_, (_, _, at)| flat_distance(*at, here) < COME_AWAY);
+    }
+
     /// Whether the waypoint `place` is one the party left by the map a moment ago.
     pub(super) fn just_left(&self, place: &str) -> bool {
         self.left.iter().any(|(left, at)| left == place && at.elapsed() < BACK_AFTER)
@@ -116,6 +130,48 @@ impl Owed {
     pub(super) fn loaded(&mut self) {
         *self = Self { released: self.released, ..Self::default() };
     }
+}
+
+/// Whether `o` is to wait now for its journey by the map, had it one to make.
+pub(super) fn waits(player: &Player, o: &Objective) -> bool {
+    player.branches.under.is_none() && may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0
+}
+
+/// Has what was put off elsewhere weighed afresh, now that `host` stands where it stands (see [`Owed::come_to`]).
+pub(crate) fn come_to(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if !player.story.waypoints.owed.marks.is_empty() {
+        if let Some(here) = player.bridge.position(host)? {
+            player.story.waypoints.owed.come_to(here);
+        }
+    }
+    Ok(())
+}
+
+/// Puts `o` off, whose target `bound` is come to from the waypoint `place`: the step.
+pub(super) fn put_off(player: &mut Player, host: &str, o: &Objective, bound: &str, place: &str) -> Result<Step, BridgeError> {
+    let here = player.bridge.position(host)?.unwrap_or_default();
+    if player.story.waypoints.owed.mark(o.name, place, here) {
+        log_info!(LOG, "{}: {bound} is a journey away (by {place}): owed, what lies near goes first", o.name);
+    }
+    // (Weighed again when it is taken up again: else the walk was ordered, a long one, with no journey weighed.)
+    player.story.reach_asked = None;
+    Ok(Step::Acted(format!("{}: put off till what lies near is done", o.name)))
+}
+
+/// Puts `o` off before anybody is fetched from the camp for it, where it is a journey away and what lies near goes first: the step, or None where it is gone about now. (Jaheira was fetched
+/// for the Guild's stand in Gale's place, the stand was put off as a journey away the moment the party was out of the camp, and to the camp it went again, 2026-12-28.)
+pub(in crate::play::story) fn before_the_company(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    if player.travel.solo || !o.unseen.is_empty() || !waits(player, o) {
+        return Ok(None);
+    }
+    let bound = orders::bound_anew(player, host, o)?;
+    // (The way is weighed again by whoever goes.)
+    player.story.reach_asked = None;
+    let Some(bound) = bound else { return Ok(None) };
+    Ok(match super::reach(player, host, &bound, o.optional)? {
+        super::Reach::Travel(place) => Some(put_off(player, host, o, &bound, &place)?),
+        super::Reach::Walk | super::Reach::Nowhere => None,
+    })
 }
 
 /// Whether `o` is a side matter that waits for its journey by the map while anything near is left: not what holds the party, nor a
@@ -140,11 +196,25 @@ mod tests {
     use super::*;
     use crate::play::story::walkthrough::MAIN_LINE;
 
+    /// Where the party stands in these tests as it puts something off.
+    const HERE: Pos = [100.0, 0.0, 100.0];
+
+    #[test]
+    fn what_was_put_off_elsewhere_is_weighed_afresh() {
+        // (The submersible lies 1.2 km from the docks on the level's map.)
+        let mut owed = Owed::default();
+        owed.mark("end Auntie Ethel", "Lower City Central Wall", HERE);
+        owed.come_to([180.0, 0.0, 150.0]);
+        assert!(owed.owes("end Auntie Ethel"), "a stroll about the place changes nothing");
+        owed.come_to([1300.0, 0.0, 100.0]);
+        assert!(!owed.owes("end Auntie Ethel"));
+    }
+
     #[test]
     fn a_side_matter_owed_waits_until_a_journey_is_made() {
         let mut owed = Owed::default();
-        assert!(owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp"), "owed anew");
-        assert!(!owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp"), "owed already");
+        assert!(owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp", HERE), "owed anew");
+        assert!(!owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp", HERE), "owed already");
         assert!(owed.owes("ask the owlbear's cub to the camp from the goblins' pen") && !owed.owes("recruit Karlach"));
         assert!(owed.release("ask the owlbear's cub to the camp from the goblins' pen") && !owed.release("ask the owlbear's cub to the camp from the goblins' pen"));
         assert!(owed.released("ask the owlbear's cub to the camp from the goblins' pen"));
@@ -162,11 +232,11 @@ mod tests {
         let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
         let (thanks, cave_in, offer) = (step("take the healer Nettie's thanks"), step("break the cave-in over Nere"), step("take up the duergar elder's offer"));
         let mut owed = Owed::default();
-        owed.mark(thanks.name, "Emerald Grove Environs");
-        owed.mark(cave_in.name, "Underdark - Grymforge");
+        owed.mark(thanks.name, "Emerald Grove Environs", HERE);
+        owed.mark(cave_in.name, "Underdark - Grymforge", HERE);
         let first = |owed: &Owed| [thanks, cave_in, offer].into_iter().filter(|o| owed.owes(o.name)).fold(None, |held, o| owed.busier(held, o)).map(|o| o.name);
         assert_eq!(first(&owed), Some(thanks.name), "one each: the line's first");
-        owed.mark(offer.name, "Underdark - Grymforge");
+        owed.mark(offer.name, "Underdark - Grymforge", HERE);
         assert_eq!(first(&owed), Some(cave_in.name), "two at one place, and of those the line's first");
         assert_eq!(first(&Owed::default()), None);
     }

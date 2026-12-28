@@ -10,13 +10,12 @@
 //! adamantine golem its lava valve calls (`UND_AdamantineForge_State_GolemSpawned` in Act1_UND_AdamantineForge.txt), under its own hammer, as the branches do (`branches::forge`). The
 //! forge's levers and its valve are left alone by the explorer on purpose (`explore::tinker`: `adamantineforge`, `lavavalve`).
 //!
-//! What is left out, and why: the masterwork weapon (Act1_FOR_IncompleteMasterwork.txt) is made by combining items in the pack and at the blacksmith's furnace, which the bridge has no action
-//! for.
+//! The masterwork weapon of the Blighted Village is `act1::masterwork`'s.
 
 use super::super::super::branches::forge::{ANCIENT_FORGE, BY_IT, MACE_MOULD, MOULD, ORE, ORE_KIND, VEINS};
 use super::super::*;
 use super::underdark::GLUT_FOLLOWS;
-use crate::play::story::gear::forge::GRYM;
+use crate::play::story::gear::forge::{GRYM, TO_THE_CAVE};
 
 /// Herdmaster Skarjall, the duergar who whips the deep rothe at the rubble.
 const SKARJALL: &str = "S_UND_FearfulRothe_Guard_001_90780cde-9241-478f-83a8-58a4a7d151fe";
@@ -29,7 +28,7 @@ const FORGE: &str = "S_UND_AdamantineForge_Forge_7a42a62c-0352-4f94-bf72-b3809cc
 /// Sergeant Thrinn, who lost her boots, at the cave-in of the duergar's camp.
 const THRINN: &str = "S_UND_DuergarGuardSergeant_0aeb5411-5f13-4263-acb0-87f0689de2e5";
 /// Her boots, which the injured gnome of the myconids' circle has.
-const BOOTS: &str = "S_UND_MyconidCircle_BootsOfSpeed_fca76ec8-f3dd-446c-bd69-dc2f6ccca285";
+pub(crate) const BOOTS: &str = "S_UND_MyconidCircle_BootsOfSpeed_fca76ec8-f3dd-446c-bd69-dc2f6ccca285";
 
 /// Set in the herdmaster's talk once he has told of the rothe and the rubble.
 const LEARNED_PROBLEM: &str = "UND_FearfulRothe_Event_LearnedAboutProblem_d82a1877-b5d7-4b4f-9649-c11208df4743";
@@ -43,8 +42,8 @@ const ROTHE_FAILED: &str = "UND_FearfulRothe_Event_FailedToPersuadeRothe_b5d92fd
 const RUBBLE_DESTROYED: &str = "UND_FearfulRothe_State_RubbleDestroyed_f20c21ab-db2f-495d-ad0c-986187ec0570";
 /// Set once the party has seen the forge (the trigger by it: the journal's "Reach the Adamantine Forge"; the journal's "passed the rubble" is the same flag).
 const SAW_FORGE: &str = "UND_AdamantineForge_Knows_SawForge_c29d5e4c-39a5-4ec0-8fe7-03e3a426fe96";
-/// Set once Thrinn was given her boots back.
-const BOOTS_GIVEN: &str = "UND_DuergarGuardSergeant_GaveBoots_8dd74496-7a8c-fff8-5b26-f68b06991bf4";
+/// Thrinn was given her boots back, paid for or not: the journal's entries that end "Find the Missing Boots". (The flag her talk sets is the talk's own, and no more to be read after it.)
+const BOOTS_GIVEN: Done = Done::Either(&Done::Step("UND_LoneDuergar", "GaveBoots_Reward"), &Done::Step("UND_LoneDuergar", "GaveBoots_NoReward"));
 
 /// The way past the rubble is open: it is destroyed, or the party has been through to the forge.
 const RUBBLE_PAST: Done = Done::Either(&Done::Flag(RUBBLE_DESTROYED), &Done::Flag(SAW_FORGE));
@@ -55,7 +54,7 @@ const HERDMASTER_HEARD: Done = Done::Either(&RUBBLE_PAST, &Done::Either(&Done::F
 /// The rothe are won over, or the rubble is past (a talk lost to the rothe's roll is taken back by `undo`, not counted done).
 const ROTHE_SETTLED: Done = Done::Either(&RUBBLE_PAST, &ROTHE_WON);
 /// Thrinn has her boots or is dead (the party's fight at the cave-in kills her where it is fought on the side of the gnomes).
-const BOOTS_SEEN_TO: Done = Done::Either(&Done::Flag(BOOTS_GIVEN), &Done::Dead(THRINN));
+const BOOTS_SEEN_TO: Done = Done::Either(&BOOTS_GIVEN, &Done::Dead(THRINN));
 
 /// The herdmaster is asked what the whipping is for (bg3.wiki, Get Past the Rubble: Skarjall's "why" check shows the adamantine slag), and never
 /// told the rothe deserve it (that has him whip them harder and sets the rothe on the duergar by themselves).
@@ -68,8 +67,14 @@ const HERDMASTER_ANSWERS: (&[&str], &[&str]) = (
 /// to be told to turn on their masters ("give in to your rage" is the answer that sets them on the duergar first, and is shut out by the
 /// dialog's own rule against giving in).
 const ROTHE_ANSWERS: (&[&str], &[&str]) = (&["remove the rubble", "made to serve", "breathe. focus", "display your palms", "meet its eyes"], &["hit the roth", "whip", "avenge", "rage", "strike"]);
-/// Thrinn is told where the boots were found, and takes them.
-const THRINN_ANSWERS: (&[&str], &[&str]) = (&["your boots", "found your", "brought your", "boots"], &["attack", "kill", "keep them", "keep the boots", "steal"]);
+/// Thrinn is told where the boots were found, and takes them. (Not whatever names the boots: "Forget the boots" ends it, and a slave is not to be blamed for them.)
+const THRINN_ANSWERS: (&[&str], &[&str]) = (
+    &["give her the gnome's boots", "nabbed these boots", "your boots", "found your", "brought your"],
+    &["forget the boots", "don't have them", "a slave stole", "prepare for a fight", "attack", "kill", "keep them", "keep the boots", "steal"],
+);
+
+/// The step that ends "Find the Missing Boots".
+pub(crate) const BOOTS_BACK: &str = "give the missing boots back to Sergeant Thrinn";
 
 /// Sergeant Thrinn's boots handed back (before the cave-in's fight, in which she falls).
 pub(crate) const BOOTS_LINE: &[Objective] = &[
@@ -77,17 +82,23 @@ pub(crate) const BOOTS_LINE: &[Objective] = &[
     // Bracing Band or the Kushigo armour, bg3.wiki). Done only while the party still carries the boots the myconids' injured gnome gave (`needs`).
     // (Thrinn stands with Nere's guards and falls in the fight at the cave-in once the party has taken the gnomes' side: this line therefore
     // stands before the elder Brithvar's offer, see `act1::after`.)
-    Objective {
-        optional: true,
-        needs: Some(&Done::Held(BOOTS)),
-        prefer: THRINN_ANSWERS.0,
-        avoid: THRINN_ANSWERS.1,
-        ..plain("give the missing boots back to Sergeant Thrinn", "WLD_Main_A", Goal::Talk(THRINN), BOOTS_SEEN_TO)
-    },
+    Objective { optional: true, needs: Some(&Done::Held(BOOTS)), prefer: THRINN_ANSWERS.0, avoid: THRINN_ANSWERS.1, ..plain(BOOTS_BACK, "WLD_Main_A", Goal::Talk(THRINN), BOOTS_SEEN_TO) },
 ];
 
 /// The journey by the map to the forge's own waypoint, once one of the party has stepped over the lava to it.
 pub(crate) const ACROSS: &str = "join whoever crossed to the Ancient Forge by the map";
+
+/// The adamantine chest on an island of the lava cave west of the forge (its lock gives way to the thieves' tools at 20, bg3.wiki, Help the Cursed Monk; the key lies elsewhere), and how
+/// near it the cave's ledge is, in metres, at which the platform's rim across the lava is not yet.
+const MONKS_CHEST: (&str, f64) = ("S_UND_MonkAmulet_AdamantineChest_5b55442a-cf8d-4c4b-aacd-2079f5648bd5", 54.6);
+/// The amulet with the mad monk's spirit in it.
+pub(crate) const MONKS_AMULET: &str = "S_UND_MonkAmulet_Amulet_de2ea5a9-943a-4794-9ef7-208be7747178";
+/// The spirit has asked to be brought to its daughter.
+pub(crate) const MONK_ASKED: &str = "UND_MonkAmulet_Event_OfferedQuest_1226f854-c4f6-af9f-6863-e7c3d013647f";
+/// The amulet was had, or its spirit heard.
+const AMULET_HAD: Done = Done::Either(&Done::Held(MONKS_AMULET), &Done::Flag(MONK_ASKED));
+/// The step that takes the amulet.
+pub(crate) const TAKES_AMULET: &str = "take the monk's amulet out of its chest";
 
 /// The casting that calls Grym, and the fight with him.
 pub(crate) const CASTS: &str = "cast the mace at the Adamantine Forge and beat Grym";
@@ -122,6 +133,20 @@ pub(crate) const WORKED: &[Objective] = &[
         ..plain("break the mithral vein by the Ancient Forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&Done::Either(&ORE, &Done::Destroyed(VEINS[1])), &GRYM_DEAD))
     },
     Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the mithral ore by the Ancient Forge", "WLD_Main_A", Goal::Take(ORE_KIND), Done::Either(&ORE, &GRYM_DEAD)) },
+    // Help the Cursed Monk (Act1_UND_MonkAmulet.txt): while the platform is up, which it is no more once Grym is called, the cave with the amulet is a jump off its rim. A lava elemental
+    // roams there. The amulet is carried, not worn, and its spirit heard out (`dialog::scenes`). (Written from the game's own ground and data, 2026-12-28, and not yet seen in the game.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::PartyLevel(6), &Done::Both(&Done::Waypoint(ANCIENT_FORGE.waypoint), &Done::Unset(MONK_ASKED)))),
+        ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &Done::Either(&AMULET_HAD, &GRYM_DEAD)))
+    },
+    Objective { optional: true, needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)), ..plain(TAKES_AMULET, "WLD_Main_A", Goal::Take(MONKS_AMULET), AMULET_HAD) },
+    // (No way of the map leads off the cave but its waypoints.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)),
+        ..plain("come back from the monk's cave by the map", "WLD_Main_A", Goal::Travel(ANCIENT_FORGE.waypoint), Done::AllNear(ANCIENT_FORGE.shrine, BY_IT))
+    },
     Objective { optional: true, rested: true, needs: Some(&Done::Both(&MOULD, &ORE)), ..plain(CASTS, "WLD_Main_A", Goal::Forge, GRYM_DEAD) },
     // (The hammer that felled him struck the ore as well: the journal pays 120 for taking the mace.)
     Objective { optional: true, needs: Some(&GRYM_DEAD), ..plain("take the mace cast at the Adamantine Forge", "WLD_Main_A", Goal::Forge, Done::Step("UND_AdamantineForge", "ItemPickedUp")) },

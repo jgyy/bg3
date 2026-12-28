@@ -148,16 +148,38 @@ pub fn by_nearest(player: &mut Player, host: &str, item: &str, name: &str) -> Re
 /// How long after a companion used something, or was sent to it, nothing else is asked of it, in seconds.
 const GIVEN: u64 = 3;
 
-/// Has `holder` hand `item`, used out of a pack, to the one of the party who is best at what it is rolled with ([`Objective::each`]): the step, or None where that is the holder, or no matter.
+/// What only one of the party is to read, and the flag on whoever that is: the last page of the Necromancy of Thay opens to nobody but the one the tome is bound to, once they
+/// themselves have read the Tharchiate Codex (`FOR_DangerousBook_Tome.lsj`, 284a62b9).
+const BOUND: [(&str, &str); 1] = [("S_UNI_TharchiateCypher_0addb171-6e14-4b4c-8d97-c9af9ba1dcb8", "FOR_DangerousBook_State_BookOwner_06022678-24ed-35af-de93-bd91abc02452")];
+
+/// Has `holder` hand `item`, used out of a pack, to whom it is bound ([`BOUND`]), else to the one of the party who is best at what it is rolled with ([`Objective::each`]): the step, or None where that is the holder, or no matter.
 /// (The tome of Thay asks three saves of Wisdom of its reader, and Lae'zel, who carried it, lost them with Shadowheart at hand, 2026-12-27.)
 pub fn to_the_ablest(player: &mut Player, holder: &str, item: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    let Some(ability) = o.each else { return Ok(None) };
+    let bound = BOUND.iter().find(|(what, _)| same(what, item)).map(|(_, flag)| *flag);
+    if bound.is_none() && o.each.is_none() {
+        return Ok(None);
+    }
     let members = story::party(player)?;
-    let (by, adds) = best_roller(player, &members, Check::Save(ability), holder, 1)?;
+    let (by, why) = if let Some(flag) = bound {
+        let mut whose = None;
+        for member in &members {
+            if player.bridge.flag(flag, member)? {
+                whose = Some(member.clone());
+                break;
+            }
+        }
+        let Some(whose) = whose else { return Ok(None) };
+        (whose, "whom it is for".to_string())
+    } else if let Some(ability) = o.each {
+        let (by, adds) = best_roller(player, &members, Check::Save(ability), holder, 1)?;
+        (by, format!("who adds {adds} to its rolls"))
+    } else {
+        return Ok(None);
+    };
     if same(&by, holder) || player.story.handed.as_ref().is_some_and(|(what, to)| what == item && same(to, &by)) {
         return Ok(None);
     }
-    log_info!(super::LOG, "{}: {holder} hands {item} to {by}, who adds {adds} to its rolls", o.name);
+    log_info!(super::LOG, "{}: {holder} hands {item} to {by}, {why}", o.name);
     player.bridge.call("ToInventory", &[json!(item), json!(by), json!(1), json!(0), json!(0)])?;
     player.story.handed = Some((item.to_string(), by));
     Ok(Some(Step::Acted(format!("{}: handed over", o.name))))

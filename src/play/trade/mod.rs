@@ -644,6 +644,8 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         // Dammon with five things, the city's dealer in weapons with one, 2026-12-16.)
         // (What the event answers is not to be gone by: it says no where the story did all of it.)
         player.bridge.raise("RequestTrade", &[json!(host), json!(trader), json!(1), json!("")])?;
+        // (It ends the walk up to him.)
+        player.travel.walk = None;
         player.trade.stage = Stage::Opening(Instant::now());
         (player.trade.dumped, player.trade.picks) = (false, 0);
         return Ok(Some(Step::Acted("asked a trader to trade".into())));
@@ -659,6 +661,8 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             }
         }
     }
+    // (In the camp nothing else looks after the walk: one the trade had cut short still counted as under way, no other was ordered, and the host stood 3.2 m from Volo for four minutes, 2026-12-28.)
+    travel::walking(player, host)?;
     if !travel::hop(player, host, &trader, "the trader")? {
         leave(player, "no way leads to the trader");
         return Ok(None);
@@ -826,6 +830,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             let [x, y] = match sale::find(player, screen, window, &items[i], (i, wares.len()))? {
                 sale::Found::At(at) => at,
                 sale::Found::Scrolled => return Ok(Some(Step::Acted("scrolling the wares to what is wanted".into()))),
+                sale::Found::Passing => return Ok(Some(Step::Waited("the list comes to rest".into()))),
                 sale::Found::Nowhere => {
                     leave(player, &format!("{} is not among the wares on show", items[i]));
                     return Ok(Some(Step::Waited("no ware to buy".into())));

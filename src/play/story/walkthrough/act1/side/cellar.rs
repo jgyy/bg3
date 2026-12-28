@@ -38,7 +38,7 @@ const MATRIARCH_DOWN: &str = "FOR_Bottomless_SpiderQueen_State_PermaDefeated_b74
 /// the story tracks; `probes/objects/WLD_Main_A.txt:743`).
 const DARK_AMETHYST: &str = "S_FOR_DangerousBook_Key_000_123c268d-ad0c-4df5-905b-a78dacbed80b";
 /// The Necromancy of Thay, on its altar in the lab's east wing (`probes/goals/FOR_DangerousBook.txt:12`; `probes/objects/WLD_Main_A.txt:4809`).
-const THAY_TOME: &str = "S_FOR_DangerousBook_Tome_73ea8888-ed82-4ca5-b9f9-0c9119873507";
+pub(in crate::play::story::walkthrough) const THAY_TOME: &str = "S_FOR_DangerousBook_Tome_73ea8888-ed82-4ca5-b9f9-0c9119873507";
 /// Set once the amethyst sits in the tome's cover: the tome is unlocked (`probes/goals/FOR_DangerousBook.txt:37`).
 const TOME_UNLOCKED: &str = "FOR_DangerousBook_State_BookUnlocked_fd215551-a14c-8cfa-ba34-7ac32d1ada28";
 
@@ -115,7 +115,7 @@ const TOME_ANSWERS: &[&str] = &["place the amethyst", "open the book"];
 const TOME_NEVER: &[&str] = &["drop", "destroy", "burn", "give", "close the book"];
 /// Set once the tome was read to its last page (FOR_DangerousBook.txt:17: the journal's "ReachedLastPage", its experience; the rest of it
 /// waits for the Tharchiate Codex of the third act).
-const TOME_FINISHED: &str = "FOR_DangerousBook_State_BookFinished_489a23a0-758a-97bd-bd0c-d6b417c20af3";
+pub(in crate::play::story::walkthrough) const TOME_FINISHED: &str = "FOR_DangerousBook_State_BookFinished_489a23a0-758a-97bd-bd0c-d6b417c20af3";
 /// The tome's pages, read on (FOR_DangerousBook_Tome.lsj, 09ceea0e onwards): the warlock's patron first (Charisma, the host's best), else the
 /// Wisdom checks to turn the next page, another, and the last; each failure is a Wisdom save failed, a madness that wears off, and the
 /// book closes on its last page either way. Never the book slammed or forced shut, given away, dropped or put away half read.

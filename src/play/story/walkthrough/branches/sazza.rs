@@ -50,7 +50,7 @@ const BEFORE_THE_DROW: Done = Done::Flag("GOB_CapturedGoblin_State_AtDrow_0ed795
 /// The drow has let her live.
 const SPARED: Done = Done::Flag("GOB_CapturedGoblin_State_Spared_28a0e5c2-ee4a-3b33-a7cc-467adb5bdb88");
 /// The drow has had her killed.
-const EXECUTED: &str = "GOB_CapturedGoblin_State_Executed_5505345c-482d-cfc5-3a2b-987611beb4e3";
+pub(in crate::play::story::walkthrough) const EXECUTED: &str = "GOB_CapturedGoblin_State_Executed_5505345c-482d-cfc5-3a2b-987611beb4e3";
 
 /// The doors of the goblins' temple: in the camp's yard, and inside.
 const TEMPLE: (&str, &str) = super::super::act1::goblins::TEMPLE_DOORS;
@@ -72,7 +72,7 @@ const SPECTATOR: &str = "S_UND_PetrifiedDrow_Spectator_39ff8241-fadd-4fbe-ab89-f
 const GROWN: i64 = 6;
 /// What a talk about her never says: the words that have her shot, eaten or judged, that lead her tribe to the grove, or that turn her tribe or
 /// the towers on the party.
-const NEVER: &[&str] = &[
+pub(in crate::play::story::walkthrough) const NEVER: &[&str] = &[
     "step out of the way",
     "watch what happens",
     "do nothing",
@@ -120,6 +120,53 @@ const BREWERY: &[Objective] = &[
     },
 ];
 
+/// What is said for her, in the order it is wished for where two are offered at once.
+pub(in crate::play::story::walkthrough) const SAYS: &[&str] = &[
+    "guards. release them",
+    "put aside your torments",
+    "step between the crossbow and the goblin",
+    "in front of the tiefling's crossbow",
+    "this won't avenge kanon",
+    "what would kanon think of you now",
+    "no, shoot me",
+    "not a practice target",
+    "captured my interest",
+    "i'll keep you safe",
+    "i'll get you out of there",
+    "she's telling the truth",
+    "i want no part of this",
+    "another matter to take care of first",
+];
+
+/// From her cage under the tieflings' crossbow to the drow who lets her live. (The main line has them too, for the quest: see `act1::captive`.)
+pub(in crate::play::story::walkthrough) const TO_THE_DROW: [Objective; 11] = [
+    Objective { optional: true, ..plain("come back out of the passage to the prison", "WLD_Main_A", Goal::Use(LEDGE_DOOR_IN), Done::Either(&RELEASED, &Done::Far(LEDGE_DOOR_IN, PASSAGE_WIDE))) },
+    Objective { avoid: NEVER, undo: ARKA_LOST, guided: true, ..plain("step between the crossbow and the caged goblin", "WLD_Main_A", Goal::Reach(CAGE, 3.0), Done::Either(&ARKA_YIELDED, &RELEASED)) },
+    // (Done by the door standing open: that is what has its lock picked. Told by the flag alone, the party used the locked door and had
+    // the goblin's talk again seven times over, 2026-12-22.)
+    Objective { needs: Some(&ARKA_YIELDED), undo: ARKA_LOST, ..plain("open the goblin's cage", "WLD_Main_A", Goal::Use(CAGE), Done::Either(&RELEASED, &Done::Opened(CAGE))) },
+    Objective { needs: Some(&RELEASED), avoid: NEVER, ..plain("have the goblin Sazza follow", "WLD_Main_A", Goal::Talk(SAZZA), Done::Either(&FOLLOWS, &OUT)) },
+    // (She rides no waypoint, and whoever of the grove sees her raises the alarm: the ledge's door is 20 m from the cage.)
+    Objective {
+        needs: Some(&Done::Either(&FOLLOWS, &OUT)),
+        hurried: true,
+        unsaved: true,
+        ..plain("take Sazza down into the passage", "WLD_Main_A", Goal::Use(LEDGE_DOOR), Done::Either(&IN_PASSAGE, &OUT))
+    },
+    Objective { needs: Some(&IN_PASSAGE), hurried: true, unsaved: true, ..plain("take Sazza out by the forest door", "WLD_Main_A", Goal::Use(FOREST_DOOR_IN), OUT) },
+    // The camp's outer gate is the party's already: she sees it come and runs ahead.
+    Objective {
+        needs: Some(&OUT),
+        ..plain("meet Sazza before her tribe's camp", "WLD_Main_A", Goal::Reach(HER_WAIT, 3.0), Done::Either(&Done::Either(&HELD_UP, &LET_BY), &Done::Either(&BEFORE_THE_DROW, &SPARED)))
+    },
+    Objective { needs: Some(&OUT), passage: true, ..plain("go into the goblins' temple after Sazza", "WLD_Main_A", Goal::Use(TEMPLE.0), Done::Either(&Done::Near(TEMPLE.1, TEMPLE_WIDE), &SPARED)) },
+    Objective { needs: Some(&HELD_UP), avoid: NEVER, ..plain("see Sazza past the temple's guard", "WLD_Main_A", Goal::Talk(SAZZA), Done::Either(&LET_BY, &Done::Either(&BEFORE_THE_DROW, &SPARED))) },
+    Objective { needs: Some(&Done::Either(&BEFORE_THE_DROW, &SPARED)), avoid: NEVER, undo: &[EXECUTED], ..plain("speak for Sazza before the drow commander", "WLD_Main_A", Goal::Talk(SAZZA), SPARED) },
+    // (`passage`: the others stand beside the door before it is used. The host left alone by it, the three 670 m off, 2026-12-22.)
+    // (`once`: back in the temple later on, for the way under it, the party was turned round at its door by this step, 2026-12-22.)
+    Objective { needs: Some(&SPARED), passage: true, once: true, ..plain("leave the goblins' temple, Sazza spared", "WLD_Main_A", Goal::Use(TEMPLE.1), Done::Far(TEMPLE.1, TEMPLE_WIDE)) },
+];
+
 /// The branch.
 pub(super) const CAGED: Branch = Branch {
     name: "sazza",
@@ -139,54 +186,7 @@ pub(super) const CAGED: Branch = Branch {
             "heal the druid the scouts beat down",
             "hear the druid Findal's thanks",
         ]),
-        Leg::Own(&[
-            Objective {
-                optional: true,
-                ..plain("come back out of the passage to the prison", "WLD_Main_A", Goal::Use(LEDGE_DOOR_IN), Done::Either(&RELEASED, &Done::Far(LEDGE_DOOR_IN, PASSAGE_WIDE)))
-            },
-            Objective {
-                avoid: NEVER,
-                undo: ARKA_LOST,
-                guided: true,
-                ..plain("step between the crossbow and the caged goblin", "WLD_Main_A", Goal::Reach(CAGE, 3.0), Done::Either(&ARKA_YIELDED, &RELEASED))
-            },
-            // (Done by the door standing open: that is what has its lock picked. Told by the flag alone, the party used the locked door and had
-            // the goblin's talk again seven times over, 2026-12-22.)
-            Objective { needs: Some(&ARKA_YIELDED), undo: ARKA_LOST, ..plain("open the goblin's cage", "WLD_Main_A", Goal::Use(CAGE), Done::Either(&RELEASED, &Done::Opened(CAGE))) },
-            Objective { needs: Some(&RELEASED), avoid: NEVER, ..plain("have the goblin Sazza follow", "WLD_Main_A", Goal::Talk(SAZZA), Done::Either(&FOLLOWS, &OUT)) },
-            // (She rides no waypoint, and whoever of the grove sees her raises the alarm: the ledge's door is 20 m from the cage.)
-            Objective {
-                needs: Some(&Done::Either(&FOLLOWS, &OUT)),
-                hurried: true,
-                unsaved: true,
-                ..plain("take Sazza down into the passage", "WLD_Main_A", Goal::Use(LEDGE_DOOR), Done::Either(&IN_PASSAGE, &OUT))
-            },
-            Objective { needs: Some(&IN_PASSAGE), hurried: true, unsaved: true, ..plain("take Sazza out by the forest door", "WLD_Main_A", Goal::Use(FOREST_DOOR_IN), OUT) },
-            // The camp's outer gate is the party's already: she sees it come and runs ahead.
-            Objective {
-                needs: Some(&OUT),
-                ..plain("meet Sazza before her tribe's camp", "WLD_Main_A", Goal::Reach(HER_WAIT, 3.0), Done::Either(&Done::Either(&HELD_UP, &LET_BY), &Done::Either(&BEFORE_THE_DROW, &SPARED)))
-            },
-            Objective {
-                needs: Some(&OUT),
-                passage: true,
-                ..plain("go into the goblins' temple after Sazza", "WLD_Main_A", Goal::Use(TEMPLE.0), Done::Either(&Done::Near(TEMPLE.1, TEMPLE_WIDE), &SPARED))
-            },
-            Objective {
-                needs: Some(&HELD_UP),
-                avoid: NEVER,
-                ..plain("see Sazza past the temple's guard", "WLD_Main_A", Goal::Talk(SAZZA), Done::Either(&LET_BY, &Done::Either(&BEFORE_THE_DROW, &SPARED)))
-            },
-            Objective {
-                needs: Some(&Done::Either(&BEFORE_THE_DROW, &SPARED)),
-                avoid: NEVER,
-                undo: &[EXECUTED],
-                ..plain("speak for Sazza before the drow commander", "WLD_Main_A", Goal::Talk(SAZZA), SPARED)
-            },
-            // (`passage`: the others stand beside the door before it is used. The host left alone by it, the three 670 m off, 2026-12-22.)
-            // (`once`: back in the temple later on, for the way under it, the party was turned round at its door by this step, 2026-12-22.)
-            Objective { needs: Some(&SPARED), passage: true, once: true, ..plain("leave the goblins' temple, Sazza spared", "WLD_Main_A", Goal::Use(TEMPLE.1), Done::Far(TEMPLE.1, TEMPLE_WIDE)) },
-        ]),
+        Leg::Own(&TO_THE_DROW),
         // What Act 1 still holds for a party short of the sixth level, but nothing of the goblins' leaders or the grove's: her tribe has to live.
         Leg::Grow(
             GROWN,
@@ -298,23 +298,7 @@ pub(super) const CAGED: Branch = Branch {
         ]),
         Leg::Own(&[Objective { avoid: NEVER, ..plain("have the goblins set free in Moonrise's hall", "SCL_Main_A", Goal::Reach(JUDGEMENT_HALL, 4.0), Done::Had(NEVER_CAGED)) }]),
     ],
-    // (In the order they are wished for where two are offered at once.)
-    says: &[
-        "guards. release them",
-        "put aside your torments",
-        "step between the crossbow and the goblin",
-        "in front of the tiefling's crossbow",
-        "this won't avenge kanon",
-        "what would kanon think of you now",
-        "no, shoot me",
-        "not a practice target",
-        "captured my interest",
-        "i'll keep you safe",
-        "i'll get you out of there",
-        "she's telling the truth",
-        "i want no part of this",
-        "another matter to take care of first",
-    ],
+    says: SAYS,
     // (The wolf pens' goblins are enemies already, and one blow at them turns the tribe she is spoken for among on the party.)
     // (And the grove's druids, angry over the goblin let out: half of them no walk reaches, the rest half the map away from the Underdark.)
     spares: &["S_GOB_", "S_DEN_"],

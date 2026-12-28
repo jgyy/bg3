@@ -243,9 +243,15 @@ fn karlachs_engine_is_mended_at_last_light_after_the_recruits_with_iron_in_hand(
     assert!(at("take the orthon's infernal plate") < at("ride the disc down the Gauntlet's shaft"));
     assert!(at("take the Spear of Night") < at("ride the disc down the Gauntlet's shaft"), "the library lies above: one ride down");
     assert!(at("take the infernal iron at the ruined Masonry") < at("save Rolan from the shadows on the battlefield"));
-    let order = ["recruit Minthara", "have Dammon mend Karlach's engine at Last Light", "sleep until Karlach's engine can be mended further", "have Dammon finish Karlach's engine at Last Light"];
+    let order = [
+        "buy from Last Light's traders once more",
+        "have Dammon mend Karlach's engine at Last Light",
+        "sleep until Karlach's engine can be mended further",
+        "have Dammon finish Karlach's engine at Last Light",
+    ];
     assert!(order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{order:?}");
-    assert!(at("have Dammon finish Karlach's engine at Last Light") < at("take the road to Baldur's Gate"));
+    assert!(at("have Dammon finish Karlach's engine at Last Light") < at("step into the pool to the Shadowfell"), "he is gone once Moonrise is stormed");
+    assert!(at("take the infernal iron at the ruined Masonry") < at("have Dammon finish Karlach's engine at Last Light"));
     for o in side::FORGE {
         assert!(o.optional && o.needs.is_some(), "{} is a side matter, asked for only where it can come about", o.name);
     }

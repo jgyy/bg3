@@ -24,11 +24,15 @@ use crate::play::{Player, Step};
 mod owed;
 mod pick;
 mod walks;
-pub(crate) use owed::{main_story, EXPLORE_YIELDS};
+mod zones;
+pub(super) use owed::before_the_company;
+pub(crate) use owed::{come_to, main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
 pub(crate) use walks::{first_by_the_map, nearest_to_each, nearest_within_each, round_trip};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
 use walks::{ways_out, ASKED, FAR_SHORT, NEAR_ENOUGH};
+use zones::{bar_holds, barred_at, let_go, one_kept_behind};
+pub(super) use zones::{call_out, kept_behind};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.waypoint");
@@ -45,10 +49,6 @@ const ARRIVAL: Duration = Duration::from_secs(12);
 const NOWHERE: &str = "cannot fast travel";
 /// How near where the map said so no travel is tried again.
 const NOWHERE_NEAR: f64 = 300.0;
-/// How long the map's word that no fast travel is to be had holds the first time (three times as long each time it says so
-/// again about there), and the longest. (The bar is as often a moment's, somebody down or a foe about, as the land's: held for as
-/// long as the party stayed within 300 m, it shut the party in a cellar that only the map led out of, 2026-12-16.)
-const BAR_HOLDS: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(16 * 60));
 /// How long after a refused travel the next is tried.
 const RETRY: Duration = Duration::from_secs(60);
 /// How long the waypoints tried for a target are held against it: stuck again later, they are all tried afresh (the
@@ -135,11 +135,15 @@ pub struct Waypoints {
     nowhere: Option<Pos>,
     /// where it last said so, how many times in a row about there, and when
     bar: Option<(Pos, u32, Instant)>,
+    /// when it was last asked who of the party is kept from travelling, where that is why no journey is to be had
+    kept: Option<Instant>,
     /// the waypoints no walk out from under such a bar leads to (those of other lands, most of them)
     no_walk_out: BTreeSet<String>,
     /// the hard fight the party walks out to rest for, from where no camp is to be gone to: its objective, since when, and whether
     /// the walk is over (no way out, or it took too long)
     out_to_rest: Option<(&'static str, Instant, bool)>,
+    /// since when those the game keeps from travelling are called out of where they stand, and when they last were
+    called_out: Option<(Instant, Option<Instant>)>,
     /// which round of re-clicks the waypoint last had (counted in [`RECLICK`]s since the first click), or of the
     /// map's key (in [`REPRESS`]es since the first press)
     reclicked: u64,
@@ -279,7 +283,7 @@ impl Waypoints {
         self.stage = Stage::Idle;
         self.tried.clear();
         self.refused = None;
-        (self.nowhere, self.bar) = (None, None);
+        (self.nowhere, self.bar, self.kept) = (None, None, None);
         self.no_walk_out.clear();
         self.out_to_rest = None;
         self.last = None;
@@ -338,8 +342,9 @@ fn in_camp(player: &Player) -> bool {
 /// Whether the game barred fast travel about where the host stands (the map said so lately): none is tried while the party
 /// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
 fn barred_here(player: &mut Player) -> bool {
-    let Some(at) = player.story.waypoints.nowhere else { return false };
-    if player.story.waypoints.bar.is_some_and(|(_, times, since)| since.elapsed() >= bar_holds(times)) {
+    let_go(player);
+    let Some(at) = player.story.waypoints.nowhere else { return one_kept_behind(player) };
+    if player.story.waypoints.kept.is_none() && player.story.waypoints.bar.is_some_and(|(_, times, since)| since.elapsed() >= bar_holds(times)) {
         player.story.waypoints.nowhere = None;
         return false;
     }
@@ -349,11 +354,6 @@ fn barred_here(player: &mut Player) -> bool {
     }
     player.story.waypoints.nowhere = None;
     false
-}
-
-/// How long the bar holds that the map has told of `times` in a row about one place (see [`BAR_HOLDS`]).
-fn bar_holds(times: u32) -> Duration {
-    (BAR_HOLDS.0 * 3u32.saturating_pow(times.saturating_sub(1).min(8))).min(BAR_HOLDS.1)
 }
 
 /// How far from where the map barred fast travel the journey is asked for again, on a walk out from under the bar (a
@@ -367,6 +367,7 @@ const CLEAR_OF_IT: f64 = 40.0;
 /// from where the map said so; once the host is [`CLEAR_AT`] from there the journey is asked for again (barred still, the
 /// walk goes on from where it stands then). None where no bar holds, or no such walk is to be had.
 pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    let_go(player);
     let Some(barred) = player.story.waypoints.nowhere else { return Ok(None) };
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
     if flat_distance(from, barred) >= CLEAR_AT {
@@ -461,6 +462,7 @@ const BEYOND_THE_BAR: f64 = 150.0;
 /// party stood in the lair for minutes, no walk leading there and no journey to be had. None where no bar holds, the target is
 /// near, or no walk leads out.
 pub(super) fn out_from_under(player: &mut Player, host: &str, o: &super::walkthrough::Objective) -> Result<Option<Step>, BridgeError> {
+    let_go(player);
     if player.story.waypoints.nowhere.is_none() || player.state.in_combat() {
         return Ok(None);
     }
@@ -718,26 +720,21 @@ pub(super) fn send(player: &mut Player, who: &str, place: &str) -> Result<bool, 
 
 /// The journey by the map that `o` wants, its target `bound` walked to from `place`: owed while anything near is left where `o` is a side
 /// matter (see [`owed`]), else begun where the party is together. The step, or None where neither is.
-pub(super) fn for_objective(player: &mut Player, host: &str, o: &super::walkthrough::Objective, bound: &str, place: &str) -> Option<Step> {
+pub(super) fn for_objective(player: &mut Player, host: &str, o: &super::walkthrough::Objective, bound: &str, place: &str) -> Result<Option<Step>, BridgeError> {
     if player.story.waypoints.owed.overdue(o.name) && player.story.waypoints.owed.release(o.name) {
         log_info!(LOG, "{}: owed a journey by the map for half an hour: made now", o.name);
     }
     // (Not while the burning inn holds the party: its objectives are taken up whatever is owed.)
     // (Nor on a side branch, whose steps are taken in their order: nothing nearer is done meanwhile, and the party stood by a well for a minute
     // and a half, 2026-12-22.)
-    if player.branches.under.is_none() && owed::may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0 {
-        if player.story.waypoints.owed.mark(o.name, place) {
-            log_info!(LOG, "{}: {bound} is a journey away (by {place}): owed, what lies near goes first", o.name);
-        }
-        // (Weighed again when it is taken up again: else the walk was ordered, a long one, with no journey weighed.)
-        player.story.reach_asked = None;
-        return Some(Step::Acted(format!("{}: put off till what lies near is done", o.name)));
+    if owed::waits(player, o) {
+        return Ok(Some(owed::put_off(player, host, o, bound, place)?));
     }
     if super::travel::together(player, host) && travel(player, place) {
         log_info!(LOG, "{}: walked to {bound} from {place}", o.name);
-        return Some(Step::Acted("fast travel".into()));
+        return Ok(Some(Step::Acted("fast travel".into())));
     }
-    None
+    Ok(None)
 }
 
 /// Where the one who travels stands: the one sent alone, one of those fetched to where the host is already, else the host.
@@ -816,8 +813,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 // (The journey asked for was not made: it is asked for again, at once, as soon as the party is clear of the
                 // bar. Held against its target, the one waypoint that led on was not tried again for five minutes.)
                 let w = &mut player.story.waypoints;
-                let before = w.bar.filter(|(at, ..)| w.nowhere.is_some_and(|here| flat_distance(here, *at) < NOWHERE_NEAR)).map_or(0, |(_, times, _)| times);
-                w.bar = w.nowhere.map(|here| (here, before + 1, Instant::now()));
+                if let Some(here) = w.nowhere {
+                    barred_at(w, here);
+                }
                 (w.wanted, w.last, w.fruitless) = (None, None, None);
                 w.stage = Stage::Idle;
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
@@ -966,12 +964,6 @@ fn chain(player: &mut Player) -> Result<(), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_map_s_bar_holds_longer_each_time_it_says_so() {
-        let held: Vec<u64> = (1..=7).map(|times| bar_holds(times).as_secs()).collect();
-        assert_eq!(held, [5, 15, 45, 135, 405, 960, 960]);
-    }
 
     #[test]
     fn the_map_is_open_the_sooner_the_faster_the_game_runs() {

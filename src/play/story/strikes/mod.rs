@@ -6,6 +6,7 @@ pub(super) mod board;
 mod choice;
 pub(super) mod gap;
 mod hand;
+pub(super) mod plates;
 pub(super) mod pool;
 mod powder;
 
@@ -19,7 +20,7 @@ use crate::play::combat::budget;
 use crate::play::{Player, Step};
 use crate::{log_debug, log_info};
 pub(super) use choice::ranged;
-pub(super) use hand::cast_from;
+pub(super) use hand::{cast_from, struck_by};
 use powder::{blast, off_the_burst, A_FLOOR, BACK_EVERY, BOMB_BURST, BOMB_SHORT, LAY};
 pub(crate) use powder::{bombs_owed, BOMB_KIND};
 pub(super) use powder::{too_far, way_in};

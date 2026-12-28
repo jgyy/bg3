@@ -228,6 +228,10 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
     if need == lit && player.story.gear.whole || player.story.gear.torch_only {
         return Ok(None);
     }
+    // (Nor is one put away that the objective strikes with: the Torch of Revocation went into the pack and out of it again before the cursed portrait, 2026-12-28.)
+    if !need && player.story.current().zip(held.as_deref()).is_some_and(|(o, held)| super::strikes::struck_by(&o.goal, held)) {
+        return Ok(None);
+    }
     let carried = player.bridge.inventory(host)?;
     if need == lit {
         // (Looked at once a run: a broken thing in hand, put there by an older choice of the bot's, is no weapon.)
@@ -872,8 +876,9 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
     // (The tower's generator is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
     player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(if generator { altar } else { gem(0) })])?;
     // (The story takes the first gem out of the world itself; the others went into the altar with it. Not the skeleton's script: the forsaken skull stayed in the
-    // pack, and the sewers' headless ghost followed whoever carried it, 2026-12-21.)
-    let kept = if altar.contains("ForsakenSkeleton") { 0 } else { usize::from(!generator) };
+    // pack, and the sewers' headless ghost followed whoever carried it, 2026-12-21. Nor
+    // the easel's: the likeness stands on it.)
+    let kept = if altar.contains("ForsakenSkeleton") || altar.contains("InteractableEasel") { 0 } else { usize::from(!generator) };
     for (gem, _) in held.iter().skip(kept) {
         player.bridge.call("RequestDelete", &[json!(gem)])?;
     }

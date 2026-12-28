@@ -13,6 +13,7 @@ use super::{things, weights, Stats, Thing, LOG, NEVER, UNKNOWN};
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::budget::companion;
 use crate::play::{story, Player, Step};
 
 /// The statuses of one who carries too much, the lightest first.
@@ -143,7 +144,9 @@ pub(super) fn lend(player: &mut Player, members: &[String], pressed: bool) -> Re
     let weights = weights(player);
     let mut loads = Vec::with_capacity(members.len());
     for member in members {
-        loads.push((carried(player, &weights, member)?, soft_limit(player, member)?));
+        let bears = carried(player, &weights, member)?;
+        // (Whoever walks with the party for a while only bears nothing of it: they go off with it. Hope kept the Orphic Hammer so, 2026-12-28.)
+        loads.push((bears, if companion(member) { soft_limit(player, member)? } else { bears }));
     }
     let over = |i: &usize| loads[*i].0 - loads[*i].1;
     let Some(giver) = (0..members.len()).filter(|i| over(i) > 0.0).max_by(|a, b| over(a).total_cmp(&over(b))) else { return Ok(None) };

@@ -180,6 +180,8 @@ pub(super) fn worth_going(quests: bool, name: &str, reach: f64) -> f64 {
 /// Of a body only a jump leads to: how many hit points its owner had at the least, or how much gold is on it, for the party to jump there. (The whole of it jumps after the host, one after
 /// another: over a ledge of the goblins' gate that took 25 seconds, for one guard's piece of gold, 2026-12-26. That guard had 10 hit points, on Explorer.)
 const WORTH_A_JUMP: (i64, i64) = (25, 25);
+/// The same for a party that wants for nothing ([`well_off`]): a captain's body, not a watchdog's. (Half a minute went by for one of the docks' worgs, which had nothing on it, 2026-12-28.)
+const WORTH_ITS_JUMP: (i64, i64) = (100, 100);
 
 /// Whether the body is walked to, or worth the party's jumping to it (see [`WORTH_A_JUMP`]). One no way is known to is left to the walk to find out.
 pub(super) fn worth_the_way(player: &mut Player, host: &str, body: &str) -> Result<bool, BridgeError> {
@@ -187,11 +189,12 @@ pub(super) fn worth_the_way(player: &mut Player, host: &str, body: &str) -> Resu
     if story::chart::on_foot(player, host, from, to)? || story::chart::walk_length(player, host, from, to)?.is_none() {
         return Ok(true);
     }
-    if player.bridge.max_hitpoints(body)?.is_some_and(|most| most >= WORTH_A_JUMP.0) {
+    let least = if well_off(player, host)? { WORTH_ITS_JUMP } else { WORTH_A_JUMP };
+    if player.bridge.max_hitpoints(body)?.is_some_and(|most| most >= least.0) {
         return Ok(true);
     }
     let gold = player.bridge.query("GetGold", &[json!(body), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0);
-    Ok(gold >= WORTH_A_JUMP.1)
+    Ok(gold >= least.1)
 }
 
 /// Whether `name` is a stop of its own on the round of a land for a party that plays for its quests: a chest, or a thing put down by hand. The rest is had as the round comes by it: nine
@@ -203,6 +206,20 @@ fn a_stop(kind: Had, name: &str) -> bool {
     }
 }
 
+/// From which level on, and with how much gold in the purse, a party that plays for its quests makes no stop of its own for what is worth some gold alone.
+const WANTS_FOR_NOTHING: (i64, i64) = (12, 5000);
+
+/// Whether the party plays for its quests, at the top level, with a full purse (see [`WANTS_FOR_NOTHING`]).
+fn well_off(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    Ok(player.story.lead.quests && player.story.lead.level >= WANTS_FOR_NOTHING.0 && super::gold(player, host)? >= WANTS_FOR_NOTHING.1)
+}
+
+/// Whether the stop `name` is worth some gold alone: one of the land's own chests, or plain arms. What is worth more is the story's by its name, or gone for by itself (`gear::prizes`). (Five
+/// chests of the sewers were walked to for twenty-odd gold each, eleven thousand in the purse: "fix all the idling and walking around doing nothing", the user, 2026-12-28.)
+fn gold_alone(name: &str) -> bool {
+    ["CONT_", "WPN_", "ARM_"].iter().any(|w| name.starts_with(w))
+}
+
 /// How near a guide's chest one of the level's must stand to be that one, in metres, and how far off in height at most.
 const THE_CHEST: (f64, f64) = (8.0, 3.0);
 
@@ -210,7 +227,13 @@ const THE_CHEST: (f64, f64) = (8.0, 3.0);
 /// that roof, by three jumps and a climb, 2026-12-27.)
 pub(crate) fn chests_at(player: &mut Player, spots: &[Pos]) -> Result<Vec<bool>, BridgeError> {
     let all = caches(player)?;
-    let left: Vec<Pos> = all.into_iter().filter(|(n, _)| (n.starts_with("S_") || CHESTS.iter().any(|c| n.contains(c))) && !player.story.loot.emptied.contains(n)).map(|(_, at)| at).collect();
+    let host = player.story.host().unwrap_or_default().to_string();
+    let well_off = well_off(player, &host)?;
+    let left: Vec<Pos> = all
+        .into_iter()
+        .filter(|(n, _)| (n.starts_with("S_") || CHESTS.iter().any(|c| n.contains(c))) && !(well_off && gold_alone(n)) && !player.story.loot.emptied.contains(n))
+        .map(|(_, at)| at)
+        .collect();
     Ok(spots.iter().map(|spot| left.iter().any(|at| flat_distance(*at, *spot) <= THE_CHEST.0 && (at[1] - spot[1]).abs() <= THE_CHEST.1)).collect())
 }
 
@@ -220,13 +243,14 @@ pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, Str
     let containers = caches(player)?;
     let picks = lock::equipped(player, host)?;
     let lying = loose::things(player)?;
+    let well_off = well_off(player, host)?;
     let loot = &player.story.loot;
     let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
     let containers = containers.into_iter().filter(|(n, _)| open(n)).map(|(n, at)| (Had::Cache, n, at));
     let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n) && !loot.is_put_off(n)).map(|(n, at, _)| (Had::Loose, n, at));
     // (All of it on the ship, which nothing leads back to.)
     let quests = player.story.lead.quests && !player.state.level.as_deref().is_some_and(super::touch::everything_on);
-    Ok(containers.chain(lying).filter(|(kind, n, _)| !quests || a_stop(*kind, n)).collect())
+    Ok(containers.chain(lying).filter(|(kind, n, _)| (!quests || a_stop(*kind, n)) && !(well_off && gold_alone(n))).collect())
 }
 
 /// Goes after `thing`, at `at`, from now on (the looting walks there and takes it): whether it does. Where the way there leads nowhere back it is left for good, and
@@ -332,6 +356,7 @@ mod tests {
         assert_eq!(worth_going(true, "CONT_GEN_Burlap_Sack_G_027_dee8f395", f64::MAX), f64::MAX);
         assert!(a_stop(Had::Loose, "S_TWN_Hospital_SurgeonTeachingMethods_84eff29e") && !a_stop(Had::Loose, "CONS_Drink_Wine_A_016_3eae796c"));
         assert!(!a_stop(Had::Loose, "S_WYR_Painting_Memorial_da6cfed1") && !a_stop(Had::Loose, "BOOK_UNI_WYR_GortashPoster_f09e456a"), "what hangs on a wall");
+        assert!(gold_alone("CONT_GEN_Chest_Heavy_A") && !gold_alone("S_LOW_Sewers_AncientChest_00") && !gold_alone("MAG_Harpers_HarpersAmulet"));
         assert!(a_stop(Had::Cache, "CONT_GEN_Chest_Heavy_A") && !a_stop(Had::Cache, "CONT_GEN_Basket_Wicker_A_007"));
     }
 }

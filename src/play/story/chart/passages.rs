@@ -39,46 +39,6 @@ const STILL_THERE: f64 = 4.0;
 /// out of the fight, and the host fought on with one, 2026-12-17.)
 const FIGHT_PASSAGE: f64 = 30.0;
 
-/// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
-/// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 6] = [
-    // (The wall beside the back door of the Steel Watch's Foundry, up the stair on its south side: six of the host's jumps from the ledge by it were refused, the whole
-    // party up there and Enhance Leap cast for it, seven minutes long, 2026-12-26: "now characters not moving". The way in is the front door.)
-    ("CTY_Main_A", [-289.25, 6.89, -167.75]),
-    // (The wall of Lavernica's house in the Lower City, taken for a gap of 3 m before the hatch within: ten jumps of the host's refused in a minute, Gale's
-    // from the ledge under it as well, 2026-12-25: "stuck at jumping". The way in is the house's door.)
-    ("CTY_Main_A", [-79.75, 29.85, -77.25]),
-    // (The pit in which the three suspects of the Wyrmway's trial of Insight stand, 2.7 m under its rim: the host jumped down to the one it had just
-    // struck dead, the others after it, and no jump out of it was taken; three trials were given up from there, and the party left by the map
-    // without having seen Ansur, 2026-12-23. The guilty one is struck from the rim.)
-    ("BGO_Main_A", [-911.75, 28.4, -971.0]),
-    ("SCL_Main_A", [32.5, -0.5, -739.0]),
-    // (The Arcane Tower's railing breach, 4.5 m across to the ledge the fungus platforms start from (`ladders::CROSSINGS`): the host's jump
-    // there was refused every one of the seven times it was ordered, 2026-12-19 to 2026-12-20, from the tip of the entrance terrace at
-    // [2.75, 26.74, -297.75] and a step back of it, and each time the party had walked 100 m and more up the gulch for it. Until a
-    // take-off and a landing the game takes are found by hand, the garden, the generator room and the floors above are not planned.)
-    ("WLD_Main_A", [2.75, 26.74, -297.75]),
-    ("WLD_Main_A", [2.75, 26.81, -302.25]),
-];
-/// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
-/// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
-const PROVEN: [(&str, Pos); 8] = [
-    // (Both sides of the gap on the cliff round Wyrm's Rock's checkpoint: all four made it, one of them after three orders to where another stood, for which it was shut, 2026-12-27.)
-    ("BGO_Main_A", [31.25, 28.67, 47.25]),
-    ("BGO_Main_A", [28.25, 28.89, 50.75]),
-    ("WLD_Main_A", [-289.9, 20.7, 588.5]),
-    ("WLD_Main_A", [-292.25, 18.66, 590.25]),
-    // (Up the ledges to the forest door of the passage under the grove, 1.6 m each: refused the host once, for good, and the party stood
-    // under them with the goblin Sazza, one of the four on the first ledge already, 2026-12-22.)
-    ("WLD_Main_A", [-431.75, 17.5, -226.25]),
-    // (Down the last ledge before the Adamantine Forge, 2.7 m: refused to one spot and made to the next each time, by all four, and shut for the run
-    // for the three orders the others took, 2026-12-22.)
-    ("WLD_Main_A", [-585.75, 8.68, 257.25]),
-    ("WLD_Main_A", [-583.0, 6.02, 254.75]),
-    // (Up from the path under Rosymorn Monastery onto its brewery's terrace, 1.7 m: refused the host once in an earlier run, and as a refusal kept
-    // in memory.json counts anew from every start of the bot, the brewery and its kobolds were shut for good, 2026-12-22.)
-    ("CRE_Main_A", [63.75, 10.68, 32.25]),
-];
 /// How long the jumps given up for one led are lifted for the host they pen in: it gets off, and none is tried back up.
 const LIFTED_FOR: Duration = Duration::from_secs(20);
 /// How near a jump seen made a spot lies to be one of its own, in metres.
@@ -98,8 +58,8 @@ impl Chart {
     /// The spots no jump starts or lands about now (those banned or refused, bar the jumps seen made).
     pub(super) fn no_jumps(&self) -> Vec<Pos> {
         let level = &self.fixtures.level;
-        let proven = |spot: &Pos| PROVEN.iter().any(|(on, at)| on == level && flat_distance(*at, *spot) <= PROVEN_NEAR);
-        let known = REFUSING.iter().filter(|(on, _)| on == level).map(|(_, at)| *at);
+        let proven = |spot: &Pos| super::ladders::PROVEN.iter().any(|(on, at)| on == level && flat_distance(*at, *spot) <= PROVEN_NEAR);
+        let known = super::ladders::REFUSING.iter().filter(|(on, _)| on == level).map(|(_, at)| *at);
         let kept_off = |when: &Instant, times: usize| when.elapsed() < NO_JUMP_AGE[times.min(NO_JUMP_AGE.len()) - 1];
         let banned = self.missed_jumps.iter().filter(|(_, when, times, on)| on == level && kept_off(when, *times)).map(|(spot, ..)| *spot);
         let lifted = self.lifted.is_some_and(|t| t.elapsed() < LIFTED_FOR);
@@ -455,6 +415,10 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
             let dead: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way && l.item.contains("S_UND_ArcaneTeleport_Button_")).map(|l| l.item.clone()).collect();
             player.travel.chart.fixtures.gone.extend(dead);
         }
+        // (Nor does a wall let anybody through that this party has nothing to break with.)
+        let walls: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| super::ladders::is_boarded(&l.item)).map(|l| l.item.clone()).collect();
+        let walls = crate::play::story::strikes::blows::withstanding(player, walls)?;
+        player.travel.chart.fixtures.gone.extend(walls);
         look_from_afar(player, &locked)?;
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }

@@ -14,6 +14,7 @@ pub(crate) mod busk;
 pub(crate) mod camp;
 pub(crate) mod day;
 pub(crate) mod hire;
+mod news;
 mod nights;
 mod raising;
 mod stations;
@@ -26,7 +27,7 @@ use day::{day_spells, DayCast};
 use raising::{help_up, revive, Reviving};
 pub(crate) use raising::{unraisable, REVIVIFY_SCROLL};
 
-use super::walkthrough::{allies, Goal, Objective, GALE, SHADOWHEART, WITHERS};
+use super::walkthrough::{Goal, Objective, GALE, SHADOWHEART, WITHERS};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -220,6 +221,8 @@ pub struct Upkeep {
     pub(crate) sparing: bool,
     /// whether the night asked for was called for by an objective that has spent what only a whole one brings back
     whole: bool,
+    /// when the party, out in the world, was last found in need of a night
+    night_due: Option<Instant>,
     /// why a rest was last called for, and when that was told (told once, not at every look)
     rest_said: Option<(String, Instant)>,
     /// the restoration stations used and walked to
@@ -464,7 +467,7 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     }
     player.story.upkeep.last_night = Some(Instant::now());
     // (News owed to somebody in camp is told before the day ends: sleep comes without a word otherwise, and the quest waits.)
-    if let Some(step) = tell_news(player, host)? {
+    if let Some(step) = news::tell(player, host)? {
         return Ok(Some(step));
     }
     // The day's end, asked for when the night begins and again after each talk; an asking that brings no sleep in
@@ -556,44 +559,6 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     end_the_day(player)
 }
 
-/// News owed to somebody of the camp: who, the flag that makes it due, and the flag that says it was told (Arabella is owed
-/// word of her parents, found dead in the House of Healing; Dame Aylin of the wizard who hunts her; the duke of the wyrm's fall, the
-/// first two without a "!" over them).
-const NEWS: [(&str, &str, &str); 3] = [
-    (
-        "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f",
-        "TWN_ArabellasPowers_State_RecognisedParents_305b596e-fa8f-3c70-759d-47ce7648d074",
-        "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c",
-    ),
-    (allies::AYLIN, allies::AYLIN_DUE, allies::AYLIN_KNOWS),
-    (allies::RAVENGARD, allies::ANSUR_FELL, allies::DUKE_TOLD),
-];
-
-/// Walks up to whoever in camp is owed news that is due and not yet told, and talks to them; the step, or None when nothing is
-/// owed (or they are not in camp, or the walk up to them leads nowhere: left for this night).
-fn tell_news(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    for (who, due, told) in NEWS.into_iter().chain(crate::play::story::walkthrough::urge::courted(player, host)?) {
-        if player.story.upkeep.talked.iter().any(|t| t == who) || !player.bridge.flag(due, super::NULL_GUID)? || player.bridge.flag(told, super::NULL_GUID)? {
-            continue;
-        }
-        if player.bridge.distance(host, who)?.is_none_or(|d| d >= CAMP) {
-            continue;
-        }
-        if !super::travel::walk_up(player, host, who, super::TALK_NEAR, TALK_AT_MOST, "the camp's night")? {
-            player.story.upkeep.walked_up += 1;
-            if player.story.upkeep.walked_up <= WALKS_UP {
-                return Ok(Some(Step::Acted(format!("walking up to {who} with news"))));
-            }
-        }
-        player.story.upkeep.walked_up = 0;
-        player.story.upkeep.talked.push(who.to_string());
-        log_info!(LOG, "{who} is owed news: talking");
-        player.bridge.talk(who, host)?;
-        return Ok(Some(Step::Acted(format!("told {who} the news"))));
-    }
-    Ok(None)
-}
-
 /// A companion who fell for good (dead, not down) is raised by Withers in camp (for gold): the party goes to camp
 /// and he is asked; the step, or None when no companion is dead.
 fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: bool) -> Result<Option<Step>, BridgeError> {
@@ -670,6 +635,9 @@ pub(crate) const OBJECTIVE_SAVES: Duration = Duration::from_secs(60);
 /// and takes the game with it).
 pub(crate) const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// How long after the party was found in need of a night it is taken on a visit to camp made for a companion.
+const NIGHT_DUE: Duration = Duration::from_secs(45);
+
 /// How long after one refused an owed save is tried again.
 const OWED_EVERY: Duration = Duration::from_secs(2);
 
@@ -716,6 +684,10 @@ pub(super) fn night_under_way(player: &Player) -> bool {
 pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.resting {
         return Ok(Some(Step::Waited("the party rests".into())));
+    }
+    // (Nothing beside a pocket being picked: the host sat down to a book, and the window closed on the thief, 2026-12-28.)
+    if player.story.pocket.busy() {
+        return Ok(None);
     }
     if let Some(step) = nights::cut_short(player, host)? {
         return Ok(Some(step));
@@ -788,7 +760,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
     // (A visit to camp for a companion is no night: the party slept through each one, supplies and Florrick and all.)
-    let rest = if in_camp && player.story.roster_of.filling() || rest == Some(Rest::Long) && camp::holds_the_night(player, host)? { None } else { rest };
+    // (But the one it needed as it set out: with 4 of 16 spell slots left it fetched Karlach, left the camp, and was back in it for the night four seconds later, 2026-12-28.)
+    let due = player.story.upkeep.night_due.is_some_and(|t| t.elapsed() < NIGHT_DUE);
+    let rest = if in_camp && player.story.roster_of.filling() && !due || rest == Some(Rest::Long) && camp::holds_the_night(player, host)? { None } else { rest };
     // (Cazador lies beaten in his coffin: after a night he would be whole again. Nor where what the objective is after is lost once the party
     // leaves: the night in camp let the burning inn burn down with the counsellor in it, twice, 2026-12-17.)
     // (And for a while after: given up, the walk after the counsellor gave way to the tollhouse, whose rest killed her all the same.)
@@ -801,7 +775,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // it is healed by potion and spell, `patch_up`.)
     let rest = if rest == Some(Rest::Long) && player.story.holding_inn.0 { screen.named("ShortRestItem").and_then(|n| n.enabled).filter(|on| *on).map(|_| Rest::Short) } else { rest };
     let stayed = rest == Some(Rest::Long) && lingering(player, host)?;
+
     let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)) && (in_camp || !nights::too_soon(player)));
+    if rest == Some(Rest::Long) && !in_camp {
+        player.story.upkeep.night_due = Some(Instant::now());
+    }
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -839,7 +817,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // spends forty supplies where a breather spends none.
         let short_on_offer = screen.named("ShortRestItem").and_then(|n| n.enabled) == Some(true);
         let rest = if in_camp && !(rest == Rest::Short && short_on_offer) { Rest::Long } else { rest };
-        if rest == Rest::Long && !in_camp && screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
+        // (Lit for the host, who stands clear of it, with others of the party in a place the game lets nobody leave: the night asked for does not begin.)
+        let shut = screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false));
+        let kept = rest == Rest::Long && !in_camp && !shut && super::waypoint::kept_behind(player, host)?.is_some();
+        if let Some(step) = if kept { super::waypoint::call_out(player, host)? } else { None } {
+            return Ok(Some(step));
+        }
+        if rest == Rest::Long && !in_camp && (shut || kept) {
             // (Before a hard fight the party goes out to where there is a camp, and comes back rested.)
             if let Some(step) = super::waypoint::out_to_rest(player, host)? {
                 return Ok(Some(step));

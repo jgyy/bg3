@@ -87,6 +87,8 @@ pub(super) struct Offer {
     taken_back: u32,
     /// how many times the wheel was turned over the pack
     turns: u32,
+    /// where the ware looked for was at the last look, once the list was turned to it
+    came_by: Option<[f64; 2]>,
     /// since when the things in the offer are worth nothing to the trader
     naught: Option<Instant>,
     /// what the things put up for sale are made after (their templates), once asked
@@ -230,6 +232,8 @@ pub(super) enum Found {
     At([f64; 2]),
     /// not on show yet: the list was turned on
     Scrolled,
+    /// on show, the list still turning: looked at again in a moment
+    Passing,
     /// nowhere in the list
     Nowhere,
 }
@@ -249,7 +253,11 @@ pub(super) fn find(player: &mut Player, screen: &Screen, window: &Node, item: &s
     let [x, y, w, h] = list.rect.unwrap_or([0.0, 0.0, f64::MAX, f64::MAX]);
     let at = cell.and_then(|c| c.centre());
     if let Some(at) = at.filter(|at| at[1] >= y && at[1] <= y + h) {
-        return Ok(Found::At(at));
+        // (The list turns on for a moment after the wheel: pressed on as it was seen in passing, the row under the mouse was another, and an onyx and a silver plate
+        // were bought of Volo for the potions and the food meant, 2026-12-28.)
+        let stands = player.trade.offer.turns == 0 || player.trade.offer.came_by.is_some_and(|before| before == at);
+        player.trade.offer.came_by = Some(at);
+        return Ok(if stands { Found::At(at) } else { Found::Passing });
     }
     if player.trade.offer.turns >= TURNS_MOST {
         return Ok(Found::Nowhere);

@@ -16,7 +16,7 @@ pub(crate) mod books;
 pub(crate) mod finds;
 mod food;
 pub(crate) mod jars;
-mod keys;
+pub(super) mod keys;
 pub(crate) mod lock;
 mod loose;
 pub(crate) mod touch;
@@ -480,10 +480,8 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
     }
     if player.story.loot.took.is_none_or(|t| t.elapsed() > OPEN_TIME) {
         // (A parasite goes to whoever's pack the game puts it into, for good: the host takes those out first, see [`jars`].)
-        if let (Some((what, _)), Some(host)) = (player.story.loot.opened.clone(), player.story.host().map(str::to_string)) {
-            if jars::lift(player, &host, &what)? {
-                return Ok(Some(Step::Acted("took a parasite out of the open container".into())));
-            }
+        if let Some(step) = jars::before_all(player, button(WINDOW.2).map(|b| b.id))? {
+            return Ok(Some(step));
         }
         if let Some(take) = button(WINDOW.1) {
             player.bridge.ui_act(&json!({ "click": { "id": take.id } }))?;
@@ -599,7 +597,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let visiting = o.goal == Goal::Explore && player.story.explore.visits.under_way();
     let afield = !passing_through && !visiting && matches!(o.goal, Goal::Hunt | Goal::Explore);
     // (A trap spotted close by is made safe before anything else is gone after past it. At the last party nothing is: Karlach went round it for fifty forks and cups, 2026-12-26.)
-    if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
+    if let Some(step) = traps::disarm(player, host, traps::reach(afield, player.story.lead))? {
         return Ok(Some(step));
     }
     if passing_through || crate::play::trade::between_two(player) || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
@@ -615,7 +613,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let food_reach = food::reach(player, afield)?;
     // (A Dark Urge's party with a week's food in hand goes straight on: 63 sacks and bottles in five minutes were most of its walk to the Last Light Inn, 2026-12-23: "character
     // roaming around fix it".)
-    if player.story.lead.urge && food_reach <= food::NEAR {
+    if (player.story.lead.urge || player.story.lead.grown_up()) && food_reach <= food::NEAR {
         player.story.loot.foraging = None;
         return Ok(None);
     }
@@ -628,6 +626,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let reach = match o.goal {
         Goal::Hunt => FAR_AFIELD,
         Goal::Explore if afield => ROUND_ABOUT,
+        _ if player.story.lead.grown_up() => return Ok(None),
         _ => IN_PASSING,
     };
     forage(player, host, reach, hungry)
@@ -717,7 +716,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let locked = player.story.loot.locked.contains(&cache) && player.bridge.is("IsLocked", &cache)?;
     if locked && player.story.loot.foraging.as_ref().is_none_or(|(c, _)| *c != cache) {
         // (Not walked to for a lock that somebody could see picked, or that is somebody's: asked again in a while.)
-        if let Some(why) = lock::forbidden_hidden(player, &cache, &cache)? {
+        if let Some(why) = keys::let_be(player, &cache)? {
             log_info!(LOG, "leaving {cache} ({d:.0} m off), locked: {why}");
             player.story.loot.put_off(&cache);
             return Ok(None);
@@ -901,6 +900,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     }
     // The bodies that are one (dead, with something on it), and how far each is.
     let mut found: Vec<(f64, String)> = Vec::new();
+    let near = finds::body_reach(player.story.lead);
     for (body, _) in player.story.loot.bodies.clone() {
         let empty = player.bridge.is("IsInventoryEmpty", &body)?;
         let d = player.bridge.distance(host, &body)?.unwrap_or(f64::MAX);
@@ -915,7 +915,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             continue;
         }
         // (One the story takes away as it falls is no body: at the doubles of the Self-Same trial's four empty spots windows were waited for, five seconds each, 2026-12-27.)
-        if d > NEAR || !player.bridge.is("IsDead", &body)? || !player.bridge.is("IsOnStage", &body)? {
+        if d > near || !player.bridge.is("IsDead", &body)? || !player.bridge.is("IsOnStage", &body)? {
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }

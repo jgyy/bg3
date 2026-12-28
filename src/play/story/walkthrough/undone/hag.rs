@@ -37,6 +37,10 @@ const LORA: &str = "S_LOW_BlushingMermaid_MissingKidsMother_58ece4ba-e097-4b3b-a
 const CHILD_OUT: Done = Done::Flag("LOW_BlushingMermaid_State_VanraOutOfHag_80a69cad-828a-4d92-9bc3-9acf206f9739");
 /// The child is dead: what is taken back.
 const CHILD_DEAD: &[&str] = &["LOW_BlushingMermaid_State_VanraIsDead_085595a2-d5d8-4379-ba50-5d92dbbbaa17"];
+/// What is answered to the hag, and over her as she lies out cold: the child goes free.
+const FREED: &[&str] = &["cut vanra out", "let the child go"];
+/// What is not answered to her.
+const BARGAINS: &[&str] = &["a deal", "keep the child"];
 /// The level the hag is met at: her fight is one of the city's hardest.
 const STRONG: Done = Done::PartyLevel(11);
 
@@ -54,10 +58,20 @@ macro_rules! mushroom {
             needs: Some(&STRONG),
             knock_out: &[ETHEL],
             undo: CHILD_DEAD,
+            // (She comes down as the first of them breaks, and may lie out cold before the last is reached: asked then, the bot left the child in her twice, 2026-12-28.)
+            prefer: FREED,
+            avoid: BARGAINS,
+            // (And broken under fire: while one stands she is woken every round, and the party knocked her out again a dozen rounds long, the last two in sight, 2026-12-28.)
+            in_combat: Some("S_HAG_Hag_c457d064"),
             ..plain($name, "CTY_Main_A", Goal::Attack(MUSHROOMS[$n]), Done::Either(&Done::Destroyed(MUSHROOMS[$n]), &Done::Either(&NO_MUSHROOMS, &ETHEL_DEAD)))
         }
     };
 }
+
+/// The lever within the hag's lair, by the door it opens.
+const LEVER: &str = "S_LOW_BlushingMermaid_BasementExitSecretDoor_Lever_1f1c1092-47a1-42f6-a04e-ef4b1b2bc60f";
+/// The hidden door between her lair and the Mermaid's cellar.
+const HIDDEN_DOOR: &str = "S_LOW_BlushingMermaid_BasementExitSecretDoor_d4532c40-dc9d-4fe7-a956-f54655453133";
 
 /// The survivors helped, the child saved, the hag ended.
 pub(crate) const LINE: &[Objective] = &[
@@ -100,8 +114,8 @@ pub(crate) const LINE: &[Objective] = &[
         focus: &["S_HAG_Hag_c457d064"],
         knock_out: &[ETHEL],
         undo: CHILD_DEAD,
-        prefer: &["cut vanra out", "let the child go"],
-        avoid: &["a deal", "keep the child"],
+        prefer: FREED,
+        avoid: BARGAINS,
         ..plain("knock out Auntie Ethel", "CTY_Main_A", Goal::Attack(ETHEL), Done::Either(&CHILD_OUT, &Done::Either(&Done::Status("KNOCKED_OUT", ETHEL), &ETHEL_DEAD)))
     },
     Objective {
@@ -110,8 +124,22 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Status("KNOCKED_OUT", ETHEL)),
         knock_out: &[ETHEL],
         undo: CHILD_DEAD,
-        prefer: &["cut vanra out"],
+        prefer: FREED,
         ..plain("cut the child out of the hag", "CTY_Main_A", Goal::Talk(ETHEL), CHILD_OUT)
+    },
+    // (The child free and nothing left to raise her: both Lora and Mayrina wait for her end.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&CHILD_OUT, &NO_MUSHROOMS)),
+        focus: &["S_HAG_Hag_c457d064"],
+        avoid: BARGAINS,
+        ..plain("end Auntie Ethel", "CTY_Main_A", Goal::Attack(ETHEL), ETHEL_DEAD)
+    },
+    // (The way in is up over the cellar's crates and down a ladder behind a wall that is none, four jumps for each of the party; the way out is a door, opened from within.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&ETHEL_DEAD, &Done::Near(LEVER, 60.0))),
+        ..plain("open the hag's hidden door from within", "CTY_Main_A", Goal::Use(LEVER), Done::Opened(HIDDEN_DOOR))
     },
     Objective {
         optional: true,

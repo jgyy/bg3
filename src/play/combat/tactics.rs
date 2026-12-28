@@ -299,14 +299,20 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         asks.push(json!({ "query": "HasSpell", "args": [c, CONTROLLER_SPELL, null] }));
         asks.push(json!({ "query": "GetLevel", "args": [c, null] }));
         asks.push(json!({ "query": "GetMaxHitpoints", "args": [c, null] }));
+        asks.push(json!({ "query": "IsSummon", "args": [c, null] }));
+        asks.push(json!({ "query": "IsPartyMember", "args": [c, 0, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
     let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
     for (i, c) in around.iter().enumerate() {
-        let int = |k: usize, at: usize| arg(13 * i + k, at).and_then(Value::as_i64);
-        let num = |k: usize, at: usize| arg(13 * i + k, at).and_then(Value::as_f64);
+        let int = |k: usize, at: usize| arg(15 * i + k, at).and_then(Value::as_i64);
+        let num = |k: usize, at: usize| arg(15 * i + k, at).and_then(Value::as_f64);
         // (One knocked out is out of the fight: struck again, it would die.)
         if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
+            continue;
+        }
+        // (Nor is what one of the party called up, while its caller is under an enemy's spell: with Lae'zel charmed by Haarlep, Gale's lightning and Shadowheart's weapon went at her devourer.)
+        if int(13, 1) == Some(1) && int(14, 2) == Some(1) {
             continue;
         }
         let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };

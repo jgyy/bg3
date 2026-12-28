@@ -6,7 +6,7 @@
 //! the owner ([`feel_for`]).
 //!
 //! Only what a step of the walkthrough names is taken ([`Goal::Pocket`](super::walkthrough::Goal::Pocket)): the ring the djinni of Rivington's circus rigs the
-//! wheel of fortune with. A roll lost is lost: it is tried once more where the owner has noticed nothing, and then the step is given up.
+//! wheel of fortune with, and what Hope went off with of the party's. A roll lost is lost: it is tried once more where the owner has noticed nothing, and then the step is given up.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::dialog::checks::{guidance, GUIDANCE};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -26,7 +27,7 @@ static LOG: Logger = Logger::new("bg3bot.pocket");
 /// The window a pocket is looked into in, its list of what is in it, a cell of the list, the button that takes what is picked, and the one that closes it.
 const WINDOW: (&str, &str, &str, &str, &str) = ("Pickpocket", "inventoryListBox", "CellRoot", "StealBtn", "CloseBtn");
 /// Whose pockets are picked, and what the game calls them on the screen.
-const OWNERS: [(&str, &str); 1] = [("S_WYR_Circus_FortuneWheelWorker_21aa8a76-40ac-4d3a-881f-d6871487df6f", "Akabi")];
+const OWNERS: [(&str, &str); 2] = [("S_WYR_Circus_FortuneWheelWorker_21aa8a76-40ac-4d3a-881f-d6871487df6f", "Akabi"), ("S_LOW_RealHope_1947e869-a95d-43c6-81f7-b4c4f90d95ce", "Hope")];
 /// Where the game says who the mouse is on, the kind of the entries of the menu a right click brings up, and what the one that looks into a pocket says.
 const POINTED: (&str, &str) = ("TargetInfo", "CharacterName");
 /// See [`POINTED`].
@@ -43,7 +44,9 @@ const NEAR: (f64, f64) = (5.0, 8.0);
 const BEHIND: (f64, f64, Duration) = (1.4, 0.7, Duration::from_secs(8));
 /// How long the window is given to come up, how long what is in it, how long one pick of the mouse, and how long the dice after the button.
 const GIVEN: (Duration, Duration, Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(5), Duration::from_millis(1200), Duration::from_secs(12));
-/// How many times a pocket is looked into for a thing before it is let be.
+/// How long after it was asked for the guidance is not asked for again.
+const GUIDED: Duration = Duration::from_secs(40);
+/// How many times a pocket is looked into for a thing before it is let be, where its step does not say.
 const TRIES: u32 = 3;
 
 /// The pocket being picked.
@@ -63,6 +66,8 @@ pub(crate) struct Pocket {
     pressed: Option<Instant>,
     /// how many times it was looked into
     tries: u32,
+    /// when the thief was last given the cleric's guidance
+    guided: Option<Instant>,
 }
 
 /// Has `thing` out of the pocket of `owner`, for the objective `o`: the next step of it. `who` leads the party there.
@@ -74,7 +79,8 @@ pub(crate) fn pick(player: &mut Player, who: &str, o: &Objective, owner: &'stati
     if player.story.pocket.after.as_ref().is_some_and(|(after, _)| *after != thing) {
         player.story.pocket = Pocket::default();
     }
-    if player.story.pocket.tries >= TRIES || !player.bridge.is("CanBePickpocketed", owner)? {
+    let most = if o.retries > 0 { o.retries } else { TRIES };
+    if player.story.pocket.tries >= most || !player.bridge.is("CanBePickpocketed", owner)? {
         log_info!(LOG, "{}: {thing} stays where it is ({} looks into the pocket): given up", o.name, player.story.pocket.tries);
         let thief = player.story.pocket.after.take().map(|(_, thief)| thief);
         player.story.pocket = Pocket::default();
@@ -111,9 +117,20 @@ pub(crate) fn pick(player: &mut Player, who: &str, o: &Objective, owner: &'stati
         player.bridge.use_spell(&thief, HIDE, &thief)?;
         return Ok(Step::Acted(format!("{}: {thief} hides", o.name)));
     }
+    // (The cleric's guidance on the thief: the game rolls for the pocket at once, with no window to add a bonus in.)
+    let members = party(player)?;
+    if let Some(guide) = guidance(player, &thief, &members)?.filter(|_| player.story.pocket.guided.is_none_or(|t| t.elapsed() > GUIDED)) {
+        log_info!(LOG, "{}: {guide} guides {thief}", o.name);
+        player.story.pocket.guided = Some(Instant::now());
+        player.bridge.use_spell(&guide, GUIDANCE.spell, &thief)?;
+        return Ok(Step::Acted(format!("{}: {guide} guides {thief}", o.name)));
+    }
+    if player.story.pocket.guided.is_some_and(|t| t.elapsed() < GIVEN.2) {
+        return Ok(Step::Waited(format!("{}: the guidance is cast", o.name)));
+    }
     let tries = player.story.pocket.tries + 1;
     log_info!(LOG, "{}: {thief} looks into the pocket of {owner}, {:.1} m off (look {tries})", o.name, player.bridge.distance(&thief, owner)?.unwrap_or(f64::NAN));
-    player.story.pocket = Pocket { after: Some((thing, thief.clone())), asked: Some(Instant::now()), tries, ..Pocket::default() };
+    player.story.pocket = Pocket { after: Some((thing, thief.clone())), asked: Some(Instant::now()), tries, guided: player.story.pocket.guided, ..Pocket::default() };
     // (A player has whoever they send into a pocket under control; the host is taken back once it is done: see [`Pocket::busy`].)
     player.bridge.control(&thief)?;
     std::thread::sleep(SHOWS.1);
@@ -164,11 +181,13 @@ fn feel_for(player: &Player, named: &str) -> Result<Option<[i64; 2]>, BridgeErro
     Ok(None)
 }
 
-/// The spots the mouse feels for somebody at, from the middle of the screen out.
+/// The spots the mouse feels for somebody at, from the middle of the screen out: every other one of each row and column first, which is close enough for whoever stands two steps off, and then
+/// those between them. (All of them in one round took up to 25 seconds, 2026-12-28.)
 fn rings() -> Vec<[f64; 2]> {
     let span = -FEELS.1..=FEELS.1;
     let mut spots: Vec<[f64; 2]> = span.clone().flat_map(|a| span.clone().map(move |b| [a as f64 * FEELS.0, b as f64 * FEELS.0])).collect();
-    spots.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+    let between = |s: &[f64; 2]| s.iter().any(|at| (at / FEELS.0).round() as i64 % 2 != 0);
+    spots.sort_by(|a, b| between(a).cmp(&between(b)).then(a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1]))));
     spots
 }
 
@@ -322,7 +341,8 @@ mod tests {
     fn the_mouse_feels_from_the_middle_out() {
         let spots = rings();
         assert_eq!((spots[0], spots.len()), ([0.0, 0.0], 225));
-        assert!(spots.windows(2).all(|two| two[0][0].hypot(two[0][1]) <= two[1][0].hypot(two[1][1]) + 1e-9));
+        let out = |spots: &[[f64; 2]]| spots.windows(2).all(|two| two[0][0].hypot(two[0][1]) <= two[1][0].hypot(two[1][1]) + 1e-9);
+        assert!(out(&spots[..49]) && out(&spots[49..]), "the wide rings first, then the spots between them");
     }
 
     #[test]

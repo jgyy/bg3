@@ -13,7 +13,7 @@ use super::super::quests::{DAMMON, HEART_NO, HEART_ONE, HEART_READY, HEART_TWO, 
 use super::*;
 
 /// Arabella, the snake-druid child, saved in the first act, who waits at the graveyard gates of Reithwin.
-const ARABELLA: &str = "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f";
+pub(in crate::play::story::walkthrough) const ARABELLA: &str = "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f";
 /// Set once she stands in the town.
 const ARABELLA_IN_TOWN: &str = "TWN_ArabellaPowers_State_MovedToTown_9f385b21-1522-42c8-aa00-64dad6a46237";
 /// Set once she was sent to the camp.
@@ -23,7 +23,7 @@ const ARABELLA_LEFT: &str = "TWN_ArabellaPowers_State_StayedAtTown_58722b05-d7d2
 /// Set once her parents' bodies were found.
 const PARENTS_FOUND: &str = "TWN_ArabellasPowers_State_ParentsFoundDead_e3077a60-12dd-fe83-bc56-f646091d4029";
 /// Set once she was told of it, in the camp.
-const PARENTS_TOLD: &str = "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c";
+pub(in crate::play::story::walkthrough) const PARENTS_TOLD: &str = "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c";
 /// Her mother, who lies on the corpse tender's bed in the House of Healing's reception (a body the first search of which tells her: both bodies set the same flag).
 const ARABELLAS_MOTHER: &str = "S_DEN_ParentB_397467d4-1631-447b-a505-d44275dca78e";
 
@@ -165,10 +165,9 @@ macro_rules! staff {
 const MASONRY_IRON: &str = "S_ORI_InfernalMetal_aecd08cb-1350-4358-b458-d46d4c7be792";
 /// The infernal plate in the lair of the orthon (its loot: `Act2_SHA_OrthonLair.txt`).
 pub(super) const ORTHON_PLATE: &str = "S_SHA_InfernalPlate_03f5f86a-1560-4121-9543-c3d1c87e5495";
-/// Set on every player while one of them (or the camp's chest) holds infernal iron.
-const HAS_IRON: &str = "GLO_ForgingOfTheHeart_State_HasInfernalMetal_A_0fb4e5c9-f164-4804-88fe-69fc4e88fec1";
-/// The party holds infernal iron.
-const HAVE_IRON: Done = Done::Either(&Done::Held(MASONRY_IRON), &Done::Either(&Done::Held(ORTHON_PLATE), &Done::Flag(HAS_IRON)));
+/// The party holds infernal iron, whichever piece of it. (Told by the story's flag of it, which the bot holds for set for good once it was, the masonry's iron was left lying and Dammon talked
+/// to six times over with nothing in hand, his piece of the first act spent, 2026-12-27.)
+const HAVE_IRON: Done = Done::Held("~LOOT_Ketheric_Infernal_Plate_A");
 
 /// The lever of the colony's pods (the "Release" of Zevlor's, the "Purge" of everyone's death).
 const PODS_LEVER: &str = "S_COL_TadpolingCentre_Lever_Pods_91cb4e30-4490-41a3-b347-987d43ee8e53";
@@ -311,12 +310,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&WARDED),
-        ..plain(
-            "take the infernal iron at the ruined Masonry",
-            "SCL_Main_A",
-            Goal::Take(MASONRY_IRON),
-            Done::Either(&Done::Held(MASONRY_IRON), &Done::Either(&Done::Flag(HEART_TWO), &Done::Flag(HAS_IRON))),
-        )
+        ..plain("take the infernal iron at the ruined Masonry", "SCL_Main_A", Goal::Take(MASONRY_IRON), Done::Either(&Done::Held(MASONRY_IRON), &Done::Flag(HEART_TWO)))
     },
     // The battlefield: Rolan out there (a long rest, or leaving after he was found, kills him): the shadows around him struck down with him kept, then sent home.
     Objective {

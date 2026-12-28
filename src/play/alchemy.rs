@@ -1,5 +1,5 @@
 //! Alchemy, through the game's own Alchemy panel as a player brews: now and then, out of fights and talks, where the host's
-//! pouch holds enough of an ingredient for an extract ([`EXTRACTS`]), the panel is opened (its key), every ingredient the party carries is turned into extracts ("Extract All Ingredients"), and every
+//! pouch holds enough ingredients for a few extracts ([`WORTH_OPENING`]), the panel is opened (its key), every ingredient the party carries is turned into extracts ("Extract All Ingredients"), and every
 //! recipe the party knows is brewed for as long as the extracts last, the healing potions first, then the potions,
 //! elixirs, grenades and coatings in the panel's order (each recipe picked in its list, then "Craft Item" pressed until
 //! it can make no more). The panel fills a recipe's other extract itself ("Any Suspension"), and what is brewed goes to
@@ -28,6 +28,8 @@ const EVERY: Duration = Duration::from_secs(15 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(3 * 60);
 /// How many of one ingredient the game makes an extract of.
 const EXTRACTS: i64 = 3;
+/// How many extracts there are to be made for the panel to be opened: brewing stands the party for eight seconds, whether one potion comes of it or six.
+const WORTH_OPENING: i64 = 3;
 /// What the name of the pouch the ingredients go into holds, and what the stat names of the extracts in it start with.
 const POUCH: (&str, &str) = ("AlchemyPouch", "ALCH_Extract");
 /// The key that opens and closes the Alchemy panel (the game's `UIToggleAlchemy`).
@@ -80,6 +82,11 @@ pub struct Alchemy {
     done: Vec<String>,
     /// whether the ingredients were extracted in this opening
     extracted: bool,
+    /// how many extracts the pouch was counted to make as the panel was opened
+    makes: i64,
+    /// how many it was counted to make when the panel then made none (two plants of one name are not always one ingredient to it: a poppy and two stalks of
+    /// mergrass opened it time after time, 2026-12-28)
+    vain: i64,
     /// whether the list was filtered to what can be brewed in this opening
     filtered: bool,
     /// the groups opened in this opening
@@ -88,18 +95,18 @@ pub struct Alchemy {
     brewed: u32,
 }
 
-/// Whether of the things in a pouch (each by its stat name, with how many) one is an ingredient there are [`EXTRACTS`] of.
-fn enough(things: &[(String, i64)]) -> bool {
+/// How many extracts can be made of the things in a pouch (each by its stat name, with how many), of [`EXTRACTS`] of one ingredient each.
+fn extracts(things: &[(String, i64)]) -> i64 {
     let mut held: BTreeMap<&str, i64> = BTreeMap::new();
     for (stat, count) in things.iter().filter(|(stat, _)| !stat.is_empty() && !stat.starts_with(POUCH.1)) {
         *held.entry(stat).or_default() += count;
     }
-    held.values().any(|count| *count >= EXTRACTS)
+    held.values().map(|count| count / EXTRACTS).sum()
 }
 
-/// Whether the host's pouch holds enough of an ingredient for an extract. (The panel opened at every start of the bot and every
+/// How many extracts what the host's pouch holds would make. (The panel opened at every start of the bot and every
 /// quarter of an hour brewed nothing ninety-seven times of a hundred and fourteen.)
-fn to_brew(player: &Player, host: &str) -> Result<bool, BridgeError> {
+fn to_brew(player: &Player, host: &str) -> Result<i64, BridgeError> {
     let mut things = Vec::new();
     for pouch in player.bridge.inventory(host)?.iter().filter(|item| item.contains(POUCH.0)) {
         let held = player.bridge.inventory(pouch)?;
@@ -111,7 +118,7 @@ fn to_brew(player: &Player, host: &str) -> Result<bool, BridgeError> {
             things.push((stat, count));
         }
     }
-    Ok(enough(&things))
+    Ok(extracts(&things))
 }
 
 /// The step of the alchemy, if one is under way or due; None otherwise.
@@ -134,11 +141,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return Ok(None);
             }
             player.alchemy.looked = Some(Instant::now());
-            if !to_brew(player, &host)? {
+            let (makes, vain) = (to_brew(player, &host)?, player.alchemy.vain);
+            if makes - vain < WORTH_OPENING {
                 return Ok(None);
             }
             log_info!(LOG, "opening the Alchemy panel to brew");
-            player.alchemy = Alchemy { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), ..Alchemy::default() };
+            player.alchemy = Alchemy { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), makes, vain, ..Alchemy::default() };
             player.bridge.input(&json!([{ "key": KEY }]))?;
             Ok(Some(Step::Acted("opened the Alchemy panel".into())))
         }
@@ -195,10 +203,12 @@ fn brew(player: &mut Player, panel: &Node) -> Result<Option<Step>, BridgeError> 
             let count = extract.texts().iter().find_map(|t| counted(t)).unwrap_or(0);
             if count > 0 {
                 log_info!(LOG, "extracting all {count} ingredients");
+                player.alchemy.vain = 0;
                 click(player, extract.id)?;
                 return Ok(Some(Step::Acted("extracted the ingredients".into())));
             }
         }
+        player.alchemy.vain = player.alchemy.makes;
     }
     // (Only what can be brewed now is listed: the panel's own filter, ticked as a player ticks it.)
     if !player.alchemy.filtered {
@@ -284,11 +294,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_panel_is_opened_for_three_of_an_ingredient() {
+    fn an_extract_is_made_of_three_of_an_ingredient() {
         let things = |list: &[(&str, i64)]| list.iter().map(|(stat, count)| (stat.to_string(), *count)).collect::<Vec<_>>();
-        assert!(!enough(&things(&[("CONS_Herbs_Balsam", 2), ("ALCH_Ingredient_Part_WorgFang", 1)])), "what was left over of the last brewing");
-        assert!(enough(&things(&[("CONS_Herbs_Balsam", 2), ("CONS_Herbs_Balsam", 1)])), "in two stacks");
-        assert!(!enough(&things(&[("ALCH_Extract_SwarmingToadstool", 4), ("", 9)])), "extracts are brewed from as they are made");
+        assert_eq!(extracts(&things(&[("CONS_Herbs_Balsam", 2), ("ALCH_Ingredient_Part_WorgFang", 1)])), 0, "what was left over of the last brewing");
+        assert_eq!(extracts(&things(&[("CONS_Herbs_Balsam", 2), ("CONS_Herbs_Balsam", 1), ("CONS_Herbs_Mergrass", 7)])), 3, "in two stacks");
+        assert_eq!(extracts(&things(&[("ALCH_Extract_SwarmingToadstool", 4), ("", 9)])), 0, "extracts are brewed from as they are made");
     }
 
     #[test]

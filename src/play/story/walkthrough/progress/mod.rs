@@ -344,13 +344,16 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
 /// What the names of Withers' hirelings hold, and of Minthara, who comes out of Moonrise's prison a level short of the party.
 pub(crate) const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
 
-/// Whether every member of the party is at least level `n`, but for a hireling, who is there for an errand. (Withers' bard, three levels short, had the party
-/// of the twelfth level grow to the eleventh again, 2026-12-22. And with Minthara, of the sixth, among them no step of the prison held any more: the party left its
-/// captives and guards for the towers' hall, 2026-12-23.)
+/// Whether `member` walks with the party for a while only: one of [`GUESTS`], or somebody of the story's own who follows it.
+fn guest(member: &str) -> bool {
+    GUESTS.iter().any(|g| member.contains(g)) || member.starts_with("S_") && !member.contains("_Player_") && !member.contains("_GLO_Halsin_")
+}
+
+/// Whether every member of the party is at least level `n`, but for a guest. (Withers' bard had the party of the twelfth level grow to the eleventh again,
+/// 2026-12-22; with Minthara, of the sixth, no step of the prison held any more, 2026-12-23; and with Toobin the hunt for level 11 began anew, 2026-12-28.)
 pub(crate) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
     let party = crate::play::story::party(player)?;
-    let guest = |m: &String| GUESTS.iter().any(|guest| m.contains(guest)) || crate::play::story::roster::fetched_for_a_step(player, m);
-    let members: Vec<String> = party.into_iter().filter(|m| !guest(m)).collect();
+    let members: Vec<String> = party.into_iter().filter(|m| !guest(m) && !crate::play::story::roster::fetched_for_a_step(player, m)).collect();
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
     if asks.is_empty() {
         return Ok(false);
@@ -425,7 +428,7 @@ pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
     // (Four hundred places of a guide were left of the city the party had explored once, three hours of them, when all it looked in again
     // for was the cellars it could not get into before: 2026-12-16.)
     let explored = match level {
-        "CTY_Main_A" => player.story.given_up.contains_key("explore the Lower City"),
+        "CTY_Main_A" => ["explore the Lower City", "walk what is left of the Lower City"].iter().any(|name| player.story.given_up.contains_key(*name)),
         "BGO_Main_A" => player.story.given_up.contains_key("explore Rivington"),
         "SCL_Main_A" => player.story.explore.visits.before.contains_key(gate::CLOSES[0].0),
         _ => false,
@@ -559,6 +562,7 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
     player.story.given_up.retain(|name, (_, at)| *at <= made || journeys.contains(name) || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
     player.story.fruitless.retain(|_, first| *first <= made + LONG_BEFORE);
     super::gone::rewind(player, made);
+    super::undone::trip::rewound(player);
     log_info!(LOG, "{} objectives given up since that save was made are taken up again", before - player.story.given_up.len());
     player.story.explore.visits.rewind(made);
 }
@@ -649,6 +653,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         return Ok(Some((step, host)));
     }
     super::questing::hunts_again(player, &host, &level)?;
+    crate::play::story::waypoint::come_to(player, &host)?;
     let mut held_at: Option<&'static str> = None;
     let enough = super::urge::enough(player, &level)?;
     // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
@@ -700,7 +705,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 && !(super::act1::nearest::gathers(player, o) && super::gone::leads_in(&o.done))
                 && o.name != act2::OUT_OF_THE_COLONY
                 && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
-            if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            if !past && !super::gone::comes_through(player, &level, o) && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
                 if let Some(cur) = super::gone::held_back(player, &host, &level, i, o)? {
                     return Ok(Some((cur, host)));
                 }

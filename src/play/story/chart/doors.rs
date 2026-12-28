@@ -28,13 +28,16 @@ const MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_00";
 /// is walled off from the meenlocks' lair): no hand opens them, a blow does.
 const MEMBRANE: [&str; 2] = ["Membrane", "BreakableWall"];
 /// What the names of the story's crumbling walls hold.
-pub(super) const CRUMBLING: &str = "CrackedWall";
+pub(super) const CRUMBLING: [&str; 2] = ["CrackedWall", "Wall_Breakable"];
 /// How many shots a wall built to be broken is given (one of twenty-two hit points took four a shot).
 const WALL_SHOTS: u32 = 10;
 /// How many times a door is tried before it counts as one that stays shut.
 const DOOR_TRIES: u32 = 3;
 /// How often the level's doors are asked how they stand, for the ways to go round those that stay shut.
 const SURVEY: Duration = Duration::from_secs(20);
+/// How often they are asked while the way walked ends short of its target. (Mirie's leave unlocks the door of the House of Grief's Mapping Room: asked about a moment
+/// before, it stood shut to the ways for twenty seconds more, the party paced before it, travelled out by the map and walked back, a minute in all, 2026-12-28.)
+const SHORT_SURVEY: Duration = Duration::from_secs(4);
 /// How long what was found of a locked door's being opened unseen is taken to hold.
 const WATCHED_FOR: Duration = Duration::from_secs(900);
 /// How much of one step the judging of locked doors may take: all of them at once stood the party for eleven seconds.
@@ -163,7 +166,8 @@ fn burns_for(door: &str, target: &str) -> bool {
 /// planned through them cost the party walks of a hundred metres and more to a shut door and back again.
 pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     broken_through(player);
-    if player.travel.chart.survey.due.is_some_and(|due| Instant::now() < due) {
+    let falls_short = player.travel.chart.way.as_ref().is_some_and(|way| way.short > FALLS_SHORT);
+    if player.travel.chart.survey.due.is_some_and(|due| Instant::now() + if falls_short { SURVEY - SHORT_SURVEY } else { Duration::ZERO } < due) {
         return Ok(());
     }
     player.travel.chart.survey.due = Some(Instant::now() + SURVEY);
@@ -724,7 +728,7 @@ const SLIDES: [(&str, &str); 5] = [
 /// How near the spot it slides to such a door stands once it has, in metres.
 const SLID_TO: f64 = 0.5;
 
-/// Takes out of `doors` what is made as a lever or a button and only called a door. (The lever beside the Undercity's blood door goes by
+/// Takes out of `doors` what is made as a lever, a button or a note and only called a door. (The lever beside the Undercity's blood door goes by
 /// the name of a second door: pulled three times over to open it, it shut the one that stood open and opened it again.)
 fn leave_levers(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeError> {
     let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "GetTemplate", "args": [d, null] })).collect();
@@ -734,7 +738,7 @@ fn leave_levers(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeEr
     let answers = player.bridge.batch(&asks)?;
     let mut made = answers.iter().map(|a| a.pointer("/args/1").and_then(Value::as_str));
     doors.retain(|door| {
-        let lever = made.next().flatten().filter(|made| is_made_a_lever(made));
+        let lever = made.next().flatten().filter(|made| is_made_no_door(made));
         if let Some(made) = lever {
             log_info!(LOG, "{door} is no door but a {made}");
         }
@@ -743,10 +747,10 @@ fn leave_levers(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeEr
     Ok(())
 }
 
-/// Whether what is made from the template `made` is a lever or a button.
-fn is_made_a_lever(made: &str) -> bool {
+/// Whether what is made from the template `made` is no door, whatever it is called: a lever or a button, or a thing to be carried (a note pinned on a door).
+fn is_made_no_door(made: &str) -> bool {
     let made = made.to_ascii_lowercase();
-    ["lever", "button"].iter().any(|word| made.contains(word))
+    ["lever", "button"].iter().any(|word| made.contains(word)) || ["book_", "loot_", "cons_", "obj_", "key_"].iter().any(|kind| made.starts_with(kind))
 }
 
 /// Takes out of `doors` those that stand slid aside already as the level is first looked at: no doors any more. (Told by where it
@@ -881,8 +885,9 @@ pub(super) fn shut_bars(player: &Player, grid: &Grid) -> Vec<barrier::Line> {
         .collect()
 }
 
-/// What works a door, or is only named for one, wherever the name has the word.
-const WORKS_ONE: [&str; 5] = ["button", "lever", "mechanism", "book_", "key"];
+/// What works a door, or is only named for one, wherever the name has the word. (The note pinned on the Foundry's control centre's was taken for a shut door in the way out: read
+/// again and again, and the party stood before it, 2026-12-28.)
+const WORKS_ONE: [&str; 6] = ["button", "lever", "mechanism", "book_", "key", "noteon"];
 
 /// What stands by a door and is named for it, the word coming after the door's.
 const STANDS_BY_ONE: [&str; 8] = ["blackboard", "sign", "guard", "note", "plaque", "painting", "helper", "trigger"];
@@ -946,6 +951,7 @@ mod tests {
         for other in [
             "S_WYR_DanthelonDancingAxeDoorBlackboard",
             "S_LOW_AtelierDoorNote",
+            "S_LOW_NoteOnDoorToControl",
             "S_LOW_FoundryGate_WarningPlaque01",
             "S_LOW_BaldursGateEmptyStallSign",
             "S_MOO_DoorButton",
@@ -959,8 +965,9 @@ mod tests {
 
     #[test]
     fn a_lever_called_a_door_is_told_by_what_it_is_made_from() {
-        assert!(is_made_a_lever("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe"));
-        assert!(!is_made_a_lever("DOOR_Double_Small_Dungeon_Abbey_A_5d6f9c0e-84b8-49f5-ae01-66a6716715fe"));
+        assert!(is_made_no_door("BOOK_GEN_Paper_Letter_C_4d69834f-af2a-4197-9454-789049667b23"), "a note pinned on one");
+        assert!(is_made_no_door("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe"));
+        assert!(!is_made_no_door("DOOR_Double_Small_Dungeon_Abbey_A_5d6f9c0e-84b8-49f5-ae01-66a6716715fe"));
     }
 
     #[test]

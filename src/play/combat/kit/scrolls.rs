@@ -168,6 +168,8 @@ const PRECIOUS: [&str; 5] = ["Projectile_ChainLightning", "Target_HoldMonster", 
 const PRECIOUS_WORTH: i64 = 80;
 /// Half a cone's angle, in radians (the game's cones are sixty degrees wide).
 const HALF_CONE: f64 = std::f64::consts::FRAC_PI_6;
+/// The spell that leaps on from the one it is read at, and how far at most, in metres (with some to spare).
+const LEAPING: (&str, f64) = ("Projectile_ChainLightning", 20.0);
 /// How far outside a cone, a line or a splash one of the party stands at least for it to be read, in metres.
 const CLEAR: f64 = 1.5;
 /// How far above or below its reader a cone or a line still strikes, in metres.
@@ -195,7 +197,9 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
             continue;
         }
         let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
-        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
+        // (One that leaps is read at nobody near enough to whom the party spares for it to leap to them.)
+        let clear = |e: &Foe| scroll.spell != LEAPING.0 || !player.combat.spared.iter().any(|at| flat_distance(*at, e.at) <= LEAPING.1);
+        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && clear(e) && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
         let enemy = match scroll.shape {
             Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, free.then_some(1))?,
             Shape::One => single(scroll, &fit, focus, &[], free),

@@ -85,7 +85,9 @@ pub(crate) fn to_follow(player: &Player, member: &str) -> bool {
 /// a while aside); once nobody has, or the time for it is over, the gap is forgotten.
 pub(super) fn yet_to_cross(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let Some(gap) = player.travel.across else { return Ok(false) };
-    if gap.since.elapsed() < ACROSS_FOR {
+    // (Gone back over it itself, for one who did not come, the host has nobody beyond it: three who stood by it were called to it for ten seconds more, 2026-12-28.)
+    let returned = player.bridge.position(host)?.is_some_and(|p| gap.beyond(p));
+    if gap.since.elapsed() < ACROSS_FOR && !returned {
         for member in party(player)? {
             if same(&member, host) || left_behind(player, &member) || player.bridge.hitpoints(&member)? == Some(0) || player.bridge.is("IsInCombat", &member)? {
                 continue;
@@ -102,7 +104,11 @@ pub(super) fn yet_to_cross(player: &mut Player, host: &str) -> Result<bool, Brid
 /// Whether the host stands for the others' sake now, by a door, past a gap they have yet to jump, or till they have come up to it: waits that end by themselves, and no order that moves
 /// nobody. (Three followed down the Arcane Tower one by one in 16 s: the bloom they had come 250 m for was given up in the fifteenth, with the last in the air, 2026-12-25.)
 pub(crate) fn waits_for_others(player: &Player) -> bool {
-    player.travel.chart.waits_for_party() || player.travel.across.is_some_and(|gap| gap.since.elapsed() < ACROSS_FOR) || player.story.gather_since.is_some_and(|t| t.elapsed() < GATHER_PATIENCE)
+    // (Nor on the way back for one who could not come: the hag, beaten, was given up in the second the host set out for Astarion, 2026-12-28.)
+    player.travel.chart.waits_for_party()
+        || player.travel.fetch.is_some()
+        || player.travel.across.is_some_and(|gap| gap.since.elapsed() < ACROSS_FOR)
+        || player.story.gather_since.is_some_and(|t| t.elapsed() < GATHER_PATIENCE)
 }
 
 /// How near the lip those wait whose turn at it has not come, in metres (from farther off they walk up meanwhile).
@@ -254,6 +260,14 @@ pub(crate) fn clear_the_landing(player: &mut Player, who: &str, landing: Pos) ->
     Ok(())
 }
 
+/// Where whoever else is about `who` stands, within `radius` metres of it: the summoned and the bystanders too, whom the party's list does not have. (The raven and the devourer shared the ledge
+/// over the hag's chasm with three of the party, and Astarion was told of five spots there, one after the other, each refused, 2026-12-28.)
+pub(crate) fn others_about(player: &Player, who: &str, radius: f64) -> Result<Vec<Pos>, BridgeError> {
+    let around = player.bridge.characters_around(who, radius)?;
+    let others: Vec<&str> = around.iter().map(String::as_str).filter(|other| !same(other, who)).collect();
+    Ok(player.bridge.positions(&others)?.into_iter().flatten().collect())
+}
+
 /// The spots about `landing` for the host to step aside to, away from the `lip` it jumped from first: three metres and more off, for another to land there, and two where the ground is no wider.
 fn spots_aside(landing: Pos, lip: Pos) -> Vec<Pos> {
     let away = (landing[2] - lip[2]).atan2(landing[0] - lip[0]);
@@ -291,13 +305,20 @@ const WARY: (f64, f64) = (32.0, 7.0);
 /// How often living enemies about the host are looked for, and whether anybody trails with some about (at four times the game's pace a walk covers four metres in such a while).
 const WARY_LOOKS: (Duration, Duration) = (Duration::from_millis(900), Duration::from_millis(250));
 
-/// Whether living enemies stand within [`WARY`] of `host`, looked for now and then.
+/// Whether living enemies stand within [`WARY`] of `host`, looked for now and then. (Not those who lie knocked out: beaten and out cold, Auntie Ethel had the host wait half a minute for two
+/// who stood across her chasm, "before the fight", and then leave her by the map, 2026-12-28.)
 fn foes_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     if let Some((_, near)) = player.travel.foes_near.filter(|(at, _)| at.elapsed() < WARY_LOOKS.0) {
         return Ok(near);
     }
     let around = player.bridge.characters_around(host, WARY.0)?;
-    let near = player.bridge.survey(host, &around)?.iter().any(|c| c.enemy && !c.dead && c.hp > 0);
+    let mut near = false;
+    for foe in player.bridge.survey(host, &around)?.iter().filter(|c| c.enemy && !c.dead && c.hp > 0) {
+        if !player.bridge.has_status(&foe.name, "KNOCKED_OUT")? {
+            near = true;
+            break;
+        }
+    }
     player.travel.foes_near = Some((Instant::now(), near));
     Ok(near)
 }
@@ -677,6 +698,17 @@ fn walled_off(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
     Ok(None)
 }
 
+/// Whether all the others have gone through the passage the step `o` leads by, and the host alone stands before it still: it goes after them. (The portal to the House of Hope took three
+/// of the four, and the host called them out of the Hells again for a minute, 2026-12-28.)
+pub(in crate::play::story) fn gone_ahead(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    let Goal::Use(passage) = o.goal else { return Ok(false) };
+    if !o.passage || player.travel.solo || player.bridge.distance(host, passage)?.is_none_or(|d| d > PASSAGE_OFF / 10.0) {
+        return Ok(false);
+    }
+    let others = super::super::party(player)?.len().saturating_sub(1);
+    Ok(others > 0 && strays(player, host, PASSAGE_OFF, true)?.len() == others)
+}
+
 /// Keeps the party together: where one lags or has been left behind the host waits for it, calls it or goes back for
 /// it ([`regroup`]); None when everybody is with it.
 pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
@@ -687,7 +719,7 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     }
     // (Nor before a journey by the map that ends with everybody by its waypoint: it sets them down together itself. With Lae'zel over the lava at the Ancient Forge the others went by the map to
     // Grymforge first, to be gathered, and from there to her, 2026-12-25.)
-    if matches!((o.goal, o.done), (Goal::Travel(_), Done::Either(&Done::AllNear(..), _))) {
+    if matches!((o.goal, o.done), (Goal::Travel(_), Done::Either(&Done::AllNear(..), _))) || gone_ahead(player, host, o)? {
         return Ok(None);
     }
     // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on. By the forge its own step calls them.)
@@ -698,7 +730,7 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     // by its own order, waited four minutes for three who stood beyond the morgue's gas vent, five metres from it: a trap
     // near by is made safe first, as a player does who sees the others stop at it.)
     if !player.state.in_combat() && !player.state.in_dialog() {
-        if let Some(step) = loot::traps::disarm(player, host, loot::traps::WAITED_AT)? {
+        if let Some(step) = loot::traps::disarm(player, host, loot::traps::waited_at(player.story.lead))? {
             return Ok(Some(step));
         }
     }

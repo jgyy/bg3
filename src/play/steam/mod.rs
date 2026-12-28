@@ -233,6 +233,12 @@ impl Achievements {
         self.had.contains(&name.to_lowercase())
     }
 
+    /// Whether the account was seen to have it, however it stands with the campaign's own deeds: nothing is staked on it then (Ansur was left be at 16% of his life to have him take wing for one
+    /// had long since, and he struck the four, 0 of 16 spell slots left, down to a quarter of theirs, 2026-12-28).
+    pub(crate) fn on_the_account(&self, name: &str) -> bool {
+        self.had.contains(&name.to_lowercase())
+    }
+
     /// Whether the achievement of this English name ("Fetch Quest", case ignored) is had already: by the campaign itself where it earns them anew, else by the account.
     pub(crate) fn had(&mut self, name: &str) -> bool {
         if !self.anew {

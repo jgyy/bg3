@@ -318,6 +318,15 @@ fn cloud_about(player: &Player, who: &str) -> Result<String, BridgeError> {
 
 /// What the names of the statues in the passage under the grove begin with (they hurl flames at whoever is in their sight, till their runes are used).
 const STATUES: &str = "S_DEN_TunnelTurret_";
+/// What the names of those begin with whose blows are borne on the way: the statues ([`STATUES`]), and what haunts the corridors of Lady Jannath's estate, which throws its furniture and claps its
+/// thunder at whoever goes by, before Oskar is quelled and after. (Some twenty points a member each time: the party turned back from it, came again and turned back, until it gave up the
+/// atelier's door, 2026-12-28: "looping at the estate fix it", the user.)
+const BORNE: [&str; 4] = [STATUES, "S_LOW_OskarsBeloved_", "S_LOW_Poltergeist_", "S_LOW_HauntFallingObject_"];
+
+/// Whether all of those who struck, `by`, are such as are borne on the way ([`BORNE`]).
+fn borne(by: &std::collections::BTreeSet<String>) -> bool {
+    !by.is_empty() && by.iter().all(|by| BORNE.iter().any(|name| by.starts_with(name)))
+}
 
 /// The share of its life under which the host goes through no ground that hurts, and from which it goes into it again.
 const BRAVE: (f64, f64) = (0.45, 0.7);
@@ -603,8 +612,7 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // (The passage's statues under the grove are switched off at their runes, by the objectives that go for them: the party stood their flames to
     // the rune, not fled them, nor kept clear of the places they struck, which left no way to the rune or to the captive, and fast travelled
     // away from them, 2026-12-18.)
-    let statues = player.state.hurt_by();
-    if !statues.is_empty() && statues.iter().all(|by| by.starts_with(STATUES)) {
+    if borne(&player.state.hurt_by()) {
         player.state.forget_hurts();
         return Ok(None);
     }
@@ -683,6 +691,14 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_haunted_corridor_is_gone_through_and_a_trap_among_it_is_not() {
+        let by = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
+        let thunder = "S_LOW_OskarsBeloved_Thunderwave_005_Caster_11c871b7-59bf-4ae7-aa17-4b7a2ad20102";
+        assert!(borne(&by(&[thunder, "S_DEN_TunnelTurret_001"])));
+        assert!(!borne(&by(&[thunder, "S_LOW_FloorTrap_001"])) && !borne(&by(&[])));
+    }
 
     #[test]
     fn a_cloud_that_held_the_party_up_is_gone_through_but_never_flames() {

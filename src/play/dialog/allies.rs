@@ -24,6 +24,39 @@ pub(super) const SCENES: &[Scene] = &[
     // `END_GatherYourAllies_Event_KuotoaPromisedENDSupport`, and the kuo-toa stand by the party in the last battle. Every other commandment
     // is harmless and gains nothing; the sacrifices of the old rites are never chosen, see `scenes::SCENES`.)
     ("UND_KuoToaGod_HighPriest", &["go out and build me an army"], &["sacrifice"]),
+    // (Gale's night under the stars, the Annals of Karsus read: every kiss after "whatever you need of me" and every yes to his godhood is a push towards the crown
+    // (`ORI_Gale_Event_PushTowardsCrown`), and he is the harder to talk out of it at the end; three were given by the first answers of the list, 2026-12-28. Loved as he is, he is pushed away
+    // from it, and the night ends no worse for it.)
+    (
+        "CAMP_Gale_CRD_ROM_BeMyGod",
+        &[
+            "you should forget it",
+            "close your eyes",
+            "you're still determined to do this",
+            "i don't need the stars, gale",
+            "are you saying you want to ascend",
+            "for the man that you are",
+            "stop his protests with a kiss",
+            "perhaps you're overreaching",
+            "this is best forgotten",
+            "plenty, in time",
+            "already everything i need you to be",
+            "you will match karsus' folly",
+            "to me than magic, gale",
+        ],
+        &[
+            "whatever you need of me",
+            "kiss him",
+            "answer him with a kiss",
+            "say nothing",
+            "make us a new world",
+            "the crown must be ours",
+            "then i will believe too",
+            "voiced my support",
+            "no matter what you want",
+            "always have, always will",
+        ],
+    ),
     // (The Foundry once the Steel Watch is down (LOW_SteelWatchFoundry_Outcome): Wulbren wants the Gondians dead. "I won't let you hurt the
     // Gondians.", "Toobin has suffered enough" and every Intimidation to make him walk away fail into his fight and his death, and
     // "Wulbren makes a good point", "Sorry, Toobin" and "You owe me" side with him, and Zanner Toobin and the Gondians die. Barcus talked into

@@ -61,6 +61,12 @@ const STEP_PACE: Duration = Duration::from_millis(5);
 const SAVE_TIME: Duration = Duration::from_secs(8);
 /// How long a step may take before the log tells what it asked of the game.
 const SLOW_STEP: Duration = Duration::from_millis(400);
+/// How long the game's story waits for the bot's next question once it has answered one, and for how long at most at a time, in microseconds. (At a millisecond and a half the bot's next came too late
+/// more often than not, and waited for the frame to go by: nine and a half milliseconds a question, hundreds of them in a step that chooses where to go. At these six, and as many frames a second,
+/// 2026-12-28.)
+const LINGER: (u32, u32) = (4_000, 14_000);
+/// How long a step must take to be told of in the log at all times: the party stands meanwhile.
+const STANDING_STEP: Duration = Duration::from_millis(1200);
 /// How often Steam is looked at while the game runs.
 const STEAM_EVERY: Duration = Duration::from_secs(20);
 /// How long before the game was found gone the system's report of its crash may have been written.
@@ -481,7 +487,11 @@ impl Supervisor {
         if self.speed_now == Some(speed) {
             return;
         }
-        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed, "frames": most_frames(speed, self.meter.probing()) })) {
+        match self
+            .player
+            .bridge
+            .configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed, "frames": most_frames(speed, self.meter.probing()), "linger_us": LINGER.0, "linger_most_us": LINGER.1 }))
+        {
             Ok(()) => {
                 match self.speed_now {
                     None => log_info!(LOG, "the game runs at up to {}x as its frame rate allows (cutscenes and conversations at 1x)", self.opts.launcher.speed),
@@ -807,7 +817,12 @@ impl Supervisor {
                 let asked: Vec<String> = tally.iter().take(24).map(|(what, n)| format!("{what} x{n}")).collect();
                 let spent: Vec<String> = spent.iter().map(|(what, n, time)| format!("{what} x{n} {} ms", time.as_millis())).collect();
                 let slow: Vec<String> = slow.iter().map(|(what, time)| format!("{what} {} ms", time.as_millis())).collect();
-                log_debug!(LOG, "a step of {} ms: {} questions ({}); in the requests: {}; the slow batches: {}", took.as_millis(), questions, asked.join(", "), spent.join(", "), slow.join(", "));
+                let told = format!("a step of {} ms: {} questions ({}); in the requests: {}; the slow batches: {}", took.as_millis(), questions, asked.join(", "), spent.join(", "), slow.join(", "));
+                if took >= STANDING_STEP {
+                    log_info!(LOG, "{told}");
+                } else {
+                    log_debug!(LOG, "{told}");
+                }
             }
             if let Some(sum_up) = self.cadence.note(took, questions, story) {
                 log_info!(LOG, "cadence: {sum_up}");

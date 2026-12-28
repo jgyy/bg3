@@ -69,9 +69,10 @@ pub(crate) const RESCUE: &[Objective] = &[
             Done::Either(&Done::Dead(BAELEN), &Done::Either(&Done::Step("UND_MushroomHunter", "TalkedToBaelen"), &IN_THE_VILLAGE)),
         )
     },
+    // (Told once he is home with her: at the myconids' before him, she had her husband "out there" still, and the talk was had for nothing, 2026-12-27.)
     Objective {
         optional: true,
-        needs: Some(&SAVED),
+        needs: Some(&IN_THE_VILLAGE),
         prefer: &["i freed baelen", "useless old man", "freed", "he should be back"],
         avoid: &["attack", "died", "dead"],
         ..plain("tell Derryth that Baelen is free", "WLD_Main_A", Goal::Talk(DERRYTH), Done::Either(&Done::Step("UND_MushroomHunter", "ReportedToDerryth_BaelenIsAlive"), &Done::Dead(DERRYTH)))
@@ -90,6 +91,14 @@ const AGAIN: [&str; 7] = [
     "read the Necromancy of Thay with the dark amethyst",
     "read the Necromancy of Thay to its last page",
 ];
+
+/// A save was loaded: Baelen's rescue is taken up again, whatever came of it in the game left behind (he stands there alive once more, and it stayed given up all the same, 2026-12-27).
+pub(crate) fn rewound(player: &mut Player) {
+    for o in RESCUE {
+        player.story.given_up.remove(o.name);
+        player.story.fruitless.remove(o.name);
+    }
+}
 
 /// The journey is set out on: what it is made for is taken up again.
 pub(crate) fn taken_up(player: &mut Player, o: &Objective) {

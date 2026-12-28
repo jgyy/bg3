@@ -4,7 +4,7 @@
 use super::*;
 
 /// The goblin camp's leaders: the priestess Gut, the war chief Dror Ragzlin, the drow Minthara.
-const GOBLIN_LEADERS: [&str; 3] =
+pub(super) const GOBLIN_LEADERS: [&str; 3] =
     ["S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9", "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"];
 /// The door of the goblins' temple in their camp's yard, and the door inside that leads back out.
 pub(in crate::play::story::walkthrough) const TEMPLE_DOORS: (&str, &str) =
@@ -96,6 +96,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
             Done::Either(&Done::GivenUp("buy from the grove's traders before the goblin camp"), &Done::Flag(LEADERS_DEAD)),
         )
     },
+    super::captive::FREED[0],
+    super::captive::FREED[1],
+    super::captive::FREED[2],
+    super::captive::FREED[3],
+    super::captive::FREED[4],
+    super::captive::FREED[5],
     // (Grat sells in the yard only while the camp is at peace: scrolls to raise the dead, potions, food.)
     Objective {
         optional: true,
@@ -105,6 +111,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         needs: Some(&grown!("grow to level 4 for the goblin camp", 4)),
         ..plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD)))
     },
+    super::captive::SPOKEN_FOR[0],
+    super::captive::SPOKEN_FOR[1],
+    super::captive::HEALER,
     // (His guard is talked round by a lie, never by the blow nor by the 250 gold she names; on the stage's own talk, or by the cage.
     // Unlocking it without her word is a crime.)
     Objective {

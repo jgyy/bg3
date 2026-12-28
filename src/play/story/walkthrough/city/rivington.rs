@@ -3,6 +3,7 @@
 //! smokepowder in them (Act3_WYR_MerchantsHouse.txt, Act3_WYR_BigBarn.txt, Act3b_LOW_FireworksHouse.txt) and the gnomes' two, which hang on
 //! Wulbren Bongle having been brought out of Moonrise's prison (Act3_GLO_Ironhand_Journal.txt, Act3_WYR_South_GoldQuest.txt).
 
+use super::super::act1::side::forge::{MONKS_AMULET, MONK_ASKED};
 use super::super::{plain, Done, Goal, Objective, Quest};
 
 /// The boat to the Morphic Pool, which closes the act.
@@ -22,6 +23,20 @@ const CLOWN_LEG: &str = "S_WYR_Circus_ClownLeg_4cf94219-541b-4fd7-95b4-7e2a0dad4
 const CLOWN_HEAD: &str = "S_WYR_Circus_ClownHead_3f6d0022-b6ea-4867-8b17-e02994c779b6";
 /// His torso, on a body in the caves under the Open Hand.
 const CLOWN_TORSO: &str = "S_WYR_Circus_DribblesBodyPart_Torso_ffb44db4-4573-4ddd-89f9-24b790e0c838";
+/// The plaque on the tomb of Shirra Clarwen, the mad monk's daughter, in the crypt under the Open Hand.
+const SHIRRAS_PLAQUE: &str = "S_WYR_SentientAmulet_Tomb_Plaque_641ec497-4208-4f57-a01b-40c9997edfae";
+/// The lid of her tomb.
+const SHIRRAS_LID: &str = "S_WYR_SentientAmulet_Tomb_Lid_97f1280f-f052-4988-b59d-5f972c9651d6";
+/// The spirit is out of the amulet and by her body.
+const MONK_WOKE: Done = Done::Flag("WYR_SentientAmulet_State_StartedShirraPossession_3debb5ae-a0a9-41cd-aeee-26695a103a78");
+/// The party has the amulet with it, and was asked to bring it here.
+const BRINGS_THE_MONK: Done = Done::Both(&Done::Flag(MONK_ASKED), &Done::Held(MONKS_AMULET));
+/// The spirit is at peace, its madness taken on, or beaten.
+const MONK_LAID: Done = Done::Either(&Done::Step("UND_MonkAmulet", "AcceptedMadness"), &Done::Step("UND_MonkAmulet", "FoughtMadMonk"));
+/// The step that opens her tomb.
+pub(crate) const SHIRRAS_TOMB: &str = "push the lid off Shirra's tomb";
+/// The step that ends "Help the Cursed Monk".
+pub(crate) const HEARS_THE_MONK: &str = "hear the monk out by Shirra's tomb";
 /// His hand, which the circus's shopkeeper calls his special one and keeps on a plate.
 const CLOWN_HAND: &str = "S_WYR_Circus_DribblesBodyPart_Hand_dedf021f-478c-4a06-9150-f442e1cd2ecd";
 /// Every piece of him is in the party's packs.
@@ -311,6 +326,11 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     // --- The circus ---
     Objective { optional: true, ..plain("take Dribbles' torso from under the Open Hand", "BGO_Main_A", Goal::Take(CLOWN_TORSO), Done::Either(&Done::Held(CLOWN_TORSO), &CLOWN_PAID)) },
+    // --- Help the Cursed Monk (Act3_WYR_SentientAmulet.txt), for a party that brought the amulet from Grymforge: his daughter lies in the crypt under the Open Hand. Her plaque read and
+    // her lid pushed off, he goes into her body and speaks (`dialog::scenes` has the answers). (Written from the game's scripts, 2026-12-28, and not yet seen in the game.) ---
+    Objective { optional: true, needs: Some(&BRINGS_THE_MONK), ..plain("read the plaque on Shirra's tomb", "BGO_Main_A", Goal::UseOnce(SHIRRAS_PLAQUE), MONK_WOKE) },
+    Objective { optional: true, needs: Some(&BRINGS_THE_MONK), ..plain(SHIRRAS_TOMB, "BGO_Main_A", Goal::Use(SHIRRAS_LID), MONK_WOKE) },
+    Objective { optional: true, stays: true, needs: Some(&MONK_WOKE), ..plain(HEARS_THE_MONK, "BGO_Main_A", Goal::Reach(SHIRRAS_PLAQUE, 5.0), MONK_LAID) },
     Objective { optional: true, ..plain("dig behind the circus's stage", "BGO_Main_A", Goal::Use(RATS_MOUND), Done::Either(&Done::Either(&Done::There(RATS_CHEST), &HAND_KNOWN), &HAND_HAD)) },
     Objective {
         optional: true,
@@ -418,6 +438,7 @@ pub(crate) const QUESTS: &[Quest] = &[
             "bring the ringmaster all of her clown",
         ],
     },
+    Quest { id: "UND_MonkAmulet", title: "Help the Cursed Monk", before: THE_BOAT, by: &["read the plaque on Shirra's tomb", SHIRRAS_TOMB, HEARS_THE_MONK] },
     // (Who killed the priest is long known; Valeria told of it, or sent on to Devella, closes it.)
     Quest { id: "WYR_OpenHandMurder", title: "Solve the Open Hand Temple Murders", before: THE_BOAT, by: &["break Valeria's chain", "send Valeria on her way"] },
     // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts. It closes as the newborn falls, before its brain is eaten: held to the eating,

@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::lay::kind_held;
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -15,7 +15,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::loot::jars;
-use crate::play::story::walkthrough::{Done, Goal, Objective};
+use crate::play::story::walkthrough::{Done, Goal, Objective, Smithy};
 use crate::play::story::{orders, party, travel};
 use crate::play::{Player, Step};
 
@@ -59,6 +59,8 @@ const ON_PLATFORM: &str = "S_UND_AdamantineForge_OnPlatform_15a707a4-30b1-4c09-9
 const DOWN: f64 = -12.0;
 /// The last of the ground the level's map has on the way to the forge, at the head of the stair onto its platform.
 const SHORE: Pos = [-565.0, -5.6, 239.0];
+/// The middle of the platform, up or down.
+const HUB: Pos = [-556.0, -6.9, 230.0];
 /// How near the forge the engine's own walking takes over from the map's, and how near a part of it is worked from, in metres.
 const NEAR: (f64, f64) = (17.0, 3.2);
 /// The waypoint a way leads to the forge from.
@@ -87,10 +89,26 @@ const CALLS: Duration = Duration::from_secs(3);
 const BESIDE: f64 = 7.0;
 /// How many times one part of the forge is worked before it is given up.
 const WORKED_MOST: u32 = 6;
+/// How long a smith's furnace is given to catch, or to come to heat, in the game's time.
+const CATCHES: Duration = Duration::from_secs(4);
 /// How long a window or a thing in it is waited for.
 const SHOWN: Duration = Duration::from_millis(4000);
-/// The game's window that sets one thing into another.
-const WINDOW: &str = "Insert";
+/// A window of the game's that sets one thing into another.
+pub(super) struct Window {
+    /// the widget's name
+    name: &'static str,
+    /// the name of its free place
+    place: &'static str,
+    /// of the button that sets the thing in
+    button: &'static str,
+    /// and of the one that shuts it
+    close: &'static str,
+}
+
+/// The window that sets a thing into a socket (`Insert.xaml`).
+const INSERT: Window = Window { name: "Insert", place: "Slot", button: "ButtonInsert", close: "CloseBtn" };
+/// The one that makes one thing of two, a smith's furnace among them (`Combine.xaml`; the furnace's template opens it, `ActionType` 23, with one place beside its own).
+const COMBINE: Window = Window { name: "Combine", place: "SlotR1", button: "CombineButton", close: "CloseButton" };
 /// How long the game takes to set the one into the other, once the window's button is pressed.
 const SETS: Duration = Duration::from_millis(2500);
 
@@ -107,12 +125,76 @@ pub(crate) struct Forge {
     called: Option<Instant>,
     /// since when the posts for Grym's fight are being taken
     posting: Option<Instant>,
+    /// since when the party goes over to the cave of the monk's amulet, and when each of it was last told a part of the way
+    crossing: (Option<Instant>, std::collections::HashMap<String, Instant>),
     /// the round of Grym's fight in which the hammer waits for the one on the anvil to rage, and since when
     pub(crate) held: Option<(i64, Instant)>,
 }
 
+/// The step that takes the party to the cave west of the forge, where the chest with the monk's amulet stands.
+pub(crate) const TO_THE_CAVE: &str = "jump off the forge's platform to the cave of the monk's amulet";
+/// The platform's south-west rim while it is up, and the ledge of the cave across the lava from it, three metres off and a little lower. (The level's map has no ground on the raised
+/// platform, so no way of its own leads over; bg3.wiki, Help the Cursed Monk: "from the forge platform in its upper position, the party can jump to reach the side cave".)
+const LEAP: (Pos, Pos) = ([-571.5, -6.9, 225.2], [-574.25, -7.3, 224.0]);
+/// How near the rim one jumps from it, in metres, how long one part of the way is given before it is told again, and how long the whole of it.
+const LEAPING: (f64, Duration, Duration) = (1.5, Duration::from_secs(4), Duration::from_secs(90));
+
+/// Whether whoever stands at `at` is on the cave's side of the jump.
+fn in_the_cave(at: Pos) -> bool {
+    at[0] <= LEAP.1[0] + 1.0 && at[1] < GROUND.0 && flat_distance(at, LEAP.1) < flat_distance(at, LEAP.0)
+}
+
+/// Takes the party over the raised platform to its rim, and has each jump to the cave's ledge from there. Given up where the platform is down, or after [`LEAPING`]'s time.
+fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
+    let given_up = |player: &mut Player, why: &str| {
+        log_info!(LOG, "{}: {why}: given up", o.name);
+        player.story.gear.forge.crossing = Default::default();
+        player.story.give_up(o.name);
+        Step::Acted(format!("gave up on {}", o.name))
+    };
+    if player.bridge.position(HAMMER)?.is_none_or(|at| at[1] < RESTS.0 - 0.2) {
+        return Ok(given_up(player, "the platform is not up"));
+    }
+    let Some(here) = player.bridge.position(who)? else { return Ok(Step::Waited("the host is nowhere".into())) };
+    // (By the map to the last of its ground, as to any part of the forge.)
+    if !in_the_cave(here) && flat_distance(here, HUB) > NEAR.0 && flat_distance(here, SHORE) > 2.0 {
+        come(player, who, o, HAMMER)?;
+        return Ok(Step::Acted(format!("{}: on the way to the platform", o.name)));
+    }
+    if player.story.gear.forge.crossing.0.get_or_insert_with(Instant::now).elapsed() > LEAPING.2 {
+        return Ok(given_up(player, "not all of the party got over"));
+    }
+    let mut told = None;
+    for member in party(player)? {
+        let Some(at) = player.bridge.position(&member)?.filter(|at| !in_the_cave(*at)) else { continue };
+        // (One still on the way down to the stair follows the host as everywhere else.)
+        let paced = LEAPING.1.div_f64(player.speed.max(1.0));
+        if at[1] > GROUND.0 || flat_distance(at, HUB) > travel::MAX_ORDER || player.story.gear.forge.crossing.1.get(&member).is_some_and(|t| t.elapsed() < paced) {
+            continue;
+        }
+        if flat_distance(at, LEAP.0) > LEAPING.0 {
+            player.bridge.move_to(&member, LEAP.0, "Run", "bg3bot_forge")?;
+        } else if crate::play::story::chart::leap(player, &member)? >= flat_distance(at, LEAP.1) {
+            let Some(spot) = travel::harm::lava::landing(player, &member, LEAP.1, Vec::new())? else { continue };
+            log_info!(LOG, "{}: {member} jumps from the platform's rim to the cave, {:.1} m", o.name, flat_distance(at, spot));
+            player.bridge.jump_to(&member, spot, true)?;
+        } else {
+            return Ok(given_up(player, "one of the party does not jump that far"));
+        }
+        player.story.gear.forge.crossing.1.insert(member.clone(), Instant::now());
+        told = Some(member);
+    }
+    Ok(match told {
+        Some(member) => Step::Acted(format!("{}: {member} goes over", o.name)),
+        None => Step::Waited(format!("{}: the party goes over", o.name)),
+    })
+}
+
 /// Works the forge for the objective, one thing at a time, from what the story says of it.
 pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
+    if o.name == TO_THE_CAVE {
+        return over_to_the_cave(player, who, o);
+    }
     if let Some((what, at)) = player.story.gear.forge.worked {
         let moved = what != HAMMER || at.elapsed() < Duration::from_secs(3) || !level_is_down(player)?;
         if at.elapsed() < TAKES && moved && what != SOCKETS[0].of && what != SOCKETS[1].of {
@@ -282,6 +364,10 @@ pub(crate) fn sees_to(player: &mut Player, host: &str, o: &Objective) -> Result<
     if o.goal != Goal::Forge {
         return Ok(false);
     }
+    // (Each is told its own way over to the cave: called back to the host, one was off the rim again.)
+    if o.name == TO_THE_CAVE && player.story.gear.forge.crossing.0.is_some() {
+        return Ok(true);
+    }
     let Some(here) = player.bridge.position(host)?.filter(|at| at[1] < GROUND.0 && flat_distance(*at, SHORE) < GROUND.1) else { return Ok(false) };
     // (Down on the platform each has a post of its own.)
     if hammered(o) && here[1] < DOWN || moving(player)? {
@@ -417,18 +503,92 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     // (The first use opens the chamber's lid, and the story uses it again itself a second and a half later, which opens the window.)
-    if !Screen::new(player.bridge.ui()?).has_widget(WINDOW) {
-        player.bridge.use_item(who, socket.of, "bg3bot_forge")?;
+    let turn = *times as usize;
+    let set = fit(player, who, o.name, socket.of, &thing, &INSERT, turn, &|player| player.bridge.flag(socket.flag, NOBODY))?;
+    player.story.gear.kinds.remove(socket.kind);
+    Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
+}
+
+/// Forges a weapon at a smith's furnace, as a player does (`Act1_FOR_IncompleteMasterwork.txt`): the furnace used, which lights it; its bellows, which bring it to heat; the bark set into it by
+/// the game's Combine window, and a plain weapon after that. One of them each time it is called.
+pub(crate) fn smith(player: &mut Player, who: &str, o: &Objective, smithy: &'static Smithy) -> Result<Step, BridgeError> {
+    let (furnace, bellows) = (smithy.furnace.0, smithy.bellows.0);
+    let lit = player.bridge.flag(smithy.furnace.1, furnace)?;
+    let hot = player.bridge.flag(smithy.bellows.1, furnace)?;
+    let part = if lit && !hot { bellows } else { furnace };
+    if !travel::walk_up(player, who, part, 2.0, NEAR.1 + 1.0, o.name)? {
+        return Ok(Step::Acted(format!("{}: walking up to {part}", o.name)));
     }
-    if shown(player, |screen| screen.has_widget(WINDOW).then_some(()))?.is_none() {
-        return Ok(Step::Acted(format!("{}: no window opened at {}", o.name, socket.of)));
+    if player.story.gear.forge.worked.is_some_and(|(what, at)| what == part && at.elapsed() < CATCHES.div_f64(player.speed.max(1.0))) {
+        return Ok(Step::Waited(format!("{}: {part} does its work", o.name)));
+    }
+    let times = player.story.gear.forge.times.entry(part).or_default();
+    *times += 1;
+    let turn = *times as usize;
+    if *times > 2 * WORKED_MOST {
+        log_info!(LOG, "{}: nothing comes of {part} (lit: {lit}, hot: {hot}): given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    if !hot {
+        log_info!(LOG, "{}: {who} works {part} (time {turn})", o.name);
+        player.bridge.use_item(who, part, "bg3bot_forge")?;
+        player.story.gear.forge.worked = Some((part, Instant::now()));
+        return Ok(Step::Acted(format!("{}: {part} worked", o.name)));
+    }
+    let barked = player.bridge.query("GetTemplate", &[json!(furnace), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(|t| t.contains(smithy.barked))).unwrap_or(false);
+    let thing = if barked { plain_weapon(player, smithy.weapons)? } else { Some(smithy.bark.to_string()) };
+    let Some(thing) = thing else {
+        log_info!(LOG, "{}: nobody has a plain weapon for it (one of {}): left till one is found", o.name, smithy.weapons.join(", "));
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    };
+    log_info!(LOG, "{}: {who} sets {thing} into {furnace} (time {turn})", o.name);
+    let gone = |player: &Player| Ok(!carried(player, &thing)?);
+    let set = fit(player, who, o.name, furnace, &thing, &COMBINE, turn, &gone)?;
+    Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
+}
+
+/// Whether one of the party has `thing` in its packs.
+fn carried(player: &Player, thing: &str) -> Result<bool, BridgeError> {
+    for member in player.bridge.players()? {
+        if player.bridge.inventory(&member)?.iter().any(|item| same(item, thing)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A weapon in the party's packs, in nobody's hand, that is one of `kinds` by its name in the game's stats: the furnace takes the plain ones alone.
+fn plain_weapon(player: &mut Player, kinds: &[&str]) -> Result<Option<String>, BridgeError> {
+    for member in party(player)? {
+        let items = player.bridge.inventory(&member)?;
+        let (stats, worn) = (super::stat_names(player, &items)?, super::numbers(player, "IsEquipped", &items)?);
+        let plain = |i: &usize| worn[*i] != Some(1) && stats[*i].as_deref().is_some_and(|stat| kinds.contains(&stat));
+        if let Some(i) = (0..items.len()).find(plain) {
+            return Ok(Some(items[i].clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Sets `thing` into `of` by the game's own `window`: opened by using `of`, the thing dragged from the party's packs onto its free place, its button pressed. Whether it went in, as `done`
+/// tells. `turn` counts the tries: a thing too far down a full pack to be on show is handed to another of the party with each.
+#[allow(clippy::too_many_arguments)]
+fn fit(player: &mut Player, who: &str, name: &str, of: &str, thing: &str, window: &Window, turn: usize, done: &dyn Fn(&Player) -> Result<bool, BridgeError>) -> Result<bool, BridgeError> {
+    if !Screen::new(player.bridge.ui()?).has_widget(window.name) {
+        player.bridge.use_item(who, of, "bg3bot_forge")?;
+    }
+    if shown(player, |screen| screen.has_widget(window.name).then_some(()))?.is_none() {
+        log_info!(LOG, "{name}: no window opened at {of}");
+        return Ok(false);
     }
     if !Screen::new(player.bridge.ui()?).has_widget(super::PANEL.0) {
         player.bridge.input(&json!([{ "key": super::PANEL.1 }]))?;
     }
     let held = |player: &Player, screen: &Screen| -> Result<Option<[f64; 2]>, BridgeError> {
         let cells = player.bridge.cells_held()?;
-        let guid = thing.rsplit('_').next().unwrap_or(&thing).to_string();
+        let guid = thing.rsplit('_').next().unwrap_or(thing).to_string();
         Ok(screen.walk().into_iter().find(|n| cells.get(&n.id).is_some_and(|h| h.item.contains(&guid))).and_then(Node::centre))
     };
     let since = Instant::now();
@@ -441,41 +601,39 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
     let mut screen = Screen::new(player.bridge.ui()?);
     let scale = crate::play::trade::screen_scale(player, &screen)?;
     // (The window comes up in the middle, over a part of the pack: the ore lay under it, each drag took the window along instead, and after six of them the forge was given up, 2026-12-25.)
-    if let Some((from, off)) = from.and_then(|from| Some((from, off_it(covers(&screen)?, from)?))) {
-        log_info!(LOG, "{}: {thing} lies under the window: it is drawn aside", o.name);
+    if let Some((from, off)) = from.and_then(|from| Some((from, off_it(covers(&screen, window)?, from)?))) {
+        log_info!(LOG, "{name}: {thing} lies under the window: it is drawn aside");
         drag(player, from, off, scale)?;
         std::thread::sleep(Duration::from_millis(250));
         screen = Screen::new(player.bridge.ui()?);
     }
-    let to = screen.widget(WINDOW).and_then(|w| w.named("Slot")).and_then(Node::centre);
-    log_info!(LOG, "{}: {thing} is on show at {from:?}, the window's free place at {to:?}", o.name);
+    let to = screen.widget(window.name).and_then(|w| w.named(window.place)).and_then(|place| place.named("Presenter").or(Some(place))).and_then(Node::centre);
+    log_info!(LOG, "{name}: {thing} is on show at {from:?}, the window's free place at {to:?}");
     // (Only the first rows of a pack are on show, and the host carried eighty-five things: a companion, with a handful, holds it for the next try.)
     if from.is_none() {
         let others: Vec<String> = party(player)?.into_iter().filter(|member| !same(member, who)).collect();
-        let turn = player.story.gear.forge.times.get(socket.of).copied().unwrap_or(0) as usize;
         if let Some(holder) = others.get(turn % others.len().max(1)) {
-            log_info!(LOG, "{}: {thing} lies too far down a full pack: {holder} is handed it", o.name);
+            log_info!(LOG, "{name}: {thing} lies too far down a full pack: {holder} is handed it");
             player.bridge.call("ToInventory", &[json!(thing), json!(holder), json!(1), json!(0), json!(0)])?;
         }
     }
     if let (Some(from), Some(to)) = (from, to) {
         drag(player, from, to, scale)?;
-        if let Some(button) = shown(player, |screen| screen.widget(WINDOW).and_then(|w| w.named("ButtonInsert")).filter(|b| b.enabled == Some(true)).map(|b| b.id))? {
+        if let Some(button) = shown(player, |screen| screen.widget(window.name).and_then(|w| w.named(window.button)).filter(|b| b.enabled == Some(true)).map(|b| b.id))? {
             player.bridge.ui_act(&json!({ "click": { "id": button } }))?;
             let since = Instant::now();
-            while since.elapsed() < SETS && !player.bridge.flag(socket.flag, NOBODY)? {
+            while since.elapsed() < SETS && !done(player)? {
                 std::thread::sleep(Duration::from_millis(150));
             }
         }
         crate::play::trade::note_screen(player, "insert");
     }
-    let set = player.bridge.flag(socket.flag, NOBODY)?;
-    log_info!(LOG, "{}: {thing} {} {}", o.name, if set { "is in" } else { "did not go into" }, socket.of);
-    if let Some(close) = Screen::new(player.bridge.ui()?).widget(WINDOW).and_then(|w| w.named("CloseBtn")).map(|b| b.id) {
+    let set = done(player)?;
+    log_info!(LOG, "{name}: {thing} {} {of}", if set { "is in" } else { "did not go into" });
+    if let Some(close) = Screen::new(player.bridge.ui()?).widget(window.name).and_then(|w| w.named(window.close)).map(|b| b.id) {
         player.bridge.ui_act(&json!({ "click": { "id": close } }))?;
     }
-    player.story.gear.kinds.remove(socket.kind);
-    Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
+    Ok(set)
 }
 
 /// Drags what lies at `from` on the screen to `to`, the screen's own places `scale` times those of its tree.
@@ -493,9 +651,9 @@ fn drag(player: &Player, from: [f64; 2], to: [f64; 2], scale: f64) -> Result<(),
 const FRAME: f64 = 30.0;
 
 /// The ground the forge's window covers: left, top, right and bottom.
-fn covers(screen: &Screen) -> Option<[f64; 4]> {
-    let window = screen.widget(WINDOW)?;
-    let parts: Vec<[f64; 4]> = ["Title", "Slot", "CloseBtn", "ButtonInsert"].iter().filter_map(|name| window.named(name)?.rect).collect();
+fn covers(screen: &Screen, window: &Window) -> Option<[f64; 4]> {
+    let widget = screen.widget(window.name)?;
+    let parts: Vec<[f64; 4]> = ["Title", window.place, window.close, window.button].iter().filter_map(|name| widget.named(name)?.rect).collect();
     let least = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::min);
     let most = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::max);
     Some([least(&|r| r[0])? - FRAME, least(&|r| r[1])? - FRAME, most(&|r| r[0] + r[2])? + FRAME, most(&|r| r[1] + r[3])? + FRAME])
@@ -539,6 +697,18 @@ mod tests {
         let posts = Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart"), (52, "Laezel"), (60, "Wyll")]), "Wyll").unwrap();
         assert_eq!((posts.drawer.as_str(), posts.warden.as_str(), posts.others[0].as_str()), ("Karlach", "Laezel", "Wyll"));
         assert_eq!(Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart")]), "Karlach"), None);
+    }
+
+    #[test]
+    fn the_cave_begins_across_the_jump_and_the_marks_tell_it_from_the_rim() {
+        // (The chest of the monk's amulet, by which the walkthrough tells that all are over.)
+        let chest = [-627.6, -3.3, 221.6];
+        let off = |at: Pos| ((at[0] - chest[0]).powi(2) + (at[1] - chest[1]).powi(2) + (at[2] - chest[2]).powi(2)).sqrt();
+        assert!(off(LEAP.1) < 54.0 && off(LEAP.0) > 55.5);
+        assert!(in_the_cave(LEAP.1) && in_the_cave([-600.0, -7.5, 221.0]) && in_the_cave(chest));
+        assert!(!in_the_cave(LEAP.0) && !in_the_cave(HUB) && !in_the_cave(SHORE));
+        // (A jump anybody makes, and from the rim, not from its shore.)
+        assert!(flat_distance(LEAP.0, LEAP.1) < 3.5 && flat_distance(LEAP.0, SHORE) < 17.0);
     }
 
     #[test]

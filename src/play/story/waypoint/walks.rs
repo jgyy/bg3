@@ -16,13 +16,14 @@ pub(super) const NEAR_ENOUGH: f64 = 25.0;
 /// How near its target a walk that does not get there must end for a waypoint to be judged by that end.
 const NEAR_WALK_END: f64 = 60.0;
 /// How long a walk must be before a waypoint nearer its end is looked for. (The user's wish, 2026-12-18: "keep waypoint usage to minimum": a walk
-/// of 400 m was walked; and 2026-12-19: "using waypoint a little too much": 600 m, two minutes of the game's time, now.)
-pub const LONG_WALK: f64 = 600.0;
+/// of 400 m was walked; and 2026-12-19: "using waypoint a little too much": 600 m, two minutes of the game's time. Then, 2026-12-28: "reduce all the
+/// roaming around", "reduce walking around next time": the 458 m to Voss and as many back were walked that afternoon. 400 m again.)
+pub const LONG_WALK: f64 = 400.0;
 /// How many metres of walking a journey to a waypoint must save to be worth it: ever, and so soon after the last one. (A journey is
 /// half a minute's walk at the speed the game runs at, and to who watches it is the party vanishing and standing elsewhere: saving
 /// 120 m was enough, twenty-nine were made in half an hour, one of them eight seconds after another, 2026-12-16. It takes six seconds by now, and with 500 m to be saved the 739 m to
 /// the Cloister were walked past the wall's waypoint, half the way there, 2026-12-26: "help to be more efficient in walking around", the user.)
-const SAVES: (f64, f64) = (250.0, 900.0);
+const SAVES: (f64, f64) = (200.0, 600.0);
 /// How long after a journey the next has to save that much more.
 const SOON: Duration = Duration::from_secs(180);
 /// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
@@ -246,13 +247,13 @@ mod tests {
     fn a_journey_right_after_another_has_to_save_far_more() {
         assert!(saves_enough(706.0, 179.0, false), "a first one to ground that much nearer");
         assert!(saves_enough(739.0, 380.0, false), "half the way to the Cloister");
-        assert!(!saves_enough(779.0, 312.0, true) && !saves_enough(1000.0, 179.0, true), "and not on from there for what is walked in a minute");
+        assert!(!saves_enough(779.0, 312.0, true) && !saves_enough(700.0, 179.0, true), "and not on from there for what is walked in a minute");
         assert!(saves_enough(1800.0, 40.0, true), "over the whole city and back it is");
     }
 
     #[test]
     fn a_walk_of_a_long_walk_or_less_is_walked() {
-        assert!((0..=60).map(|m| f64::from(m) * 10.0).all(|now| !saves_enough(now, 0.0, false) && !saves_enough(now, 0.0, true)), "walked, however near the waypoint");
+        assert!((0..=40).map(|m| f64::from(m) * 10.0).all(|now| !saves_enough(now, 0.0, false) && !saves_enough(now, 0.0, true)), "walked, however near the waypoint");
         assert!(saves_enough(LONG_WALK + SAVES.0 + 1.0, 0.0, false), "a longer one saved by a journey to the target's feet is not");
     }
 }

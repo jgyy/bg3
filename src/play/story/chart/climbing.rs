@@ -113,16 +113,21 @@ pub(super) struct Refusal {
 impl super::Chart {
     /// Notes that the game refused a jump from `from` to `landing`; whether it is to be ordered again. (It refuses one of a walker
     /// not yet come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
-    /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first.
+    /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first. (And
+    /// several are kept in mind: with the last alone, two on either side of a room took turns, each a first again, eleven times over, 2026-12-28.)
     pub(super) fn once_more(&mut self, from: Pos, landing: Pos) -> bool {
         let same = |(took_off, landed): (Pos, Pos)| flat_distance(took_off, from) <= SAME_JUMP || flat_distance(landed, landing) <= SAME_JUMP;
         if self.vain_about(from) {
             return false;
         }
-        let mut lips = self.refusal.take().filter(|r| same(r.jump) && r.when.elapsed() < REFUSAL_AGE).map_or_else(Vec::new, |r| r.lips);
+        self.refusals.retain(|r| r.when.elapsed() < REFUSAL_AGE);
+        let mut lips = self.refusals.iter().position(|r| same(r.jump)).map_or_else(Vec::new, |k| self.refusals.remove(k).lips);
         lips.push(from);
-        self.refusal = (lips.len() < REFUSALS).then(|| Refusal { jump: (from, landing), lips, when: Instant::now() });
-        self.refusal.is_some()
+        let again = lips.len() < REFUSALS;
+        if again {
+            self.refusals.push(Refusal { jump: (from, landing), lips, when: Instant::now() });
+        }
+        again
     }
 
     /// Notes that a jump from `from` came down at `landing`: what was held against jumps about its two ends is let go of.
@@ -136,7 +141,8 @@ impl super::Chart {
     /// The spots the game has refused a jump from just now, the next to be made from a step along the edge. (Lae'zel had made the jump on the cliff round Wyrm's Rock's checkpoint from one
     /// spot, was refused it five times from the spot a metre on, both ends of it were held for no jump, and a save was loaded to get out of there, 2026-12-27.)
     pub(super) fn lips(&self) -> Vec<Pos> {
-        self.refusal.as_ref().filter(|r| r.when.elapsed() < REFUSAL_AGE).map_or_else(Vec::new, |r| r.lips.clone())
+        let known = super::ladders::LIPS.iter().filter(|(on, _)| *on == self.fixtures.level).map(|(_, at)| *at);
+        self.refusals.iter().filter(|r| r.when.elapsed() < REFUSAL_AGE).flat_map(|r| r.lips.iter().copied()).chain(known).collect()
     }
 
     /// Whether a jump close by `at`, whoever's, came to nothing just now. (Karlach was refused five jumps down through the flophouse's walls, and after

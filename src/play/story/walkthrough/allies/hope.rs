@@ -7,7 +7,7 @@
 //! only rest. The house is at peace until somebody in it is robbed or struck (Haarlep is not of it): until the hammer is taken an alarm is taken
 //! back by the save.
 
-use super::super::{plain, Done, Goal, Objective, KARLACH, LAEZEL, SHADOWHEART};
+use super::super::{plain, Ability, Done, Goal, Objective, ASTARION, KARLACH, LAEZEL, SHADOWHEART};
 use crate::play::story::gear::Laid;
 
 /// Helsik.
@@ -120,8 +120,14 @@ const STASH_GEM: &str = "S_LOW_HouseOfHope_SecretStashKeyhole_4fa176d6-ca4b-42bc
 const STASH: &str = "S_LOW_HouseOfHope_ClosetDoor_b38ebbed-e087-474b-9647-09688c60b57b";
 /// The contract Mol signed with him, on a shelf in it.
 const MOLS_CONTRACT: &str = "S_LOW_HouseOfHope_MolContract_5fa7c7b9-cdf0-42ef-b75a-96b1f34073c3";
+/// The step that has the stash opened, and the one that has the contract out of it.
+const STASH_OPENED: &str = "open Raphael's stash by its gem";
+/// The step that has the Orphic Hammer back from Hope.
+const HAMMER_LIFTED: &str = "lift the Orphic Hammer out of Hope's pack";
+/// See [`STASH_OPENED`].
+const CONTRACT_TAKEN: &str = "take Mol's contract out of Raphael's stash";
 /// Mol, with the Fetcher's Brats in the Guildhall by then.
-const MOL: &str = "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925";
+pub(in crate::play::story::walkthrough) const MOL: &str = "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925";
 /// Set as she promises to stand by the party in the last battle.
 const MOL_HELPS: Done = Done::Flag("LOW_Guildhall_State_MolHelpsPlayerInEND_5c4d5b0f-a9bb-4fe0-8003-2af9213a64b0");
 /// Set when she will not: the roll with her was lost, or she was told that her patron is dead.
@@ -314,17 +320,58 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         ..loud("bid Yurgir farewell", &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::There(YURGIR))), Goal::Talk(YURGIR), Done::Either(&YURGIR_LEFT, &Done::GivenUp("bid Yurgir farewell")))
     },
     // (With the house's master dead nobody in it minds any more: Mol's contract out of his stash, which is what she is won by. "all allies must be available for the final battle", the
-    // user, 2026-12-24. Not held: a gem that will not open keeps nobody in the Hells.)
+    // user, 2026-12-24. Held as the way out below is: not held, they were never come to, the held one first, and two campaigns left without it, 2026-12-28. A gem that will not open is given up
+    // after its patience, and keeps nobody in the Hells.)
     Objective {
         guided: true,
-        held: false,
-        ..loud("open Raphael's stash by its gem", &Done::Both(&INSIDE, &FELL), Goal::Use(STASH_GEM), Done::Either(&Done::Opened(STASH), &Done::Held(MOLS_CONTRACT)))
+        hurried: false,
+        each: Some(Ability::Intelligence),
+        retries: 16,
+        ..loud(
+            STASH_OPENED,
+            &Done::Both(&INSIDE, &FELL),
+            Goal::Use(STASH_GEM),
+            Done::Either(&Done::Opened(STASH), &Done::Either(&Done::Held(MOLS_CONTRACT), &Done::Either(&MOL_HELPS, &Done::GivenUp(STASH_OPENED)))),
+        )
     },
+    loud(
+        CONTRACT_TAKEN,
+        &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::Opened(STASH))),
+        Goal::Take(MOLS_CONTRACT),
+        Done::Either(&Done::Held(MOLS_CONTRACT), &Done::Either(&MOL_HELPS, &Done::GivenUp(CONTRACT_TAKEN))),
+    ),
+    // (Handed to her while she walked with the party, she stays behind with it: the party's loads were shared out with her in the prison, the hammer among them, and Voss and the last battle were
+    // to do without it, 2026-12-28. The story has her mind no theft, and Astarion's hand is sure enough for the dice to be no matter.)
     Objective {
-        held: false,
-        ..loud("take Mol's contract out of Raphael's stash", &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::Opened(STASH))), Goal::Take(MOLS_CONTRACT), Done::Held(MOLS_CONTRACT))
+        retries: 12,
+        hurried: false,
+        undo: &[],
+        ..loud(HAMMER_LIFTED, &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::Lacks(HAMMER))), Goal::Pocket(HOPE, HAMMER), Done::Either(&Done::Held(HAMMER), &Done::GivenUp(HAMMER_LIFTED)))
     },
     Objective { passage: true, undo: &[], ..loud("step back out of the House of Hope", &Done::Both(&INSIDE, &FELL), Goal::Use(GATE_BACK), OUTSIDE) },
+    // (Gone out without the contract, the gate above Helsik's shop stands open still.)
+    Objective {
+        passage: true,
+        undo: &[],
+        ..loud(
+            "go back into the House of Hope for Mol's contract",
+            &Done::Both(&GATE_OPEN, &Done::Both(&FELL, &OUTSIDE)),
+            Goal::Use(GATE),
+            Done::Either(&INSIDE, &Done::Either(&Done::Held(MOLS_CONTRACT), &Done::Either(&MOL_HELPS, &Done::Either(&Done::GivenUp(STASH_OPENED), &Done::GivenUp(CONTRACT_TAKEN))))),
+        )
+    },
+    Objective {
+        with: &[ASTARION],
+        hurried: false,
+        passage: true,
+        undo: &[],
+        ..loud(
+            "go back into the House of Hope for the Orphic Hammer",
+            &Done::Both(&GATE_OPEN, &Done::Both(&FELL, &Done::Both(&OUTSIDE, &Done::Lacks(HAMMER)))),
+            Goal::Use(GATE),
+            Done::Either(&INSIDE, &Done::Either(&Done::Held(HAMMER), &Done::GivenUp(HAMMER_LIFTED))),
+        )
+    },
     // (Her fee is the gauntlets, the best there are for a giant's strength: they are kept, by a word on what became of the devil in his own home. The one more word that ends the quest
     // LOW_HelsikDeal, which no campaign had gone back for (the audit of all journals, 2026-12-27); the gate leads out right above her shop.)
     Objective {

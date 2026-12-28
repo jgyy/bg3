@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::progress::{done, level, objective_now, NEXT_HOLDS};
+use super::progress::{done, holds, level, objective_now, NEXT_HOLDS};
 use super::{Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -45,21 +45,28 @@ pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
 fn fought_now(player: &mut Player, foes: &[String]) -> Result<Option<&'static Objective>, BridgeError> {
     let Some(host) = host(player)?.filter(|_| !foes.is_empty()) else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
+    let mut early = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level && names_one(o, foes)) {
-        if !done(player, &host, &level, o)? {
-            return Ok(Some(o));
+        if done(player, &host, &level, o)? {
+            continue;
+        }
+        // (One whose time has not come only where no other names them: a bot started in Auntie Ethel's fight took it for her end, and left the mushrooms that wake her every round, 2026-12-28.)
+        match o.needs {
+            Some(needs) if !holds(player, &host, &level, needs)? => early = early.or(Some(o)),
+            _ => return Ok(Some(o)),
         }
     }
-    Ok(None)
+    Ok(early)
 }
 
-/// Whether one of `foes` is an enemy the objective names: whom it attacks, or who leads the fights met while pursuing it.
+/// Whether one of `foes` is an enemy the objective names: whom it attacks, who leads the fights met while pursuing it, or against whom it is pursued under fire.
 fn names_one(o: &Objective, foes: &[String]) -> bool {
     let attacked = match o.goal {
         Goal::Attack(foe) => Some(foe),
         _ => None,
     };
-    o.focus.iter().copied().chain(attacked).any(|named| foes.iter().any(|foe| foe.contains(named)))
+    let under_fire = o.in_combat.filter(|enemy| !enemy.is_empty());
+    o.focus.iter().copied().chain(attacked).chain(under_fire).any(|named| foes.iter().any(|foe| foe.contains(named)))
 }
 
 /// Takes up the objective whose own enemy is among `foes`, those of the fight under way, where the one pursued has none there (looked up
@@ -92,6 +99,15 @@ pub fn fought_for(player: &mut Player) -> Result<Option<&'static Objective>, Bri
     // nobody, and the blow after that killed Rolan, 2026-12-16.)
     let spares = !(o.knock_out.is_empty() && o.won_over.is_empty()) && player.state.in_combat();
     if o.level == level && (spares || !done(player, &host, &level, o)?) {
+        // (What is broken under fire is followed by the next of its kind, where that one spares the same: three mushrooms wake the hag, and with one gone the other two were let be.)
+        if spares && o.in_combat.is_some() && done(player, &host, &level, o)? {
+            let foes = crate::play::combat::against(player, &host)?;
+            if let Some(next) = fought_now(player, &foes)?.filter(|next| next.in_combat.is_some() && o.knock_out.iter().all(|kept| next.knock_out.contains(kept))) {
+                log_info!(LOG, "{}: done; on under fire with {}", o.name, next.name);
+                player.story.current = Some((next.name, Instant::now()));
+                return Ok(Some(next));
+            }
+        }
         return Ok(Some(o));
     }
     // (Finding the next out asks about every objective before it, seconds of a slow fight: once is enough.)

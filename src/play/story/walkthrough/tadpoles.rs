@@ -298,6 +298,38 @@ const BRINE_JAR: &str = "S_COL_TadpolingCentre_TadpolePowerJar_dac897b8-1c53-49c
 const BRINE_EMPTY: &str = "COL_TadpolingCentre_State_BrinePoolEmpty_af7d6534-ab6e-46eb-9de6-ecf5235993cd";
 /// The parasite in the sixth vault of the Counting House.
 const VAULT_JAR: &str = "S_LOW_CountingHouse_Vault6_TadpolePowerJar_109299f7-b47d-450d-91bb-e73bec3e59fe";
+/// The great door before the Counting House's high security vaults.
+const GREAT_DOOR: &str = "S_LOW_CountingHouse_GreatDoor_97933ead-8014-4241-8d83-477e658d9b44";
+/// Its code, 1356: the year in the head banker's book, which the sign before the plates tells one to look for (bg3.wiki/wiki/The_Counting_House). Nine plates lie in three rows of
+/// three, the first by the door; the way leads between them, and only over the four.
+pub(crate) const GREAT_DOOR_CODE: super::Code = super::Code {
+    sign: "S_LOW_CountingHouse_PinCodeSign_783b51d3-9d6d-46e7-887d-af48abfa713f",
+    before: [-958.25, 41.75, 782.75],
+    first: &[
+        [-949.25, 40.75, 783.4],
+        [-945.45, 40.75, 783.4],
+        [-943.64, 40.75, 785.28],
+        [-945.45, 40.75, 783.4],
+        [-945.45, 40.75, 779.6],
+        [-943.68, 40.75, 777.7],
+        [-945.45, 40.75, 779.6],
+        [-947.25, 40.75, 781.49],
+        [-947.25, 40.75, 777.66],
+    ],
+    again: &[
+        [-945.45, 40.75, 779.6],
+        [-947.25, 40.75, 777.66],
+        [-945.45, 40.75, 779.6],
+        [-945.45, 40.75, 783.4],
+        [-943.64, 40.75, 785.28],
+        [-945.45, 40.75, 783.4],
+        [-945.45, 40.75, 779.6],
+        [-943.68, 40.75, 777.7],
+        [-945.45, 40.75, 779.6],
+        [-947.25, 40.75, 781.49],
+        [-947.25, 40.75, 777.66],
+    ],
+};
 /// The one in the laboratory under Crimson Draughts.
 const DRAUGHTS_JAR: &str = "UNI_TadpolePowerJar_b5692f60-e101-443d-8420-c47c9de93b7f";
 /// The one in Omeluum's room aboard the Iron Throne.
@@ -439,8 +471,17 @@ pub const LINE: &[Objective] = &[
     Objective { needs: Some(&super::allies::foundry::KEEPER_DEAD), ..jar("take the parasite from the Steel Watch's laboratory", "CTY_Main_A", LABORATORY) },
     // (His rooms are guarded ground while he lives: with him dead nobody is left to mind.)
     Objective { needs: Some(&Done::Dead(GORTASH)), ..jars("take the parasite out of Gortash's chest", "BGO_Main_A", GORTASH_CHEST) },
-    // (The Counting House's sixth vault, under the key the head clerk gives; the blood merchant's laboratory, with its boards broken.)
-    found!("take the parasite from the Counting House's sixth vault", "CTY_Main_A", VAULT_JAR, &Done::Flag(super::act3::BANK_VAULTS)),
+    // (The Counting House's sixth vault, behind the great door whose lock no thieves' tools open: its code is trodden, by the host alone, the others standing off the plates.
+    // The blood merchant's laboratory, with its boards broken.)
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&Done::Flag(super::act3::BANK_VAULTS)),
+        ..plain("tread the code of the Counting House's great door", "CTY_Main_A", Goal::Tread(&GREAT_DOOR_CODE), Done::Opened(GREAT_DOOR))
+    },
+    // (Each vault has a lock of 30: Astarion's hand is the one for it, and the tools are for this one first.)
+    Objective { with: &[super::ASTARION], sleepless: true, ..found!("have Astarion pick the Counting House's sixth vault for its parasite", "CTY_Main_A", VAULT_JAR, &Done::Opened(GREAT_DOOR)) },
     found!("take the parasite from the laboratory under Crimson Draughts", "CTY_Main_A", DRAUGHTS_JAR, &super::act3::DRAUGHTS_OPEN),
     search!("search Avery's body for a parasite", "CTY_Main_A", AVERY),
     search!("search Churg Elvek's body for a parasite", "CTY_Main_A", CHURG),

@@ -2,6 +2,8 @@
 //! waypoint goals, the names from the shrines' localisation). A party that comes by a shrine knows where that waypoint
 //! stands, so a travel to it can be weighed before one was ever made: without that, every long way was walked.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -15,6 +17,8 @@ static LOG: Logger = Logger::new("bg3bot.waypoint");
 
 /// How near its shrine the host has found a waypoint, in metres, and how much above or below.
 const BY: (f64, f64) = (10.0, 4.0);
+/// How long the host has been by a shrine for its waypoint to be taken as unlocked though the game said nothing of it (it was unlocked before).
+const UNLOCKS: Duration = Duration::from_secs(4);
 
 /// Each shrine of the game and its waypoint's name on the map.
 pub(crate) const SHRINES: [(&str, &str); 40] = [
@@ -65,6 +69,8 @@ pub(crate) const SHRINES: [(&str, &str); 40] = [
 pub struct Shrines {
     /// the level the places were asked in, and each of its shrines
     found: Option<(String, Vec<(&'static str, Pos)>)>,
+    /// the waypoint the host is by, not known to be unlocked yet, and since when
+    by: Option<(&'static str, Instant)>,
 }
 
 impl Shrines {
@@ -118,11 +124,20 @@ pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> 
     ask(player)?;
     let Some(at) = player.bridge.position(host)? else { return Ok(()) };
     let Some((_, here)) = &player.story.shrines.found else { return Ok(()) };
-    for (name, place) in here {
-        if flat_distance(*place, at) <= BY.0 && (place[1] - at[1]).abs() <= BY.1 && !player.story.waypoints.places.contains_key(*name) {
-            log_info!(LOG, "by the waypoint {name}: the map can bring the party back to it");
-            player.story.waypoints.places.insert((*name).to_string(), *place);
-        }
+    let by = here.iter().find(|(name, place)| flat_distance(*place, at) <= BY.0 && (place[1] - at[1]).abs() <= BY.1 && !player.story.waypoints.places.contains_key(*name));
+    let Some((name, place)) = by.copied() else {
+        player.story.shrines.by = None;
+        return Ok(());
+    };
+    // (Unlocked by the game's own word, `WaypointDiscovered`, which comes a moment after the party does: the Morphic Pool's was taken as had from five metres off and left within the second.
+    // The map did not list it an hour later, and the party walked 446 m to it again, 2026-12-28.)
+    let since = player.story.shrines.by.filter(|(of, _)| *of == name).map_or_else(Instant::now, |(_, since)| since);
+    player.story.shrines.by = Some((name, since));
+    let told = SHRINES.iter().any(|(item, of)| *of == name && player.state.use_ended(item, 0));
+    if told || since.elapsed() >= UNLOCKS {
+        log_info!(LOG, "by the waypoint {name}: the map can bring the party back to it{}", if told { "" } else { " (as far as the bot knows: the game said nothing)" });
+        player.story.waypoints.places.insert(name.to_string(), place);
+        player.story.shrines.by = None;
     }
     Ok(())
 }

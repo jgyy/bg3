@@ -24,6 +24,13 @@ pub(crate) struct Treasure {
     digs: dig::Digs,
 }
 
+impl Treasure {
+    /// Leaves the mound walked to or dug at now for good, if there is one: whether there was.
+    pub(super) fn leave_mound(&mut self) -> bool {
+        self.digs.leave()
+    }
+}
+
 /// Whether `name` (in lower case) is one of the game's mounds of dirt.
 pub(crate) fn is_mound(name: &str) -> bool {
     mounds::MOUNDS.iter().any(|(mound, _)| crate::bridge::osi::same(mound, name))

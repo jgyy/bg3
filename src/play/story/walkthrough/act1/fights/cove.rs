@@ -8,8 +8,10 @@
 //!   passive Nature DC 10 that tells a fake god.
 //! - Three ways out of the talk: the speaker becomes BOOOAL's Chosen (a Sickle of BOOOAL, nobody fights); a Bard's Performance challenge (a duel with
 //!   BOOOAL alone, after which Pooldripp makes the speaker his new god and may be asked for an army); or a fight with BOOOAL "and all his zealots".
-//!   The party has no bard, and the user's rule is that every encounter of the first act is fought: the third way is taken, by the answer that is also
-//!   Wyll's own ("I won't let you enslave them any longer", +1 approval of Wyll, Karlach and Shadowheart).
+//!   The dialog's own files show the duel to be anybody's: "I'll just kill you and claim it for myself." sets `UND_KuoToaGod_Event_ChallengedBOOOAL`, BOOOAL
+//!   fights the party alone, and his priest, alive and never hostile, speaks to the winner as the fight ends: the kuo-toa are allies of the last battle
+//!   ("try to get as much allies as possible for final battle", the user, 2026-12-28). Up to then "I won't let you enslave them any longer" was said, the
+//!   zealots fought with their god, and no priest was left to ask: that answer stays as the one after it.
 //! - A companion offered to BOOOAL is gone for good ("A party member sacrificed in this manner is permanently removed from the game", the wiki, and
 //!   `UND_KuoToaGod_State_SacrificedCompanion`): the answers that offer one ("Take Astarion." and the rest) are refused and the flags are `undo`ne
 //!   by the last save as a guard.
@@ -46,14 +48,14 @@ const SACRIFICE_DONE: &str = "UND_KuoToaGod_State_SacrificeComplete_8716b20b-607
 
 /// The talk's answers wished for, the best first (words of the game's own lines, the apostrophes left out where the game may set a curled one):
 /// that the god is no god (the passive check's free answer), the three checks that unmask him (Persuasion, Intelligence and Strength, each 15, so
-/// the host's charm counts first), the answer that begins the fight, then the checks of his demand for blood, and last his sacrifice menu's way out.
+/// the host's charm counts first), the answers that begin the fight (the duel's first), then the checks of his demand for blood, and last his sacrifice menu's way out.
 const TALK: &[&str] = &[
     "give it a rest",
     "fabrication",
     "feed you a good lie",
     "god of death here",
-    "enslave them any longer",
     "kill you and claim it",
+    "enslave them any longer",
     "get your bearings",
     "to determine who",
     "redcaps love violence",
@@ -104,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn the_unmasking_is_done_by_the_host_s_charm_and_the_redcap_is_then_fought() {
+    fn the_unmasking_is_done_by_the_host_s_charm_and_the_redcap_is_then_fought_alone() {
         let truth = offered(&[
             "He's a fabrication. Whatever you created him for, you don't need him. [Persuasion 15]",
             "Look at me. If there's any god of death here, it's me. [Strength 15]",
@@ -112,7 +114,9 @@ mod tests {
         ]);
         assert_eq!(choose(&truth, DUEL[0].prefer, DUEL[0].avoid), Some(0));
         let offer = offered(&["What kind of power?", "[To priest] Well? Bow before BOOOAL's Chosen!", "I'll just kill you and claim it for myself.", "I won't let you enslave them any longer."]);
-        assert_eq!(choose(&offer, DUEL[0].prefer, DUEL[0].avoid), Some(3));
+        assert_eq!(choose(&offer, DUEL[0].prefer, DUEL[0].avoid), Some(2), "the challenge leaves the kuo-toa alive and won over");
+        let unchallenged = offered(&["[To priest] Well? Bow before BOOOAL's Chosen!", "I won't let you enslave them any longer."]);
+        assert_eq!(choose(&unchallenged, DUEL[0].prefer, DUEL[0].avoid), Some(1));
     }
 
     #[test]

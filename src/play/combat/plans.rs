@@ -205,7 +205,7 @@ fn spared_on_the_ground(foes: Vec<Foe>, share: f64) -> Vec<Foe> {
 /// his head felled him on the ground in the third round, 2026-12-23.)
 pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
     let Some(ansur) = foes.iter().find(|f| f.name.contains(ANSUR)).map(|f| f.name.clone()) else { return Ok(foes) };
-    if player.steam.known(CRASH_LANDING) || player.bridge.has_status(&ansur, ALOFT)? {
+    if player.steam.on_the_account(CRASH_LANDING) || player.bridge.has_status(&ansur, ALOFT)? {
         return Ok(foes);
     }
     let (Some(hp), Some(max)) = (player.bridge.hitpoints(&ansur)?, player.bridge.max_hitpoints(&ansur)?) else { return Ok(foes) };
@@ -232,7 +232,7 @@ pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<F
 /// either: they burn every part of him that is near, and would fell him on the ground.
 pub(super) fn kept_for_the_air(player: &Player, foes: &[Foe], t: &mut super::Turn) -> Result<bool, BridgeError> {
     let Some(ansur) = foes.iter().find(|f| f.name.contains(ANSUR)) else { return Ok(false) };
-    if player.steam.known(CRASH_LANDING) || player.bridge.has_status(&ansur.name, ALOFT)? {
+    if player.steam.on_the_account(CRASH_LANDING) || player.bridge.has_status(&ansur.name, ALOFT)? {
         return Ok(false);
     }
     if let Some(knows) = &mut t.knows {

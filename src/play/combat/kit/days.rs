@@ -1,7 +1,7 @@
 //! What the packs' potions and scrolls are for out of a fight, one thing at a look:
 //! - a cure: one poisoned drinks an antidote or a remedial potion, one blinded or diseased a remedial potion (its own,
 //!   or handed to it); one turned to stone is rubbed with the oil of the basilisk by whoever carries it; one cursed has
-//!   the scroll of remove curse read over it;
+//!   the scroll of remove curse read over it, and one a book of the dead has cursed the spell itself, by whoever knows it;
 //! - the potion of everlasting vigour (its strength stays for good) drunk by one who fights with weapons;
 //! - a scroll whose spell lasts until the next long rest read by one who lacks it: false life, aid;
 //! - a potion of angelic slumber or reprieve drunk by a caster most of whose spell slots are spent (two turns asleep,
@@ -11,7 +11,7 @@
 //! - before a hard fight, a cleric's death ward laid on two of the party (the host first): whoever it is laid on who falls
 //!   in the fight stands up again at one hit point, once.
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::super::budget;
 use super::super::tactics;
@@ -25,6 +25,8 @@ use crate::play::Player;
 const BASILISK: (&str, &str) = ("CONS_Oil_Of_The_Basilisk_212ca846-4766-4370-8847-454e59751598", "Target_Oil_Of_The_Basilisk");
 /// The scroll of remove curse and its spell.
 const UNCURSE: (&str, &str) = ("LOOT_SCROLL_RemoveCurse_dea31400-25e5-4e69-bb76-14430fe46673", "Target_RemoveCurse");
+/// What a book of the dead leaves on its reader, the Necromancy of Thay and the Tharchiate Codex: no rest takes it off, the spell of [`UNCURSE`] does.
+const BOOKS_CURSES: [&str; 3] = ["GLO_DANGEROUSBOOK_MADNESS", "GLO_DANGEROUSBOOK_MAJORMADNESS", "CURSEDTOME_THARCHIATE_CODEX"];
 /// The groups of the statuses of one turned to stone, and of one cursed.
 const STONE_AND_CURSE: [&str; 2] = ["SG_Petrified", "SG_Cursed"];
 /// The potion of everlasting vigour, and the status that tells it was drunk.
@@ -118,6 +120,28 @@ fn cures(player: &Player, members: &[String]) -> Result<Option<String>, BridgeEr
             spend(player, healer, template)?;
             return Ok(Some(format!("{healer} uses {} on {member}, who is {what}", short(template))));
         }
+    }
+    Ok(None)
+}
+
+/// Has whoever of `members` knows how lift a book's curse ([`BOOKS_CURSES`]) off one of them, where a slot is left for it; what was done, if anything.
+fn uncursed(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    let asks: Vec<Value> = members.iter().flat_map(|m| BOOKS_CURSES.iter().map(move |s| json!({ "query": "HasActiveStatus", "args": [m, s, null] }))).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let has = |a: &Value| a.pointer("/args/2").and_then(Value::as_i64) == Some(1);
+    let Some(cursed) = answers.iter().position(has).and_then(|k| members.get(k / BOOKS_CURSES.len())) else { return Ok(None) };
+    let spell = UNCURSE.1;
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let cost = player.combat.costs.of(spell);
+    for caster in members {
+        if !player.bridge.has_spell(caster, spell)? {
+            continue;
+        }
+        let Some(paid) = budget::payable(player, caster, spell, &cost, 0.0)? else { continue };
+        let order = player.combat.costs.ordered(spell, paid.slot);
+        player.combat.ledger.charge(caster, &paid, spell);
+        player.bridge.use_spell(caster, &order, cursed)?;
+        return Ok(Some(format!("{caster} lifts the book's curse off {cursed}")));
     }
     Ok(None)
 }
@@ -276,6 +300,9 @@ pub(crate) fn read_out(player: &mut Player, reader: &str, item: &str) -> Result<
 /// a hard fight is ahead. What was done, if anything.
 pub(crate) fn days(player: &mut Player, members: &[String], hard: bool) -> Result<Option<String>, BridgeError> {
     if let Some(done) = cures(player, members)? {
+        return Ok(Some(done));
+    }
+    if let Some(done) = uncursed(player, members)? {
         return Ok(Some(done));
     }
     if let Some(done) = lasting(player, members)? {

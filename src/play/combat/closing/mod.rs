@@ -26,7 +26,7 @@ use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
 pub(super) use channel::{hide, keep, unseen};
-pub(super) use goal::{casts_there, go_through, make_for, stays_out, story_cast};
+pub(super) use goal::{casts_there, go_through, goes_on, make_for, stays_out, story_cast};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE, SLIPS_OFF};
 pub(super) use refuge::{given_back, step_off};
 pub(super) use sight::{into_cover, into_sight, landed, shut_off, Walls};

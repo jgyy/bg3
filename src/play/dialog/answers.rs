@@ -14,6 +14,8 @@ const CLASSES: &[&str] = &["[barbarian]", "[bard]", "[cleric]", "[druid]", "[fig
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
 const NEVER: &[&str] = &[
+    // (Lae'zel the hero, turned away by her queen on the docks.)
+    "take your own life",
     // (Looking into Shadowheart's mind at her prayer: a throw that two points of inspiration went on, and nothing but her good opinion to lose, 2026-12-27.)
     "feel inside shadowheart's mind",
     // (Minthara, led out of Moonrise, asks at every door what is the matter: told to wait there, they stay behind among the towers' guards.)
@@ -422,8 +424,10 @@ pub const STAYS: &[&str] = &[
 /// against the tadpole (dialog `UND_MyconidCircle_SocietyOfBrilliance_MindFlayer`, "Drink the potion."), which shares its words with the
 /// goblin priestess's sleeping draught that `NEVER` refuses. And Withers' hirelings, hired once and let go at once for the achievement
 /// "Outsourcing" ([`crate::play::story::upkeep::hire`]), with the companion swap's lines that have one make room for the hireling. And the
-/// Emperor's night, on the side branch for "Mind Blown" only.
+/// Emperor's night, on the side branch for "Mind Blown" only. And Lae'zel the hero's "Even without your queen's blessing, you have earned the right to survive." on
+/// the docks, which holds the "without you" of a farewell.
 pub(super) const DESPITE_NEVER: &[&str] = &[
+    "right to survive",
     "drink the potion",
     "lean in towards it",
     "take its tentacle",

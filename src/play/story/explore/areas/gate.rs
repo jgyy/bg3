@@ -191,11 +191,6 @@ pub(crate) fn newest_save() -> Option<Save> {
     newest(|_| true)
 }
 
-/// The number of the newest quicksave in the game's folder, the one its key loads.
-pub(crate) fn newest_quicksave() -> Option<u64> {
-    newest(|quick| quick).map(|(_, number, _)| number)
-}
-
 /// The newest save in the game's folder of a kind `wanted` (told whether it is a quicksave).
 fn newest(wanted: fn(bool) -> bool) -> Option<Save> {
     let (tell, told) = std::sync::mpsc::channel();

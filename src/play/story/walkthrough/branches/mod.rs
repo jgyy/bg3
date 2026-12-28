@@ -8,7 +8,7 @@ mod ceremorphosis;
 mod emperor;
 pub(super) mod forge;
 pub(super) mod orchid;
-mod sazza;
+pub(super) mod sazza;
 
 use std::time::{Duration, Instant};
 

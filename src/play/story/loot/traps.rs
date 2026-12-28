@@ -20,6 +20,7 @@ use crate::map::classes::{of_trap, Class};
 use crate::map::route::Kept;
 use crate::play::combat::kit::spend;
 use crate::play::story::chart;
+use crate::play::story::walkthrough::urge::Lead;
 use crate::play::{Player, Step};
 
 /// The logger of this module.
@@ -31,7 +32,7 @@ pub(crate) const KIT: &str = "TOOL_GEN_Disam_Toolkit_A_22c74b5e-bef2-41b1-b9ed-f
 const ROLL: &str = "bg3bot_disarm";
 /// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out
 /// exploring or hunting, in metres.
-pub(super) const REACHES: (f64, f64) = (8.0, 12.0);
+const REACHES: (f64, f64) = (8.0, 12.0);
 /// How far from the host one that a check of the party's has shown is gone up to, flat, and up or down, in metres. ("for all the perception checks when character discovers ANYTHING, just
 /// interact with it", the user, 2026-12-27: 131 of 229 finds were traps, told in the log and walked past unless they lay within eight metres of the way.)
 const NOTICED: (f64, f64) = (25.0, 3.0);
@@ -65,7 +66,9 @@ const BOXES: [&str; 10] = ["chest", "cont_", "container", "bookcase", "keycase",
 /// How near the straight way between two a trap lies to lie across it, in metres (a gas vent fills a corridor's width).
 const ACROSS: f64 = 3.0;
 /// How near the host a trap is made safe while the party waits to be together, in metres.
-pub(crate) const WAITED_AT: f64 = 20.0;
+const WAITED_AT: f64 = 20.0;
+/// How near one lies to be disarmed by a party grown to the last level: in its very way.
+const IN_THE_WAY: f64 = 3.0;
 /// How often the traps are looked at (spotted, armed).
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How many objects are asked about in one request.
@@ -138,6 +141,24 @@ pub(crate) struct Traps {
     sheltered: Option<Instant>,
     /// the GUIDs of those a check of the party's has shown: gone up to from farther off (see [`NOTICED`])
     noticed: BTreeSet<String>,
+}
+
+/// How near the host a spotted trap is disarmed by the party of `lead` as it goes by, or while it is out exploring or hunting (`afield`).
+pub(super) fn reach(afield: bool, lead: Lead) -> f64 {
+    match (lead.grown_up(), afield) {
+        (true, _) => IN_THE_WAY,
+        (_, true) => REACHES.1,
+        _ => REACHES.0,
+    }
+}
+
+/// The same where the others may be held back by one: see [`WAITED_AT`].
+pub(crate) fn waited_at(lead: Lead) -> f64 {
+    if lead.grown_up() {
+        IN_THE_WAY
+    } else {
+        WAITED_AT
+    }
 }
 
 impl Traps {

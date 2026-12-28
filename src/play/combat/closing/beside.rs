@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::tactics::{healths, word_tells, HEAL_RANGE, LIFELESS};
+use super::tactics::{healths, undead, word_tells, HEAL_RANGE, LIFELESS};
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::play::Player;
@@ -19,7 +19,8 @@ pub(in crate::play::combat) fn ally_in_need(player: &Player, who: &str, low: f64
     let asks: Vec<Value> = others.iter().flat_map(|c| [json!({ "query": "IsAlly", "args": [who, c, null] }), json!({ "query": "IsInCombat", "args": [c, null] })]).collect();
     let answers = player.bridge.batch(&asks)?;
     let yes = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).and_then(Value::as_i64) == Some(1);
-    let friends: Vec<&str> = others.iter().enumerate().filter(|(i, _)| yes(2 * i, "/args/2") && yes(2 * i + 1, "/args/1")).map(|(_, c)| c.as_str()).collect();
+    // (No healing word tells on the undead, by the spell's own terms: the ghouls Shadowheart had called up drew the last three of hers before Ansur, 2026-12-28.)
+    let friends: Vec<&str> = others.iter().enumerate().filter(|(i, c)| yes(2 * i, "/args/2") && yes(2 * i + 1, "/args/1") && !undead(c)).map(|(_, c)| c.as_str()).collect();
     let shares = healths(player, who, &friends)?;
     let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d, max)| share <= low && d <= HEAL_RANGE && word_tells(share, max)).map(|(share, ..)| (share, c)));
     Ok(need.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c.to_string()))

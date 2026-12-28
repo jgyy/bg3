@@ -126,6 +126,9 @@ impl crate::play::story::Story {
         // (And what was chosen there is chosen again outside, whatever the bot was at as it began there: started in the middle of a talk by the fire, it led the party 360 m to the goblins'
         // temple, the teahouse on its list 60 m away, 2026-12-26.)
         self.explore.nearness.afresh |= self.gear.camped.is_some();
+        if self.gear.camped.is_some() {
+            self.roster_of.visit_for = None;
+        }
         if let (Some(came), Some((_, since))) = (self.gear.camped.take(), self.current.as_mut()) {
             *since += came.max(*since).elapsed();
         }
@@ -142,10 +145,13 @@ mod tests {
         let mut story = Story::default();
         story.camped(false);
         assert!(!story.explore.nearness.afresh, "never in the camp");
-        story.camped(true);
-        assert!(!story.explore.nearness.afresh);
+        story.roster_of.visit_for = Some("bring Jaheira home to her children");
         story.camped(false);
-        assert!(story.explore.nearness.afresh);
+        assert!(story.roster_of.visit_for.is_some(), "still on its way there");
+        story.camped(true);
+        assert!(!story.explore.nearness.afresh && story.roster_of.visit_for.is_some());
+        story.camped(false);
+        assert!(story.explore.nearness.afresh && story.roster_of.visit_for.is_none());
     }
 
     #[test]

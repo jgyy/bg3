@@ -2,6 +2,7 @@
 
 use super::super::arts;
 use super::super::kit;
+use super::super::{classes, things};
 use super::*;
 use crate::log_warning;
 use crate::play::story::walkthrough::{Done, Goal};
@@ -74,6 +75,11 @@ const FLOOR_BELOW: f64 = 3.5;
 /// How near it a cantrip is cast at it from, in metres (a fire bolt reaches eighteen).
 const CANTRIP_FROM: f64 = 15.0;
 
+/// Whether the blows left of the attack begun this turn are for the thing `o` has broken: its first was, and the thing stands.
+pub(in crate::play::combat) fn goes_on(t: &Turn, o: &Objective) -> bool {
+    matches!(o.goal, Goal::Attack(thing) if t.blows > 0 && t.out_of_reach.iter().any(|far| far == thing))
+}
+
 /// Makes for what the objective uses in the fight (or the place it gets to, or the thing it breaks), as far as the turn's movement goes
 /// along the map's way, blows or no blows (the way out is what matters), dashing first where it is farther off than that: ordered the
 /// long walk at once, the party moved a few metres a turn to the astral portal and fell short of it. A thing to break is struck once
@@ -88,14 +94,28 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         Goal::Attack(thing) if !player.bridge.is("IsCharacter", thing)? => (thing, STRIKE_FROM, true),
         _ => return Ok(None),
     };
-    // (Refused every way this turn: left to the fight.)
-    if strike && t.out_of_reach.iter().any(|far| far == item) {
+    // (Refused every way this turn, or struck with all its blows: left to the fight.)
+    let again = strike && goes_on(t, o);
+    if strike && !again && t.out_of_reach.iter().any(|far| far == item) {
+        return Ok(None);
+    }
+    // (With the bow first, where its arrows harm it, for all the blows of the turn go into it so: the hag's mushrooms stand on ledges no walk gets to and are whole again each round, and of nine
+    // fire bolts at them not one did anything, 2026-12-28.)
+    let mut shot = None;
+    if strike && (again || t.actions > 0) && matches!(things::way(player, who, item, (false, true), |_, _| true)?, Some((things::Way::Shot, does)) if does > 0.0) {
+        // (The second blow of an attack costs no action of its own: lent for the asking.)
+        t.actions += u32::from(again);
+        let paid = can_cast(player, who, t, tactics::SHOT, 0.0);
+        t.actions -= u32::from(again);
+        shot = paid?;
+    }
+    if again && shot.is_none() {
         return Ok(None);
     }
     // (A thing to break is struck from afar with a cantrip where the member has one: the High Hall's statue is big, and a blow at its
     // middle from beside it was refused six times in a second, 2026-12-17.)
     let mut cantrip = None;
-    if strike {
+    if strike && shot.is_none() {
         for spell in story::RANGED_CANTRIPS {
             if player.bridge.has_spell(who, spell)? {
                 cantrip = Some(spell);
@@ -103,7 +123,8 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
             }
         }
     }
-    let reach = if cantrip.is_some() { CANTRIP_FROM } else { reach };
+    let afar = cantrip.is_some() || shot.is_some();
+    let reach = if afar { CANTRIP_FROM } else { reach };
     // (Who casts the story's spell there goes within the spell's reach: the Emperor stopped at fifteen metres from the crown, which he
     // dominates from six, and his action went on a dash at a mind flayer, 2026-12-17.)
     let caster = casts_there(player, who, o, Some(item))?;
@@ -116,9 +137,21 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
             return Ok(None);
         }
     }
-    if d <= reach {
-        if !strike || t.actions == 0 {
+    // (Out of sight from here, it is walked nearer to, as long as there is a way nearer.)
+    let hidden = afar && d <= reach && !player.bridge.sees(who, item)?;
+    let nearer = if hidden && t.walks < MAX_WALKS { story::chart::approach_within(player, who, to, movement - 0.2, CANTRIP_FROM)?.filter(|at| flat_distance(*at, from) > 1.0) } else { None };
+    if d <= reach && nearer.is_none() {
+        if !strike || t.actions == 0 && !again {
             return Ok(None);
+        }
+        if let Some(mut cost) = shot {
+            log_info!(LOG, "{who} shoots at {item}, for {} ({d:.0} m off)", o.name);
+            let left = if again { t.blows - 1 } else { classes::extra_blows(player, who, t)? };
+            cost.action = !again;
+            t.out_of_reach.push(item.to_string());
+            cast(player, who, t, tactics::SHOT, &cost, item)?;
+            t.blows = left;
+            return Ok(Some(Step::Acted(format!("shot at {item}"))));
         }
         if let Some(spell) = cantrip {
             log_info!(LOG, "{who} casts {spell} at {item}, for {}", o.name);
@@ -143,7 +176,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     if !strike && (d > WORTH_A_FLIGHT || to[1] - from[1] > LEDGE) && arts::over_to(player, who, t, item, to, movement)? {
         return Ok(Some(Step::Acted(format!("made for {item} through the air"))));
     }
-    let walk = (d - 1.0).min(movement - 0.2);
+    let walk = if nearer.is_some() { movement - 0.2 } else { (d - 1.0).min(movement - 0.2) };
     // (Its walk spent and the place still out of the spell's reach, the caster dashes on: the turn's action is not the fight's.)
     if caster && walk < LEAST_WALK && !t.dashed && d > reach + 1.0 && t.walks < MAX_WALKS {
         if let Some((dash, cost)) = arts::dash(player, who, t)? {
@@ -163,7 +196,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     let climb = story::chart::climb_towards(player, who, to, walk)?;
     let at = match climb {
         Some(_) => None,
-        None => match story::chart::approach(player, who, to, walk)? {
+        None => match if afar { story::chart::approach_within(player, who, to, walk, CANTRIP_FROM)? } else { story::chart::approach(player, who, to, walk)? } {
             Some(at) => Some(at),
             None if caster => story::chart::approach_anyhow(player, who, to, walk)?,
             None if !strike && !matches!(o.goal, Goal::Use(_) | Goal::UseOnce(_)) => story::chart::approach(player, who, [to[0], to[1] - FLOOR_BELOW, to[2]], walk)?,
@@ -177,6 +210,10 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         // dash spent on no step, 2026-12-17.)
         if !t.no_leap && leap_over(player, who, t, item, to, movement)? {
             return Ok(Some(Step::Acted(format!("made for {item} over a gap"))));
+        }
+        // (Or through the air to what is to be broken, where the ground does not go on.)
+        if strike && d > reach && arts::over_to(player, who, t, item, to, movement)? {
+            return Ok(Some(Step::Acted(format!("made for {item} through the air"))));
         }
         return Ok(None);
     }

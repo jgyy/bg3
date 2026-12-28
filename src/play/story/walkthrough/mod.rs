@@ -39,6 +39,10 @@ pub enum Goal {
     Forge,
     /// move the pieces of a board as its riddle is solved (see [`super::strikes::board`])
     Play(&'static [Game]),
+    /// tread the code of a lock on the numbered plates before it, the host alone (see [`super::strikes::plates`])
+    Tread(&'static Code),
+    /// forge a weapon at a smith's furnace: light it, blow it hot, and set what it asks for into it by the game's own window
+    Smith(&'static Smithy),
     /// have whoever of the party can step through the mists do so over a gap nobody walks round, and find the waypoint beyond it
     Vanish(&'static Gap),
     /// have whoever of the party carries a thing throw it to a spot (see [`super::strikes::gap::throw`]): the thing, the spot's trigger, and where they stand to throw
@@ -111,6 +115,35 @@ pub struct Move {
     pub from: &'static str,
     /// the square it goes to
     pub to: &'static str,
+}
+
+/// A lock whose code is trodden on numbered plates in the floor (see [`super::strikes::plates`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Code {
+    /// what stands before the plates, journeyed to
+    pub sign: &'static str,
+    /// the spot off the plates where the others stay
+    pub before: crate::bridge::osi::Pos,
+    /// the spots walked to one after the other from there: the plates of the code, and those between them that keep off the rest
+    pub first: &'static [crate::bridge::osi::Pos],
+    /// the spots of a round after one that opened nothing, from its last plate on: one plate too many first, then the code (a number put in by a stray foot before the first
+    /// round shifts all that come after it)
+    pub again: &'static [crate::bridge::osi::Pos],
+}
+
+/// A smith's furnace a weapon is forged at (see [`super::gear::forge::smith`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Smithy {
+    /// the furnace, and the flag set on it once it is lit
+    pub furnace: (&'static str, &'static str),
+    /// its bellows, and the flag set on the furnace once it is hot
+    pub bellows: (&'static str, &'static str),
+    /// what is burnt in it first
+    pub bark: &'static str,
+    /// a part of the furnace's template once that is in
+    pub barked: &'static str,
+    /// the plain weapons it makes something of, by their names in the game's stats
+    pub weapons: &'static [&'static str],
 }
 
 /// A gap with a waypoint beyond it (see [`super::strikes`]).
@@ -326,7 +359,7 @@ pub struct Objective {
     pub apart: bool,
     /// whether whoever of the party stands nearest to what is used goes and uses it (the host may be cut off from it)
     pub anyone: bool,
-    /// the ability what is used is rolled with, where each member has a throw of their own: they use it one after the other, the ablest first
+    /// the ability what is used is rolled with, where each member has a throw of their own: they use it one after the other, the ablest first (with `retries`, the ablest every time)
     pub each: Option<Ability>,
     /// who of the company must be in the party while it is pursued (a companion's own quest): fetched from camp, another of the
     /// four staying there meanwhile (see [`super::roster`])
@@ -445,7 +478,7 @@ mod act2;
 mod curse;
 pub(in crate::play::story) mod ending;
 mod fought;
-mod gone;
+pub(crate) mod gone;
 pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
 pub(crate) use ending::ATOP;
 pub(crate) use gone::note_come_to;
@@ -458,6 +491,7 @@ pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
 pub(crate) use city::{questing, urge, BACK_OVER_THE_BRIDGE, THE_BOAT};
 pub(crate) mod interlude;
+pub(crate) mod ledger;
 pub mod progress;
 mod quests;
 pub(super) mod tadpoles;
@@ -504,7 +538,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 123] = [
+const PARTS: [&[Objective]; 124] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -516,6 +550,9 @@ const PARTS: [&[Objective]; 123] = [
     act1::fights::bulette::LINE,
     act1::fights::sword::LINE,
     act1::side::underdark::LINE,
+    act1::masterwork::BARK,
+    // (Baelen's field lies by the same tree.)
+    undone::trip::RESCUE,
     act1::after::B,
     act1::fights::cove::DUEL,
     act1::after::B1,
@@ -526,6 +563,7 @@ const PARTS: [&[Objective]; 123] = [
     act1::side::hidden::deep::LINE,
     act1::side::underdark::HEAD,
     act1::after::C1,
+    act1::masterwork::LINE,
     act1::side::cellar::LINE,
     act1::side::boosters::LINE,
     act1::side::hidden::forest::LINE,
@@ -535,7 +573,6 @@ const PARTS: [&[Objective]; 123] = [
     act1::side::hidden::deep::REPORT,
     act1::after::C2,
     waypoints::WILD,
-    undone::trip::RESCUE,
     undone::best::WILDS,
     act1::EXIT_A,
     undone::nest::ASKED,
@@ -567,7 +604,6 @@ const PARTS: [&[Objective]; 123] = [
     act2::descent::VERMIN,
     act2::descent::LAB,
     act2::descent::LINE_E,
-    act2::side::FORGE,
     curse::LINE,
     act2::sweep::REITHWIN,
     act2::moonrise::WITH_GALE,
@@ -683,6 +719,10 @@ pub(crate) fn needed(item: &str) -> bool {
             Done::Either(a, b) | Done::Both(a, b) => looked_for(a, item) || looked_for(b, item),
             _ => false,
         }
+    }
+    // (Boots of speed, but another's: on the feet of one of the party, or of a guest, they were not there to be given back to the duergar who lost them, 2026-12-27.)
+    if same(act1::side::forge::BOOTS, item) {
+        return true;
     }
     MAIN_LINE.iter().chain(branches::steps()).any(|o| {
         looked_for(&o.done, item)
@@ -810,6 +850,8 @@ mod tests {
                 | Goal::Ride(t, _)
                 | Goal::Socket(t, ..)
                 | Goal::Vanish(&Gap { shrine: t, .. })
+                | Goal::Tread(&Code { sign: t, .. })
+                | Goal::Smith(&Smithy { furnace: (t, _), .. })
                 | Goal::Throw(_, t, _)
                 | Goal::Pocket(t, _)
                 | Goal::Empty(t)

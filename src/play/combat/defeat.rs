@@ -143,8 +143,8 @@ impl Player {
             Some(pressed) if pressed.elapsed() < QUICKLOAD_AGAIN => Ok(None),
             _ => {
                 // (The key loads the newest there is, another timeline's too: that one is passed over in the menus.)
-                let newest = gate::newest_quicksave();
-                if newest.is_some_and(|number| self.laid_aside(number)) {
+                let newest = gate::newest_save().map(|(quick, number, _)| (quick, number));
+                if newest.is_some_and(|save| self.laid_aside(save)) {
                     return Ok(None);
                 }
                 self.quickload = Some(Instant::now());

@@ -98,20 +98,18 @@ pub(crate) fn controlling_status(player: &Player, mate: &str) -> Result<Option<&
     Ok(CONTROLLING.iter().zip(&answers).find(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|(s, _)| *s))
 }
 
-/// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the cursed tome of
-/// Tharchiate, the prisoners' curse of Cazador's palace. No character is ever left with one: the save before it is loaded.
-pub const LASTING: [&str; 12] = [
+/// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the prisoners' curse of
+/// Cazador's palace. No character is ever left with one: the save before it is loaded. (The curses of the Necromancy of Thay and of the
+/// Tharchiate Codex are not of them: Remove Curse lifts those, `combat::kit::days`.)
+pub const LASTING: [&str; 9] = [
     "LOW_STORMSHORETABERNACLE_GODCURSED",
     "GLO_PIXIECURSE",
     "HAG_HAGEYED",
     "CAMP_VOLO_LOBOTOMY",
-    "CURSEDTOME_THARCHIATE_CODEX",
     "LOW_CAZADORSPALACE_PRISONERSCURSE",
     "CRE_BRAINDAMAGE_INT",
     "CRE_BRAINDAMAGE_WIS",
     "CRE_BRAINDAMAGE_CON",
-    "GLO_DANGEROUSBOOK_MADNESS",
-    "GLO_DANGEROUSBOOK_MAJORMADNESS",
     "UND_MONKAMULET_HAUNTED",
 ];
 
@@ -370,7 +368,9 @@ impl Player {
                 now
             }
         };
-        let controlled = match controlling_status(self, mate) {
+        // (The host itself held by one, all of the company are enemies to it: Lae'zel, charmed by Haarlep, had Shadowheart called turned for thirty seconds, and the save was loaded in the first
+        // round, 2026-12-28.)
+        let controlled = match controlling_status(self, mate).and_then(|status| if status.is_some() { Ok(status) } else { controlling_status(self, &host) }) {
             Ok(status) => status,
             Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
             Err(e) => return Err(e),

@@ -5,9 +5,12 @@ use super::*;
 use crate::play::story::explore::rooms;
 
 pub(super) mod after;
+pub(super) mod captive;
 pub(crate) mod fights;
 pub(super) mod goblins;
 pub(crate) mod grove;
+pub(crate) mod kids;
+pub(super) mod masterwork;
 pub(crate) mod nearest;
 pub(crate) mod quests;
 pub(super) mod side;
@@ -411,18 +414,6 @@ const ELEVATOR_BEAR_MOVED: &str = "DEN_General_Event_ElevatorBearMoves_1c1694b8-
 const BEAR_ROCK: &str = "S_DEN_BearRock_80a525ad-80df-4473-944e-0ca6a5a84676";
 /// Set once the rock's reward is shown.
 const BEAR_REWARD_SHOWN: &str = "DEN_ZenBear_Event_RevealReward_c6fef36d-20b4-3f21-a2e5-e7fcedcbf316";
-/// The kid Meli, who robbed the adventurer Barth (Act1_DEN_Thieflings_RobbedAdventurer.txt), and the locket between them.
-const MELI: &str = "S_DEN_RobberKid_94e865e9-790d-4633-a378-8fb50832b5e9";
-/// Barth, the robbed adventurer in the Hollow.
-const BARTH: &str = "S_DEN_RobbedAdventurer_534bceaf-678c-40a0-8ca9-e1134f95ba0d";
-/// The locket Meli took from Barth.
-const LOCKET: &str = "S_DEN_AdventurerLocket_dbfd4598-a941-4169-927c-9e823aad81c5";
-/// Set once Barth's quarrel with Meli is over, however it ended; and set then if she got away with the locket (she runs to her stash in
-/// the tieflings' hideout and puts it there, Act1_DEN_Thieflings_Pickpockets.txt:549-554).
-const LOCKET_QUARREL: (&str, &str) =
-    ("DEN_Thieflings_State_AfterRobberKidConfront_081b5119-aa6c-8b1e-b321-d622cbe162d7", "DEN_Thieflings_Event_RobberKidSucceeded_32a8833a-dc7b-4a32-b4f5-5cefea340b5f");
-/// Set once Barth has his locket back from the party.
-const LOCKET_RETURNED: &str = "DEN_Thieflings_Event_ItemReturned_6c915bf1-176e-8c98-4804-b1b841bfe6ae";
 /// Benryn, pinned under a beam in the burning inn.
 pub(crate) const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
 /// Set once the beam is off Benryn (they then make their own way out).
@@ -770,29 +761,6 @@ pub(super) const WILDS: &[Objective] = &[
     },
     // (Moved or broken, it shows what it hides; a use does neither. It is nobody's, with next to no life.)
     Objective { optional: true, ..plain("break the rock by the zen bear", "WLD_Main_A", Goal::Attack(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
-    // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
-    // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
-    // (Her talk is the quarrel with Barth and nothing else: after it she has no word of the locket, "I'm waiting on someone" or "get
-    // lost". Done once the quarrel is over, or with Barth dead: talked to twice for nothing, and stood by for 15 s, three times on
-    // 2026-12-18, Barth having his locket back since the quarrel and lying dead with it since the tieflings left.)
-    Objective {
-        optional: true,
-        prefer: &["give it back", "return", "give the locket", "give him", "persuade", "convince", "please"],
-        avoid: &["threaten", "intimidate", "kill", "attack", "keep it", "steal"],
-        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Either(&Done::Held(LOCKET), &Done::Either(&Done::Flag(LOCKET_QUARREL.0), &Done::Dead(BARTH))))
-    },
-    // (Got away with it, she leaves it in her stash in the hideout: it is taken from there, bg3.wiki, Barth.)
-    Objective {
-        optional: true,
-        needs: Some(&Done::Flag(LOCKET_QUARREL.1)),
-        ..plain("take Barth's locket from Meli's stash", "WLD_Main_A", Goal::Take(LOCKET), Done::Either(&Done::Held(LOCKET), &Done::Either(&Done::Flag(LOCKET_RETURNED), &Done::Dead(BARTH))))
-    },
-    Objective {
-        optional: true,
-        prefer: &["give", "here", "return", "locket", "found"],
-        avoid: &["keep", "kill", "attack", "intimidate", "threaten"],
-        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Either(&Done::Lacks(LOCKET), &Done::Dead(BARTH)))
-    },
     // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
     // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
     // rest later.

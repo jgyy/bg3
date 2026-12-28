@@ -93,6 +93,11 @@ pub(crate) struct Digs {
 }
 
 impl Digs {
+    /// Is done with the mound walked to or dug at now, if there is one: whether there was.
+    pub(super) fn leave(&mut self) -> bool {
+        self.going.take().is_some_and(|going| self.done.insert(going.mound))
+    }
+
     /// Forgets which mounds were noticed as last asked.
     pub(super) fn look_anew(&mut self) {
         self.noticed = None;
@@ -129,7 +134,15 @@ fn answer(answers: &[Value], k: usize) -> Option<&Vec<Value>> {
 /// Which of the game's mounds lie in a level of these objects' GUIDs: each with what is buried under it.
 fn of_level<'a>(guids: impl Iterator<Item = &'a str>) -> Vec<(&'static str, &'static str)> {
     let here: BTreeSet<&str> = guids.collect();
-    MOUNDS.iter().filter(|(mound, _)| here.contains(guid(mound))).copied().collect()
+    MOUNDS.iter().filter(|(mound, _)| here.contains(guid(mound)) && !a_grave(mound)).copied().collect()
+}
+
+/// What the names of the graves in the Lower City's cemetery hold: the priestess of Kelemvor counts it a crime to dig there. (Three of them were dug at before her eyes, 2026-12-28.)
+const GRAVES: [&str; 2] = ["_LOW_GraveMound", "_LOW_Kurwin"];
+
+/// Whether `mound` is a grave somebody watches over.
+fn a_grave(mound: &str) -> bool {
+    GRAVES.iter().any(|name| mound.contains(name))
 }
 
 /// Which of `mounds` have something under them still (what is buried is off the stage until it is dug up), with where each lies.
@@ -222,6 +235,8 @@ fn short_walk(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool
 /// How many times [`WALK_TIME`] the walk to a mound the party has noticed may take (it may lie across the land).
 const FAR_WALK: u32 = 5;
 
+/// How long what lay under a mound takes to come up once it is dug open.
+const OPENS: Duration = Duration::from_secs(2);
 /// How long a mound a long way round leads to is let be as the party explores.
 const LATER: Duration = Duration::from_secs(5 * 60);
 
@@ -301,6 +316,11 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
     };
     let far = noticed.contains(&id) && flat_distance(at, from) > MOUND_NEAR;
     if busy.as_ref() != Some(&id) {
+        if crate::play::story::loot::lock::owned(player, &id)? {
+            log_info!(LOG, "{name}: the mound {id} belongs to somebody: let be");
+            leave(player, id);
+            return Ok(Some(Step::Acted(format!("{name}: left a mound of somebody's"))));
+        }
         // (One noticed is gone to by a long way only once the land is seen: the cellar of the apothecary lay "96 m off" the Toll House's, and the way between
         // them is 376 m by two hatches. The party climbed out for it with six crates of the Toll House's left about it, gave the mound up on the road, and
         // went down again for the crates, 2026-12-23.)
@@ -327,8 +347,16 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         return Ok(Some(Step::Acted(format!("{name}: dug something up"))));
     }
     let digging = player.story.explore.treasure.digs.going.as_ref().and_then(|going| going.dug);
+    // (Open, and nothing stands beside it: what lay there is not shown. It was dug at for the rest of a quarter of a minute, 2026-12-28.)
+    if digging.is_some_and(|(_, when)| when.elapsed() > OPENS) && player.bridge.is("IsDestroyed", &id)? {
+        log_info!(LOG, "{name}: the mound {id} is dug open, and nothing came up: left");
+        leave(player, id);
+        return Ok(Some(Step::Acted(format!("{name}: left a mound that gives nothing"))));
+    }
     let dig_time = DIG_TIME.0.div_f64(player.speed.max(1.0)).max(DIG_TIME.1);
     if digging.is_some_and(|(_, when)| when.elapsed() < dig_time) {
+        // (Digging is no standing about.)
+        player.story.stood = None;
         return Ok(Some(Step::Waited(format!("{name}: digging"))));
     }
     if !travel::walk_up(player, who, &id, 1.5, 3.0, name)? {
@@ -358,6 +386,7 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         return Ok(Some(Step::Acted(format!("{name}: left a mound that gives nothing"))));
     }
     log_info!(LOG, "{name}: {who} digs at the mound {id} (dig {})", times + 1);
+    player.story.stood = None;
     player.bridge.use_item(who, &id, "bg3bot_dig")?;
     if let Some(going) = player.story.explore.treasure.digs.going.as_mut() {
         going.dug = Some((times + 1, Instant::now()));
@@ -376,6 +405,16 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert!(found.iter().any(|(mound, under)| mound.starts_with("S_PLA_BuriedMound_03") && under.starts_with("S_PLA_BuriedChest_03")));
         assert!(of_level(std::iter::empty()).is_empty());
+        // (The graves of the cemetery are none of the party's.)
+        assert!(of_level(["6b4791ae-ad25-4531-9a3c-9b062db9a884", "e804773e-78fb-49bc-ab34-14c2fd976986"].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn a_mound_that_holds_the_party_is_left_for_good() {
+        let mut digs = Digs::default();
+        assert!(!digs.leave());
+        digs.going = Some(Going { mound: "grave".into(), since: Instant::now(), stood: None, dug: None });
+        assert!(digs.leave() && digs.done.contains("grave") && !digs.leave());
     }
 
     #[test]

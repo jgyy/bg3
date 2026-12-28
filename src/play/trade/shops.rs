@@ -366,10 +366,11 @@ const HOMES: &[(&str, &str, Pos, f64)] = &[
 
 /// The keepers of shops whom no story of the party's makes a foe: a fight with one is a mishap. (Not the hag, whoever is of the cult or the goblins, nor those some quest may set against the
 /// party: Mystic Carrion, Danthelon, Rolan and Lorroakan. Nor the two at Felogyr's, who are of Bane's people and are beaten for the toys' quest: held for a mishap, that fight was taken back three
-/// times in as many minutes, 2026-12-27.)
+/// times in as many minutes, 2026-12-27. Nor the quartermaster of Wyrm's Rock, who stands by Gortash's garrison once it is up in arms: the way to the prison was taken back as often,
+/// 2026-12-28.)
 const PEACEFUL: &[&str] = &[
-    DAMMON, ARRON, OKTA, MATTIS, MOL, BLURG, DERRYTH, OMELUUM, TALLI, BARCUS, HUMBLETOES, FENTONSON, FYTZ, TEFOCO, NANSI, TOLNA, MOHAN, HELSIK, THRUMBO, DONDO, BAREKI, GANNET, ARKLEIA, HORST, GLYNDA,
-    GRISKA, EXXVIKYAP, BUMPNAGEL, POPPER, BONEY,
+    DAMMON, ARRON, OKTA, MATTIS, MOL, BLURG, DERRYTH, OMELUUM, TALLI, BARCUS, HUMBLETOES, FENTONSON, FYTZ, TEFOCO, NANSI, TOLNA, MOHAN, HELSIK, THRUMBO, DONDO, BAREKI, GANNET, HORST, GLYNDA, GRISKA,
+    EXXVIKYAP, BUMPNAGEL, POPPER, BONEY,
 ];
 
 /// Whether `who` keeps a shop and has no quarrel with the party ([`PEACEFUL`]).
@@ -440,6 +441,8 @@ mod tests {
                 assert!(!peaceful(foe), "{}: {foe} is beaten by the plan, and the fight taken back", o.name);
             }
         }
+        // (Of the garrison of Wyrm's Rock.)
+        assert!(!peaceful(ARKLEIA) && known(ARKLEIA));
     }
 
     #[test]

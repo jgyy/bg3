@@ -131,7 +131,7 @@ pub(crate) const LEDGER: [Keeper; 29] = [
         who: "Arabella",
         flag: "CAMP_ArabellaPowers_State_JergalToldToLeave_3d22614e-8762-8aec-4537-9d50abb97b23",
         side: Side::Good,
-        cover: Cover::Walk("send Arabella to camp and promise to find her parents"),
+        cover: Cover::Walk("hear Withers out on where Arabella is to go"),
     },
     Keeper {
         who: "Counsellor Florrick",

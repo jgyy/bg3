@@ -13,12 +13,12 @@ use super::super::progress::{done, farming, flag_set, open, rounds};
 use super::super::{gone, urge, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
-use super::{after, side, LEADERS_DEAD};
+use super::{after, kids, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::gear::forge::HAMMER;
-use crate::play::story::{chart, explore, target, waypoint};
+use crate::play::story::{chart, explore, roster, target, waypoint};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
@@ -46,10 +46,18 @@ const HOLDS: Duration = Duration::from_secs(20);
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 25] = [
+const AFTER: [(&str, &str); 33] = [
+    // (Doni opens his hatch to whoever names the Dragon's Lair, which the boy saved from the harpies tells of: asked before him he only stared, was given up, and Mol was never met, 2026-12-26.)
+    ("ask Doni for the Dragon's Lair", "hear the boy the harpies sang to"),
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
     ("meet Mol in the children's hideout", "go down Doni's hatch"),
     ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
+    // (Meli hides the locket in the hideout once she got away with it, and Mattis has no trick left for the children's friend.)
+    (kids::MELI_HELPED, kids::BARTH_JOINED),
+    ("go down Doni's hatch", kids::MELI_HELPED),
+    ("meet Mol in the children's hideout", kids::TRICK_SEEN),
+    (kids::STASH_EMPTIED, "go down Doni's hatch"),
+    ("climb out of the children's hideout", kids::STASH_EMPTIED),
     // (Nettie lets the party into the library the jar stands in, and minds a hand on it before.)
     ("take the parasite from the druids' library", "tell the healer Nettie of the parasite"),
     ("denounce Kagha before the druids", "find the shadow druids' letter in the swamp"),
@@ -68,6 +76,8 @@ const AFTER: [(&str, &str); 25] = [
     // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
     // men and the elder's, eleven of them, 2026-12-23.)
     ("break the cave-in over Nere", "take up the duergar elder's offer"),
+    ("break the cave-in over Nere", "talk the runaway gnome Philomeen out of her runepowder"),
+    (after::PUT_OUT_THE_EYE, "take up the duergar elder's offer"),
     ("step over the lava to the Ancient Forge's waypoint", "break the cave-in over Nere"),
     // (The Arcane Tower from without to its foot: each turret before what it looks down on, the mushrooms on the way down to the garden, and the bloom for the generator there.)
     ("shoot down the turret by the Arcane Tower's entrance", "shoot down the turret on the way to the Arcane Tower"),
@@ -78,6 +88,11 @@ const AFTER: [(&str, &str); 25] = [
     ("take a Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
     ("take the other Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
 ];
+
+/// The like, where the one before is waited for only as long as it can be done: with the rubble down the duergar draw, so Thrinn has had her boots back before (where the party has them), and the
+/// eye is out (where the elder asked for it).
+const AFTER_WHERE_OPEN: [(&str, &str); 3] =
+    [("break the cave-in over Nere", side::forge::BOOTS_BACK), ("break the cave-in over Nere", after::PUT_OUT_THE_EYE), (after::PUT_OUT_THE_EYE, side::forge::BOOTS_BACK)];
 
 /// The steps of the main story over the land's surface that nothing hangs on when they are done: in a campaign played for its quests they are taken up by their nearness as the side matters
 /// are. (The windmill's gnome cut the side matters in two: from the grove to the windmill, back to the grove for a squirrel, and out again to the crypt, 1,400 m, "still quite a lot of wasted
@@ -239,6 +254,12 @@ fn builds_on(player: &mut Player, host: &str, o: &Objective) -> Result<bool, Bri
             return Ok(true);
         }
     }
+    for (_, before) in AFTER_WHERE_OPEN.iter().filter(|(step, _)| *step == o.name) {
+        let Some(before) = MAIN_LINE.iter().find(|m| m.name == *before) else { continue };
+        if !player.story.given_up.contains_key(before.name) && open(player, host, before.level, before)? {
+            return Ok(true);
+        }
+    }
     Ok(false)
 }
 
@@ -375,6 +396,11 @@ pub(in crate::play::story::walkthrough) fn nearest(
     }
     if let Some(join) = among(ACROSS) {
         return Ok(Some((join, 0.0)));
+    }
+    // (What the camp was come to for is seen through: no walk leads to anything from there, the first by the line was taken instead, and the party left the camp again without Jaheira, for
+    // whom it had come, to come back for her a moment later: seven times in a minute and a half, 2026-12-28.)
+    if let Some(same) = roster::in_camp_for(player, host).and_then(among) {
+        return Ok(Some((same, 0.0)));
     }
     // (Not what was chosen in the camp, where no walk leads to any: Halsin told of Art Cullagh there, the party walked off to the battlefield from the inn Art lies in, 2026-12-25.)
     let afresh = std::mem::take(&mut player.story.explore.nearness.afresh);
@@ -758,7 +784,7 @@ mod tests {
     #[test]
     fn every_step_that_builds_on_another_is_named_after_it() {
         let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
-        for (step, before) in AFTER {
+        for (step, before) in AFTER.into_iter().chain(AFTER_WHERE_OPEN) {
             assert!(MAIN_LINE[at(step)].level == LAND && MAIN_LINE[at(step)].optional, "{step}: a side matter of the land");
             assert!(at(before) < at(step), "{step}: named after {before}");
         }

@@ -72,6 +72,12 @@ const LAST_GATES: i64 = 10;
 const TWELFTH: i64 = 12;
 
 impl Lead {
+    /// Whether the party has grown as far as there is to grow, in a campaign played for its quests: no body, crate or trap off its way is worth a step of it any more. ("help reduce all the
+    /// roaming around make it more efficient", the user, 2026-12-28: two metres of every five walked before the last battle were over ground just walked.)
+    pub(crate) fn grown_up(self) -> bool {
+        self.quests && self.level >= TWELFTH
+    }
+
     /// The level a gate that asks for `level` asks of the party. The Dark Urge's goes through the third act's a level short: into the city at 9, to the tribunal at 10, to Orin and the
     /// after ("now focus on the 2 steam achievements for this playthrough", the user, 2026-12-24). The eleventh level has the fighter's third blow and the casters' sixth circle; the
     /// twelfth would cost 24,000 experience more for little else, and Ketheric fell to this party at the first try, a level short as well. But once the father's gift is taken the brain alone
@@ -518,8 +524,8 @@ mod tests {
     fn the_iron_for_the_second_mending_is_fetched_though_the_first_is_done() {
         let iron = &MAIN_LINE[at(FOR_HER_HEART)];
         assert!(iron.level == "WLD_Main_A" && iron.optional && at(FOR_HER_HEART) < at("have Dammon finish Karlach's engine at Last Light"));
-        let Done::Either(&Done::Flag(held), &Done::Flag(second)) = iron.done else { panic!("done with iron in hand, or with no more use for it") };
-        assert!(held.contains("HasInfernalMetal") && second.contains("KarlachSecondUpgrade"), "not with the first mending");
+        let Done::Either(&Done::Held(held), &Done::Flag(second)) = iron.done else { panic!("done with iron in hand, or with no more use for it") };
+        assert!(held.contains("InfernalMetal") && second.contains("KarlachSecondUpgrade"), "not with the first mending");
     }
 
     #[test]

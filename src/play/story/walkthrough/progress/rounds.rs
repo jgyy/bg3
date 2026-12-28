@@ -51,6 +51,8 @@ const THROUGH_THE_CITY: &[Haul] = &[
             // (The sewers and the undercity below them, the Stone Lord and the Guild behind the party.)
             ("find the waypoint City Sewers", "find the waypoint City Sewers"),
             ("find the waypoint Undercity Ruins", "find the waypoint Undercity Ruins"),
+            // (Among the streets' errands it was the first stop of the round from the docks, 667 m down to the ruins and back up again, with the temple beside it still to come, 2026-12-28.)
+            ("take Dribbles' head from the hanged by the ruins", "take Dribbles' head from the hanged by the ruins"),
             ("find the waypoint Temple of Bhaal", "find the waypoint Temple of Bhaal"),
             ("grow to level 12 for Bhaal's temple", "open Bhaal's temple with the amulet"),
             ("go to Orin in her temple", "send Halsin home from Orin's altar"),
@@ -69,14 +71,19 @@ const THROUGH_THE_CITY: &[Haul] = &[
             ("stock up in the Lower City's shops", "stock up in the Lower City's shops"),
             ("open Tolna's office", "leave the Sorcerous Vault"),
             ("step into Ramazith's Tower", "leave Ramazith's Tower"),
-            ("let Gale read the Annals of Karsus", "let Gale read the Annals of Karsus"),
+            ("read the Tharchiate Codex", "let Gale read the Annals of Karsus"),
             ("tell Dame Aylin of Lorroakan", "sleep until Dame Aylin is back from the tower"),
             ("hear Elminster out for Gale", "hear Elminster out for Gale"),
+            // (Told of her summons he goes ahead to her shrine and waits there, out of the party: gone to at once, and the fourth is had back. Left for after the palace, the party walked over to him
+            // in the middle of that, turned round twelve metres from her statue, and was to come there once more, 2026-12-28.)
+            ("bring Gale before Mystra", "bring Gale before Mystra"),
             // (Szarr Palace, and with Astarion along still the Gur, who camp by Mystra's altar and the way to the bridge.)
             ("talk past the guards of the Central Watch Tower", "ride the dais down to Cazador's dungeon"),
             ("find the waypoint Cazador's Dungeon", "find the waypoint Cazador's Dungeon"),
             ("open the gate to Cazador's cells", "tell the Gur that Cazador is dead"),
-            ("bring Gale before Mystra", "bring Gale before Mystra"),
+            // (The ground no errand led over, the last thing in the city: standing in the line where it does, it came before all of the above, and the party was off round the docks with Orin, the
+            // cloister and the Throne still to come, 2026-12-28.)
+            ("walk what is left of the Lower City", "walk what is left of the Lower City"),
         ],
     },
     // (The House of Hope after Gortash: what is wanted of it is told by Raphael in Sharess' Caress, over the same bridge, and Helsik leads nobody there who does not know it. Before the
@@ -238,7 +245,8 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 "take the parasites of the foundry's shipment",
                 "take the parasite from the Lodge",
                 "take the parasite from Sorcerous Sundries",
-                "take the parasite from the Counting House's sixth vault",
+                "tread the code of the Counting House's great door",
+                "have Astarion pick the Counting House's sixth vault for its parasite",
                 "take the parasite from the laboratory under Crimson Draughts",
                 "hear what Nina Dortmell is at in the graveyard",
                 "tell the Mortarch of Nina",
@@ -278,7 +286,6 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 "find the waypoint Heapside Strand",
                 "take Dribbles' pelvis from the empty lodging",
                 "take Dribbles' arm from Peartree's cellar",
-                "take Dribbles' head from the hanged by the ruins",
             ],
         }],
         elsewhere: &[],
@@ -438,6 +445,7 @@ mod tests {
             "strike Lorroakan down in his tower",
             "beat Cazador into his coffin",
             "tell the Gur that Cazador is dead",
+            "walk what is left of the Lower City",
             "go back to Wyrm's Rock for Gortash",
             "beat Raphael",
             "stock up for the brain",

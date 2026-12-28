@@ -628,17 +628,22 @@ const OUT_OF_WALKS: f64 = 3.0;
 /// where the straight line is a wall); None when the level has no map, `who` stands off it, or the way starts with a
 /// jump or a climb.
 pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
-    approached(player, who, to, reach, true)
+    approached(player, who, to, reach, (true, OUT_OF_WALKS))
+}
+
+/// [`approach`] to where `to` can be shot at: the way may end as far as `short` metres from it.
+pub(crate) fn approach_within(player: &mut Player, who: &str, to: Pos, reach: f64, short: f64) -> Result<Option<Pos>, BridgeError> {
+    approached(player, who, to, reach, (true, short))
 }
 
 /// [`approach`] over the spots kept off too (where harm lay, where a way failed): for who has to get there whatever it costs. (Atop the brain a hundred such spots shut the Emperor's way
 /// to the crown nine metres short of it, 2026-12-24.)
 pub(crate) fn approach_anyhow(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
-    approached(player, who, to, reach, false)
+    approached(player, who, to, reach, (false, OUT_OF_WALKS))
 }
 
-/// [`approach`], round the spots kept off where `round` is set.
-fn approached(player: &mut Player, who: &str, to: Pos, reach: f64, round: bool) -> Result<Option<Pos>, BridgeError> {
+/// [`approach`], round the spots kept off where `round` is set, by a way that ends at most `short` metres from it.
+fn approached(player: &mut Player, who: &str, to: Pos, reach: f64, (round, short): (bool, f64)) -> Result<Option<Pos>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
@@ -646,7 +651,7 @@ fn approached(player: &mut Player, who: &str, to: Pos, reach: f64, round: bool) 
     let Some(found) = route_for(&map.grid, from, to, &links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps) else {
         return Ok(None);
     };
-    if found.short > OUT_OF_WALKS {
+    if found.short > short {
         // (No walk gets to it: an enemy on a ledge, in the air. Walking about below it gets nowhere.)
         return Ok(None);
     }

@@ -218,18 +218,15 @@ pub(crate) const LINE: &[Objective] = &[
             Done::Either(&BENRYN_DEAD, &Done::Either(&Done::Flag(REACHED_WIFE), &Done::Step(HALF_ELF, "ReachedWife"))),
         )
     },
-    // The dowry (quest PLA_StuckHalfElf, steps KnowDowry and DowryGold): the haystack used, a Perception check against 15 of whoever uses
-    // it (one each, with advantage once the dowry is known of) shows the chest (Act1_PLA_TavernInvestigation_Surroundings.txt:78, 784-790;
-    // GLO_Skillchecks.txt:528-538, a check of the item's use, `UseStarted`), and the ring is taken out of it. Handing it to Benryn is a
-    // use of an item on a person (his event GiveDowry, line 68): no goal does that yet, so the ring stays in the pack till one does.
-    // (Used, not walked up to: stood beside for 15 s, nothing came of it and it was given up, 2026-12-18. Used once: a use after the check is rolled
-    // asks nothing more (no die came of the other three, 2026-12-19), and four of them stood the party in the barn for 16 s.)
+    // The dowry (quest PLA_StuckHalfElf, steps KnowDowry and DowryGold): the haystack used, a Perception check against 15 of whoever uses it (one each, with advantage once the dowry is
+    // known of) shows the chest (Act1_PLA_TavernInvestigation_Surroundings.txt:78, 784-790; GLO_Skillchecks.txt:528-538), and the ring is taken out of it and given to Benryn below. Each of
+    // the party has one throw, the keenest eye first: a second use by the same hand asks nothing more (2026-12-19), and with the host's alone it was missed in four of the five runs.
     Objective {
         optional: true,
         ..plain(
             "look in the barn's hay for the dowry chest",
             "WLD_Main_A",
-            Goal::UseOnce(HAY_STACK),
+            Goal::TryEach(HAY_STACK),
             Done::Either(&Done::There(DOWRY_CHEST), &Done::Either(&Done::Held(DOWRY_RING), &Done::Flag(HAS_DOWRY))),
         )
     },

@@ -64,6 +64,8 @@ pub(in crate::play::combat) struct Fuses {
     played: BTreeMap<String, i64>,
     /// who found no way to which, and in what round: it is another's to take apart meanwhile
     wayless: Vec<(&'static str, String, i64)>,
+    /// who has set out for which, and in what round: it stays theirs for the turn
+    set_out: Vec<(&'static str, String, i64)>,
     /// the one somebody has in hand, and since when
     in_hand: Option<(&'static str, Instant)>,
 }
@@ -101,13 +103,17 @@ fn best(hands: &[Hand]) -> Option<usize> {
 
 /// Who takes which switch apart, of the `hands` each has (one entry for each of the party, in the same order; None for one who is down): the one the
 /// fewest get to in time is seen to first, and nobody has two while another is free. (Two dropped in one round and both were Lae'zel's: Astarion and
-/// Wyll fought on, and the second burnt the Gondians, 2026-12-22.)
-fn share(hands: &[Vec<Option<Hand>>]) -> Vec<Option<usize>> {
+/// Wyll fought on, and the second burnt the Gondians, 2026-12-22.) `bound` is who has set out for each already, whose it stays. (Lae'zel had dashed and gone half the way to
+/// one when Astarion found no way to the other: she turned round for that, her metres ran out between the two, and the Gondians burnt, 2026-12-28.)
+fn share(hands: &[Vec<Option<Hand>>], bound: &[Option<usize>]) -> Vec<Option<usize>> {
     let timely = |of: &[Option<Hand>]| of.iter().flatten().filter(|h| h.has > 0 && h.takes <= h.has).count();
     let mut order: Vec<usize> = (0..hands.len()).collect();
     order.sort_by_key(|i| timely(&hands[*i]));
-    let mut given = vec![None; hands.len()];
+    let mut given: Vec<Option<usize>> = (0..hands.len()).map(|i| bound.get(i).copied().flatten().filter(|who| hands[i].get(*who).is_some_and(Option::is_some))).collect();
     for i in order {
+        if given[i].is_some() {
+            continue;
+        }
         let pick = |busy: &[Option<usize>]| {
             let free: Vec<(usize, Hand)> = hands[i].iter().enumerate().filter(|(who, _)| !busy.contains(&Some(*who))).filter_map(|(who, hand)| Some((who, (*hand)?))).collect();
             best(&free.iter().map(|(_, hand)| *hand).collect::<Vec<_>>()).map(|k| free[k].0)
@@ -206,7 +212,9 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
         }
         switches.push((switch, at, hands));
     }
-    let given = share(&switches.iter().map(|(.., hands)| hands.clone()).collect::<Vec<_>>());
+    let set_out = |switch: &str| player.combat.fuses.set_out.iter().find(|(which, _, when)| *which == switch && *when == round).and_then(|(_, one, _)| party.iter().position(|m| same(m, one)));
+    let bound: Vec<Option<usize>> = switches.iter().map(|(switch, ..)| set_out(switch)).collect();
+    let given = share(&switches.iter().map(|(.., hands)| hands.clone()).collect::<Vec<_>>(), &bound);
     for ((switch, at, hands), chosen) in switches.into_iter().zip(given) {
         let Some(mine) = chosen.filter(|i| same(&party[*i], who)).and_then(|i| hands[i]) else { continue };
         if player.bridge.distance(who, switch)?.is_some_and(|d| d <= AT_HAND) {
@@ -217,12 +225,15 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
             return Ok(Some(Step::Acted(format!("took {switch} in hand"))));
         }
         if let Some(step) = throne::go(player, who, t, switch, at, mine.far, movement, true)? {
+            player.combat.fuses.set_out.retain(|(which, _, when)| *which != switch && *when == round);
+            player.combat.fuses.set_out.push((switch, who.to_string(), round));
             return Ok(Some(step));
         }
         // (No step was made for it this turn: another's to take, whose turn may be running beside this one. Karlach and Astarion each dashed for one, found no way and ended their
         // turns, and nobody else set out, 2026-12-26.)
         if t.walks == 0 {
             log_info!(LOG, "{who} finds no way to {switch} ({:.0} m off, {movement:.1} m of movement): another is to take it", mine.far);
+            player.combat.fuses.set_out.retain(|(which, ..)| *which != switch);
             player.combat.fuses.wayless.push((switch, who.to_string(), round));
             continue;
         }
@@ -260,9 +271,10 @@ mod tests {
     fn two_lit_at_once_are_two_peoples() {
         let hand = |far: f64, has: i64| Some(Hand { odds: 1.0, takes: turns_for(far, 0.0), has, far });
         let (near, by_one) = (vec![hand(3.0, 1), hand(12.0, 1), None], vec![hand(5.0, 1), hand(40.0, 1), None]);
-        assert_eq!(share(&[near.clone(), by_one.clone()]), [Some(1), Some(0)], "the one only the first gets to is theirs");
-        assert_eq!(share(std::slice::from_ref(&near)), [Some(0)], "one alone goes to the nearest");
-        assert_eq!(share(&[vec![hand(3.0, 1), None], vec![hand(5.0, 1), None]]), [Some(0), Some(0)], "nobody else stands: both are theirs");
+        assert_eq!(share(&[near.clone(), by_one.clone()], &[]), [Some(1), Some(0)], "the one only the first gets to is theirs");
+        assert_eq!(share(&[near.clone(), by_one.clone()], &[Some(0), None]), [Some(0), Some(1)], "whoever has set out for one keeps it, and the other goes for the second");
+        assert_eq!(share(std::slice::from_ref(&near), &[]), [Some(0)], "one alone goes to the nearest");
+        assert_eq!(share(&[vec![hand(3.0, 1), None], vec![hand(5.0, 1), None]], &[]), [Some(0), Some(0)], "nobody else stands: both are theirs");
     }
 
     #[test]

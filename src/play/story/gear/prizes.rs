@@ -20,6 +20,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::chart;
 use crate::play::story::explore::off_limits;
+use crate::play::story::loot::keys;
 use crate::play::{Player, Step};
 
 /// One of the best pieces of equipment, and where it lies.
@@ -451,7 +452,8 @@ fn standing(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static 
         return Ok(Vec::new());
     }
     weigh(player, land)?;
-    let rank = |p: &Prize| player.story.gear.prizes.ranks.as_ref().and_then(|(_, _, ranks)| ranks.get(p.held).copied()).unwrap_or(p.rank);
+    let ranks = player.story.gear.prizes.ranks.as_ref().map(|(_, _, ranks)| ranks.clone()).unwrap_or_default();
+    let rank = |p: &Prize| ranks.get(p.held).copied().unwrap_or(p.rank);
     let asks: Vec<Value> = of
         .iter()
         .flat_map(|p| {
@@ -470,6 +472,9 @@ fn standing(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static 
             if !player.bridge.is("IsDead", owner)? {
                 continue;
             }
+        }
+        if keys::out_of_hand(player, prize.held)? {
+            continue;
         }
         out.push((prize, at, rank(prize)));
     }
