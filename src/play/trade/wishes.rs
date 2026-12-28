@@ -13,7 +13,7 @@
 //! advantage it gives on every attack; its price in saving throws is too high for the others.
 
 use crate::bridge::osi::same;
-use crate::play::story::walkthrough::{ASTARION, KARLACH, LAEZEL, SHADOWHEART, WYLL};
+use crate::play::story::walkthrough::{ASTARION, GALE, KARLACH, LAEZEL, SHADOWHEART, WYLL};
 
 /// A ware worth its gold by name.
 pub(crate) struct Wish {
@@ -126,6 +126,25 @@ pub(crate) fn wish(stat: &str) -> Option<&'static Wish> {
     WISHES.iter().find(|w| w.stat == stat)
 }
 
+/// What serves nobody but a warlock of those wished for for Wyll: a hat that makes its wearer the more winning, by which no wizard casts.
+const HIS_ALONE: [&str; 1] = ["MAG_GleamingSorcery_Hat"];
+
+/// Whom of `party` a thing wished for for `who` is for: them, or Gale in Wyll's place where the one is of it and the other is not. (The staves, gloves and cloaks of one who casts were wished for
+/// for Wyll by name, whose campaign it was as the list was made: in the campaigns without him Gale, who casts as he does, had none of them bought, 2026-12-28.)
+fn stands_for(stat: &str, who: &'static str, party: &[String]) -> &'static str {
+    let there = |c: &str| party.iter().any(|member| same(member, c));
+    if same(who, WYLL) && !there(WYLL) && there(GALE) && !HIS_ALONE.contains(&stat) {
+        GALE
+    } else {
+        who
+    }
+}
+
+/// Whether what `wish` tells of is wished for for `member` of `party`.
+pub(crate) fn wished_for(wish: &Wish, member: &str, party: &[String]) -> bool {
+    same(stands_for(wish.stat, wish.who, party), member)
+}
+
 /// What a wished thing is worth to the one it is for, beside what else the party wears (see `gear::worth`: a rare thing with a boost
 /// or two comes to two or three points): more the later in the story it is sold, and the more it is wanted.
 pub(crate) fn points(wish: &Wish) -> f64 {
@@ -163,7 +182,7 @@ const FOUND: [(&str, &str, f64); 12] = [
 /// for is not of the party (it is anybody's then, for what its numbers tell).
 pub(crate) fn meant(stat: &str, party: &[String]) -> Option<(&'static str, f64)> {
     let found = FOUND.iter().find(|(name, ..)| *name == stat).map(|&(_, who, worth)| (who, worth));
-    found.or_else(|| wish(stat).map(|wish| (wish.who, points(wish)))).filter(|(who, _)| party.iter().any(|member| same(member, who)))
+    found.or_else(|| wish(stat).map(|wish| (stands_for(stat, wish.who, party), points(wish)))).filter(|(who, _)| party.iter().any(|member| same(member, who)))
 }
 
 /// The act a land of the game is of.
@@ -177,15 +196,15 @@ fn act(land: &str) -> u8 {
 
 /// Whether something is wished for by name, and wanted, for `member`'s `slot` in the act of this `land`: nothing else is bought for the
 /// place then (a staff bought for its numbers at the first trader, 2026-12-18, and the one wished for two traders on).
-pub(crate) fn spoken_for(land: &str, member: &str, slot: i64) -> bool {
-    ![BODY, RING].contains(&slot) && WISHES.iter().any(|w| w.act == act(land) && w.rank <= 2 && w.slot == slot && same(w.who, member))
+pub(crate) fn spoken_for(land: &str, member: &str, slot: i64, party: &[String]) -> bool {
+    ![BODY, RING].contains(&slot) && WISHES.iter().any(|w| w.act == act(land) && w.rank <= 2 && w.slot == slot && wished_for(w, member, party))
 }
 
 /// What the things wanted most that `traders` sell in the act of this `land`, for those of `party`, are worth together in gold: what is kept for them while
 /// anything else is bought on the way to those traders.
 pub(crate) fn ahead(land: &str, traders: &[&str], party: &[String]) -> i64 {
     let sold = |w: &Wish| w.act == act(land) && traders.iter().any(|trader| trader.ends_with(w.trader));
-    WISHES.iter().filter(|w| w.rank == 1 && sold(w) && party.iter().any(|member| same(member, w.who))).map(|w| w.worth).sum()
+    WISHES.iter().filter(|w| w.rank == 1 && sold(w) && party.iter().any(|member| wished_for(w, member, party))).map(|w| w.worth).sum()
 }
 
 #[cfg(test)]
@@ -219,8 +238,20 @@ mod tests {
         assert_eq!(ahead("WLD_Main_A", &[dammon], &party), 54, "the shield of the first act");
         assert_eq!(ahead("CTY_Main_A", &[dammon], &party), 0, "what he sells Karlach in the last act is not this party's");
         assert_eq!(ahead("WLD_Main_A", &[], &party), 0);
-        assert!(spoken_for("WLD_Main_A", WYLL, 3) && !spoken_for("WLD_Main_A", WYLL, 1), "a staff is wished for; no armour is");
-        assert!(!spoken_for("WLD_Main_A", SHADOWHEART, 7), "a ring wished for leaves the other hand's");
-        assert!(!spoken_for("SCL_Main_A", WYLL, 3) && spoken_for("CTY_Main_A", WYLL, 10));
+        let spoken = |land: &str, member: &str, slot: i64| spoken_for(land, member, slot, &party);
+        assert!(spoken("WLD_Main_A", WYLL, 3) && !spoken("WLD_Main_A", WYLL, 1), "a staff is wished for; no armour is");
+        assert!(!spoken("WLD_Main_A", SHADOWHEART, 7), "a ring wished for leaves the other hand's");
+        assert!(!spoken("SCL_Main_A", WYLL, 3) && spoken("CTY_Main_A", WYLL, 10));
+    }
+
+    #[test]
+    fn gale_has_what_a_caster_wishes_for_where_wyll_is_not() {
+        let without = vec![SHADOWHEART.to_string(), LAEZEL.to_string(), GALE.to_string(), KARLACH.to_string()];
+        let mut both = without.clone();
+        both.push(WYLL.to_string());
+        let of = |stat: &str, party: &[String]| meant(stat, party).map(|(who, _)| who);
+        assert_eq!((of("MAG_EndGameCaster_Cloak", &without), of("MAG_EndGameCaster_Cloak", &both)), (Some(GALE), Some(WYLL)));
+        assert_eq!(of("MAG_GleamingSorcery_Hat", &without), None, "it makes a warlock's spells the better, no wizard's");
+        assert!(spoken_for("WLD_Main_A", GALE, 3, &without) && !spoken_for("WLD_Main_A", GALE, 3, &both));
     }
 }

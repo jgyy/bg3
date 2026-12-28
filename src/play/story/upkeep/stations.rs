@@ -35,6 +35,8 @@ const LAST: &str = STATIONS[6];
 const SPENT: &str = "823a1b67-0a13-4508-ae67-88312ee386ea";
 /// How far off a station is walked to, in metres.
 const WALK_TO: f64 = 90.0;
+/// How far off one is walked to that is only passed by: where no night is asked for, and before the helm of the ship. (Not from within the helm: whatever is hurt there is whole again once the ship is down.)
+const PASSED_BY: f64 = 30.0;
 /// How near the user walks up to it, and how near it does where the walking gets no nearer.
 const USE_AT: (f64, f64) = (2.0, 4.0);
 /// The share of its hit points under which one of the party is worth a station's restoring.
@@ -80,12 +82,13 @@ fn let_be(age: Duration, times: u32, left_at: f64, d: f64, last: bool) -> bool {
 }
 
 /// Restores the party at a station it can get to, where it needs it (one of it worn, or the casters short of slots): the host walks up to
-/// the nearest that is not spent, the party gathers, and the host uses it. The step, or None where there is none or no need.
-pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+/// the nearest that is not spent, the party gathers, and the host uses it. One at hand only ([`PASSED_BY`]), unless it is to go `far` for it. The step, or None where there is none
+/// or no need.
+pub(super) fn restore(player: &mut Player, host: &str, far: bool) -> Result<Option<Step>, BridgeError> {
     if player.story.upkeep.stations.used.is_some_and(|t| t.elapsed() < TAKES) {
         return Ok(Some(Step::Waited("the party is being restored".into())));
     }
-    let Some(station) = nearest(player, host)? else {
+    let Some(station) = nearest(player, host, if far { WALK_TO } else { PASSED_BY })? else {
         player.story.upkeep.stations.walking = None;
         return Ok(None);
     };
@@ -144,8 +147,8 @@ fn leave(player: &mut Player, host: &str, station: String) -> Result<Option<Step
     Ok(None)
 }
 
-/// The nearest station within [`WALK_TO`] of `host` that is in the game here, not spent, and not left be of late ([`LAST`] after the others).
-fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+/// The nearest station within `reach` metres of `host` that is in the game here, not spent, and not left be of late ([`LAST`] after the others).
+fn nearest(player: &mut Player, host: &str, reach: f64) -> Result<Option<String>, BridgeError> {
     let asks: Vec<Value> = STATIONS
         .iter()
         .flat_map(|s| [json!({ "query": "GetDistanceTo", "args": [host, s, null] }), json!({ "query": "IsOnStage", "args": [s, null] }), json!({ "query": "GetTemplate", "args": [s, null] })])
@@ -162,7 +165,7 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
             let staged = at(3 * i + 1, 1)?.as_i64()? == 1;
             let template = at(3 * i + 2, 1)?.as_str()?.to_string();
             let left = out_of_reach.iter().any(|(left, at, from, times)| left == s && let_be(at.elapsed(), *times, *from, d, last));
-            (staged && d <= WALK_TO && !left && !template.contains(SPENT)).then_some((d, *s))
+            (staged && d <= reach && !left && !template.contains(SPENT)).then_some((d, *s))
         })
         .min_by(|a, b| (a.1 == LAST).cmp(&(b.1 == LAST)).then(a.0.total_cmp(&b.0)))
         .map(|(_, s)| s.to_string()))

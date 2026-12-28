@@ -147,6 +147,11 @@ impl Player {
                 if newest.is_some_and(|save| self.laid_aside(save)) {
                     return Ok(None);
                 }
+                // (A save made since the loss holds it: Us was struck down as the ship crashed, the game saved the crash, and the key brought the party back to the beach without it, 2026-12-28.)
+                if let Some((quick, number)) = self.kept.before.take().filter(|before| newest != Some(*before)) {
+                    self.load_numbered(quick, number);
+                    return Ok(None);
+                }
                 self.quickload = Some(Instant::now());
                 self.pick_newest(newest);
                 // (The game asks whether to load: the bot is the one asking.)

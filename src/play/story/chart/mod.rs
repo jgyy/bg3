@@ -890,9 +890,8 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         log_debug!(LOG, "{name}: no spot of the walk can be walked to straight from [{:.2}, {:.2}, {:.2}]", from[0], from[1], from[2]);
         return Ok(Some(false));
     };
-    // (A step or two is no walk the game starts: the cell of the way a few metres on is made for, where the game's own
-    // path leads round to it.)
-    let spot = if flat_distance(from, spot) < LEAST_ORDER { walk.iter().find(|p| flat_distance(**p, from) >= LEAST_ORDER).copied().unwrap_or(spot) } else { spot };
+    // (Or, where that is near, one farther along the way, round the bends.)
+    let spot = measure::on_along(player, &map.grid, from, &walk[..limit.max(1)], spot)?;
     if crossing && !player.travel.chart.bold && watched(&watchers, &map.grid, from, spot, LIT_BERTH) {
         // A watcher looks at the step through the light ahead, or is near it: the host stays where it is, in
         // the dark, until it looks away. (In the dark it walks on, hidden: there its hiding holds.)

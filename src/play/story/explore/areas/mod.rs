@@ -436,8 +436,10 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
 }
 
 /// Spots at the edge of an area above the party's level that are open to it before the rest: the land, the middle, how far about it in metres, and the level asked. The gnoll pack at the edge of
-/// the Risen Road (an area of level 4) are four with some 14 hit points each, and pay a party of level 3 what it lacks for the fourth level.
-const EARLY: [(&str, Pos, f64, i64); 1] = [("WLD_Main_A", [-3.0, 37.0, 547.0], 35.0, 3)];
+/// the Risen Road (an area of level 4) are four with some 14 hit points each, and pay a party of level 3 what it lacks for the fourth level. And the clearing Lae'zel's cage hangs in (an area of
+/// level 2) is come to at level 1 for her: the talk that sends her captors off waited there for the second level while the step after it, breaking the cage, did not, and they fell in a fight over
+/// it, 2026-12-28.
+const EARLY: [(&str, Pos, f64, i64); 2] = [("WLD_Main_A", [-3.0, 37.0, 547.0], 35.0, 3), ("WLD_Main_A", [227.0, 27.0, 361.0], 30.0, 1)];
 
 /// Whether `at` in `land` lies in one of the spots open early to a party of level `strength` (see [`EARLY`]).
 fn open_early(land: &str, at: Pos, strength: i64) -> bool {
@@ -711,6 +713,7 @@ mod tests {
     fn the_gnolls_at_the_road_s_edge_are_open_a_level_early() {
         assert!(open_early("WLD_Main_A", [-2.0, 37.0, 549.0], 3) && !open_early("WLD_Main_A", [-2.0, 37.0, 549.0], 2));
         assert!(!open_early("WLD_Main_A", [34.0, 45.0, 597.0], 3), "the flind's own band waits for level 4");
+        assert!(open_early("WLD_Main_A", [227.25, 26.8, 360.75], 1), "Lae'zel's captors are talked to before her cage is broken");
     }
 
     #[test]

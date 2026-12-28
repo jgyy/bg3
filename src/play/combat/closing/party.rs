@@ -323,6 +323,10 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     if ebb(player, who, t, foes, movement)? || super::refuge::to_the_fallen(player, who, t, movement)? {
         return Ok(true);
     }
+    // (Nor Us, sent out of the helm: called back each turn from where it had got to, it was between the two when the cambions came, 2026-12-28.)
+    if super::helm::stands_by(player, who)? || same(who, super::helm::US) && super::helm::aboard(player) {
+        return Ok(false);
+    }
     let walk = movement - 0.2;
     let stale = player.combat.stalemate(player.state.round);
     if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {

@@ -515,7 +515,8 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
         }
         player.story.talkers.chatted.insert(guid(&who).to_string());
         player.story.talkers.later.remove(guid(&who));
-        if way != Way::Never {
+        // (One who joined a moment ago is not in the party's list yet, which is made anew every twenty seconds: the brain of the ship was asked its questions again as it came along.)
+        if way != Way::Never && !player.bridge.in_party(&who)? {
             log_info!(LOG, "{who} ({d:.0} m off) is spoken to: nothing is left unspoken to");
             return set_off(player, host, &who);
         }

@@ -20,6 +20,9 @@ const NEVER: &[&str] = &[
     "feel inside shadowheart's mind",
     // (Minthara, led out of Moonrise, asks at every door what is the matter: told to wait there, they stay behind among the towers' guards.)
     "i need you to wait here",
+    // (The brain freed on the ship comes along, and is asked its questions once more a moment later: the first of the answers left it behind, and the helm was fought for by two, 2026-12-28.)
+    "i want you to stay behind",
+    "going alone. you stay here",
     // (Volo's eye operation: none of the words refused before are in its real answers, and it was let go ahead.)
     "by any means necessary",
     "let him carry on",
@@ -561,6 +564,13 @@ mod tests {
             "4. You want a fight Wyll? I'll give you one.",
         ]);
         assert!(matches!(choose(&camp, &[], &[]), Some(1 | 2)), "with no wish of anybody's");
+    }
+
+    #[test]
+    fn the_ship_s_brain_is_never_left_behind() {
+        let first = offered(&["1. I want you to stay behind.", "2. Why was I forced onto this ship?", "3. Something was put in my eye. What was it?", "5. Leave."]);
+        assert_ne!(choose(&first, &[], &[]), Some(0));
+        assert_eq!(choose(&offered(&["2. No - I'm going alone. You stay here.", "1. If you insist. Let's go."]), &[], &[]), Some(1));
     }
 
     #[test]

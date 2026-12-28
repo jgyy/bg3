@@ -747,7 +747,7 @@ impl Player {
             self.arrival.landed();
             // (A save that opens in the middle of a fight: noted, for a fall from it.)
             self.loaded_into_fight = load && self.state.in_combat();
-            self.quickload = None;
+            (self.quickload, self.kept.before) = (None, None);
             // (An older save holds what the party had then: given the newest save's, three casters rested whole in it were
             // taken to have no spell left, and each retry of a lost fight went the worse for it.)
             let (saved, held) = self.books_of_the_loaded();

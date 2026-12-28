@@ -2,10 +2,15 @@
 //! last moment that gets it there, the others striking on. (The whole party left the cambions from the 12th round, 58 hit points short of dead, for a transponder one hand works, and the
 //! one who got there first was Us, whom the story refuses it to: "help fix the prologue final fight", the user, 2026-12-26.)
 
-use super::under_fire;
-use crate::bridge::osi::same;
+use std::time::Instant;
+
+use super::party::DISENGAGE;
+use super::{under_fire, Closing};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
-use crate::play::combat::tactics::{self, Foe};
+use crate::log_info;
+use crate::play::combat::tactics::{self, Foe, MELEE_REACH};
+use crate::play::combat::{arts, can_cast, cast, Turn, LEAST_WALK, LOG, MAX_WALKS};
 use crate::play::story;
 use crate::play::story::walkthrough::{Goal, Objective};
 use crate::play::Player;
@@ -16,6 +21,14 @@ pub(super) const US: &str = "6ca92237-eb1e-4ed8-a1ee-18b3bef21558";
 const US_HALE: f64 = 0.7;
 /// What the names of the two cambions who come to the fight last hold.
 const CAMBIONS: &str = "BackUpCambion";
+/// Who else of the helm's Us is no match for: the devils' commander, who fells it with a blow and whom its claws hardly scratch, and the mind flayer.
+const TOO_MUCH: [&str; 3] = [CAMBIONS, "Helm_Devil_005", "Helm_MindFlayer"];
+/// Up to which round Us fights the lesser devils: more of them come later, with the cambions.
+const US_FIGHTS: i64 = 4;
+/// Where Us is out of the fight: in the ship's eastern rooms. (Not before the helm's door, where the two cambions come in: they fell upon it there, 2026-12-28.)
+const HAVEN: Pos = [30.0, 18.0, -352.0];
+/// How near that it has got there, in metres.
+const THERE: f64 = 4.0;
 /// The transponder.
 const TRANSPONDER: &str = "S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a";
 /// The last round it is used in (the ship crashes as the next begins), and how many turns are kept to spare on the way there. (Who first gets halfway there is put back where it came from
@@ -27,7 +40,7 @@ const TO_SPARE: i64 = 2;
 const TURN: (f64, f64) = (11.0, 17.0);
 /// How far off the cambions are waited for, in metres (nearer, they are gone up to), and up to which round.
 const AWAITED: (f64, i64) = (12.0, 9);
-/// The share of its life under which who stands by the transponder uses it at once.
+/// The share of its life under which one of the party has whoever stands by the transponder use it at once.
 const AT_ONCE: f64 = 0.5;
 
 /// How many turns the way to the transponder takes from `d` metres off, its use with it.
@@ -60,13 +73,15 @@ fn leaves_it(player: &mut Player, who: &str, o: &Objective, given_up: bool) -> R
         return Ok(false);
     }
     let host = player.story.host.clone().unwrap_or_default();
-    let mut down = 0;
+    let (mut down, mut hurt) = (0, false);
     let mut runner: Option<(i64, bool, String)> = None;
     for member in story::party(player)? {
         if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp == 0) {
             down += 1;
             continue;
         }
+        // (Any of them: Us died two metres from a cambion while Lae'zel stood hale beside the transponder, and the fight was gone through again, 2026-12-28.)
+        hurt = hurt || tactics::health(player, &member)?.is_some_and(|share| share < AT_ONCE);
         if same(&member, US) || player.bridge.is("IsPartyFollower", &member)? {
             continue;
         }
@@ -77,18 +92,74 @@ fn leaves_it(player: &mut Player, who: &str, o: &Objective, given_up: bool) -> R
         }
     }
     let Some((needs, _, _)) = runner.filter(|(_, _, member)| same(member, who)) else { return Ok(true) };
-    let hurt = tactics::health(player, who)?.is_some_and(|share| share < AT_ONCE);
-    Ok(!given_up && !sets_out(player.state.round, needs, hurt, down > 1))
+    Ok(!given_up && !sets_out(player.state.round, needs, hurt || down > 0, down > 1))
 }
 
-/// Whether `who` goes up to none of `foes` for now: Us never to the cambions, nor hurt; the others while the cambions are on their way to them. (The party ran fifteen metres to meet them,
-/// farther from the transponder and one by one.)
+/// Whether `who` stands a turn's walk from the transponder: it is not called back to the party from there. (Lae'zel was, three metres from it in the 13th round, and Us was dead before she had
+/// come twenty-eight metres and gone them again, 2026-12-28.)
+pub(super) fn stands_by(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    Ok(aboard(player) && player.bridge.distance(who, TRANSPONDER)?.is_some_and(|d| d <= TURN.0))
+}
+
+/// Whether Us, of whose life `share` is left, has a match among the enemies called `foes` in this `round`: a lesser devil, while it is hale.
+fn a_match(share: f64, round: i64, foes: &[&str]) -> bool {
+    share >= US_HALE && round <= US_FIGHTS && foes.iter().any(|name| !TOO_MUCH.iter().any(|big| name.contains(big)))
+}
+
+/// Whether Us has a match among `foes` now (see [`a_match`]).
+fn us_fights(player: &Player, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let names: Vec<&str> = foes.iter().filter(|f| f.hp > 0).map(|f| f.name.as_str()).collect();
+    Ok(a_match(tactics::health(player, US)?.unwrap_or(0.0), player.state.round, &names))
+}
+
+/// Whether `who` goes up to none of `foes` for now: Us never to those it is no match for, nor hurt; the others while the cambions are on their way to them. (The party ran fifteen metres to meet
+/// them, farther from the transponder and one by one.)
 pub(super) fn waits(player: &Player, who: &str, foes: &[Foe]) -> Result<bool, BridgeError> {
-    let come = foes.iter().any(|f| f.name.contains(CAMBIONS));
-    if same(who, US) {
-        return Ok(come || tactics::health(player, who)?.is_some_and(|share| share < US_HALE));
+    if same(who, US) && aboard(player) {
+        return Ok(!us_fights(player, foes)?);
     }
+    let come = foes.iter().any(|f| f.name.contains(CAMBIONS));
     Ok(come && player.state.round <= AWAITED.1 && foes.iter().all(|f| f.distance > AWAITED.0))
+}
+
+/// Whether the party is on the ship.
+pub(super) fn aboard(player: &Player) -> bool {
+    player.state.level.as_deref() == Some("TUT_Avernus_C")
+}
+
+/// Takes Us out of the helm once it has no match left there, back past the door the party came in by: out of an enemy's reach first, then as far as its turn and a dash go. (It bit at the
+/// commander till he struck it down, or a cambion did, four times over, and the whole fight was gone through again for it each time, 2026-12-28.) Whether something was ordered.
+pub(in crate::play::combat) fn off_to_safety(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    if !same(who, US) || !aboard(player) || us_fights(player, foes)? {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)?.filter(|from| flat_distance(*from, HAVEN) > THERE) else { return Ok(false) };
+    if t.actions > 0 && foes.iter().any(|f| f.hp > 0 && f.distance <= MELEE_REACH) && !player.bridge.has_status(who, DISENGAGE.1)? {
+        if let Some(cost) = can_cast(player, who, t, DISENGAGE.0, 0.0)? {
+            log_info!(LOG, "{who} disengages, to get out of the helm");
+            cast(player, who, t, DISENGAGE.0, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    let walk = (movement - 0.2).min(flat_distance(from, HAVEN));
+    if walk >= LEAST_WALK && t.walks < MAX_WALKS {
+        if let Some(at) = story::chart::approach(player, who, HAVEN, walk)? {
+            if story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+                log_info!(LOG, "{who} leaves the helm to the others: {walk:.0} m back ({:.0} m to go)", flat_distance(from, HAVEN));
+                t.walks += 1;
+                t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: String::new() });
+                return Ok(true);
+            }
+        }
+    }
+    if t.actions > 0 && !t.dashed {
+        if let Some((spell, cost)) = arts::dash(player, who, t)? {
+            t.dashed = true;
+            cast(player, who, t, spell, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -106,5 +177,13 @@ mod tests {
         assert!(sets_out(14, 1, true, false), "beside it, near death");
         assert!(sets_out(15, 1, false, false), "the ship crashes next");
         assert!(sets_out(8, 3, false, true), "beaten: out while one still can");
+    }
+    #[test]
+    fn us_fights_the_lesser_devils_alone() {
+        let (boar, commander) = ("S_TUT_Helm_Devil_000_1650c758", "S_TUT_Helm_Devil_005_ed103005");
+        assert!(a_match(1.0, 2, &[boar, commander]));
+        assert!(!a_match(1.0, 3, &[commander]), "the commander is left alone with the others");
+        assert!(!a_match(0.5, 2, &[boar, commander]), "nor hurt");
+        assert!(!a_match(1.0, 12, &["S_TUT_Helm_BackUpCambion_001", "S_TUT_Helm_LateImp"]), "nor among those who come last");
     }
 }

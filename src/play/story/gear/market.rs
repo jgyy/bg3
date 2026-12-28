@@ -60,10 +60,10 @@ pub(in crate::play) fn best(player: &mut Player, host: &str, wares: &[(&str, i64
     for (nth, member) in wardrobe.members().iter().enumerate() {
         for (k, (ware, _, worth)) in open.iter().enumerate() {
             let (Some(stat), Some(slot)) = (&stats[k], slots[k]) else { continue };
-            let wish = wishes::wish(stat).filter(|w| same(w.who, member));
+            let wish = wishes::wish(stat).filter(|w| wishes::wished_for(w, member, wardrobe.members()));
             let keep = reserve(wish.map(|w| w.rank), kept);
             // (Nor is anything bought for its numbers for a place that something wished for by name is to fill.)
-            if (first && keep > 0) || worth + keep > gold || (wish.is_none() && wishes::spoken_for(&land, member, slot)) {
+            if (first && keep > 0) || worth + keep > gold || (wish.is_none() && wishes::spoken_for(&land, member, slot, wardrobe.members())) {
                 continue;
             }
             if wearable[k] != Some(1) || dressed.contains(&(member.clone(), slot)) {

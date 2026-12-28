@@ -158,7 +158,8 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     // buttons on different floors of one hall, each "0 m off" and out of reach, and the time of neither ran out.)
     let next = all.iter().find(|(id, _)| busy.as_ref() == Some(id) && !done.contains(id)).or_else(|| {
         all.iter()
-            .filter(|(id, _)| !done.contains(id))
+            // (Nor is a chest used that was emptied already: the ship's were each walked back to for it, 2026-12-28.)
+            .filter(|(id, _)| !done.contains(id) && !player.story.loot.is_emptied(id))
             .filter(|(_, at)| near.is_none_or(|n| flat_distance(*at, from) <= n) && !dangers.iter().any(|d| flat_distance(*d, *at) < CLEAR) && !within(&closed, *at))
             .min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)))
     });

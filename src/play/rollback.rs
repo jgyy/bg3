@@ -858,6 +858,7 @@ impl Player {
         let back = company::STEPS_BACK.get(step).or(company::STEPS_BACK.last()).copied().unwrap_or(0);
         log_warning!(LOG, "{name} is lost: loading a save to have them back ({back} skipped)");
         self.kept.lost = Some((name, step));
+        self.kept.before = gate::newest_first().into_iter().find(|save| !self.laid_aside(*save));
         // (What went wrong and was given up a moment ago is tried again from the older save, the first times.)
         if step < TRIED_ANEW.0 {
             self.story.try_anew(TRIED_ANEW.1);

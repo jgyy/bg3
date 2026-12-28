@@ -435,6 +435,8 @@ pub(crate) struct Kept {
     pub(crate) leaving: Option<&'static str>,
     /// one found lost, and which of the [`STEPS_BACK`] was loaded to have them back
     pub(crate) lost: Option<(&'static str, usize)>,
+    /// the newest save as that was seen (a quicksave or not, and its number): one made since holds the loss
+    pub(crate) before: Option<(bool, u64)>,
     /// one had back, by which of them, and when: lost again at once, the save is from too late
     pub(crate) back: Option<(&'static str, usize, Instant)>,
     /// how often a save was loaded for each, in all

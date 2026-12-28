@@ -28,6 +28,7 @@ pub(crate) mod blasts;
 pub mod budget;
 mod classes;
 mod closing;
+mod deeds;
 pub(crate) mod defeat;
 mod ending;
 pub(crate) mod kit;
@@ -51,7 +52,8 @@ use crate::logging::Logger;
 use crate::{log_info, log_warning};
 use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
-use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
+use closing::{first_down, pressed, rescue, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
+use deeds::{settled, Deed, Doing};
 use ending::{confirm, end_turns, had_its_turn, selected, stalled, unstall};
 pub(crate) use moves::slayer::{shaped, take_off};
 pub(crate) use moves::things;
@@ -63,11 +65,6 @@ static LOG: Logger = Logger::new("bg3bot.combat");
 /// The longest an order is given to land before the next (it goes on sooner once the game says it is done), in the
 /// game's time (see [`paced`]).
 const ACTION_TIME: Duration = Duration::from_secs(18);
-/// How long after the game says a blow, or anything else, is done its effect is given to land (a bolt in flight, a body falling),
-/// in the game's time.
-const LANDING: (Duration, Duration) = (Duration::from_millis(200), Duration::from_millis(500));
-/// How long a refusal is given to be taken back by the beginning of what was ordered, in the game's time.
-const REFUSAL: Duration = Duration::from_millis(600);
 /// How long something the game tells nothing of is given (a potion drunk, a device used), in the game's time.
 const QUIET_TIME: Duration = Duration::from_millis(2500);
 /// The least a wait measured in the game's time lasts for the bot (the HUD and the events take a moment to follow).
@@ -128,49 +125,6 @@ const INCAPACITATED: [&str; 4] = ["SG_Incapacitated", "SG_Paralyzed", "SG_Stunne
 const HELPLESS: &str = " (held helpless)";
 /// How long the HUD must show a member's turn that the events did not tell of before the bot plays it.
 const HUD_STEADY: Duration = Duration::from_millis(1500);
-
-/// Something ordered and not known to be done yet.
-#[derive(Debug, Clone, PartialEq)]
-struct Doing {
-    /// when it was ordered
-    since: Instant,
-    /// the newest event then
-    seq: i64,
-    /// since when the game says it is done
-    done: Option<Instant>,
-    /// the longest it is given
-    wait: Duration,
-    /// the spell ordered and what was written down for it (taken back when the game refuses it)
-    charged: Option<(String, Cost)>,
-    /// what was ordered, as the game's events will name it
-    deed: Deed,
-    /// whether the turn's action was spent on it (given back when the game refuses it: it did not happen)
-    action: bool,
-    /// whom it was aimed at
-    at: Option<String>,
-}
-
-/// What a party member was ordered, as the game's events name it when it is cast or refused.
-#[derive(Debug, Clone, PartialEq)]
-enum Deed {
-    /// a spell, by its name
-    Spell(String),
-    /// a blow with whatever is in hand (the game names the attack by the weapon's kind)
-    Blow,
-    /// something the events tell nothing of (a potion drunk, a device used)
-    Quiet,
-}
-
-impl Deed {
-    /// Whether a spell the events name is the one ordered.
-    fn is(&self, spell: &str) -> bool {
-        match self {
-            Deed::Spell(ordered) => ordered == spell,
-            Deed::Blow => spell.contains("Attack"),
-            Deed::Quiet => false,
-        }
-    }
-}
 
 /// A party member's running turn: what it may still do in it.
 #[derive(Debug, Clone, Default)]
@@ -380,6 +334,8 @@ pub struct Combat {
     /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
     /// has taken at it
     to_draw: Option<(Vec<String>, u32)>,
+    /// a weapon the party had an enemy commanded to drop
+    dropped: Option<String>,
 }
 
 impl Combat {
@@ -424,6 +380,7 @@ impl Combat {
         self.heedless.clear();
         self.gathered = None;
         self.to_draw = None;
+        self.dropped = None;
         self.sparing = false;
         self.helped.clear();
         self.fuses = arts::Fuses::default();
@@ -558,79 +515,6 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
     step
 }
 
-/// Whether what `who` was ordered is done with (landed, refused or timed out); a refusal is taken off the books.
-fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
-    let Some(doing) = t.doing.as_mut() else { return Ok(true) };
-    let outcome = player.state.outcome(who, doing.seq, |spell| doing.deed.is(spell));
-    if doing.done.is_none() && (outcome == Some(false) || doing.deed == Deed::Quiet && player.state.use_ended(who, doing.seq)) {
-        doing.done = Some(Instant::now());
-    }
-    let refused = outcome == Some(true);
-    // (A refusal is believed a moment after it is heard: where the game only ended a blow it was still aiming, the one
-    // ordered begins within that moment, and the refusal is none (see `GameState::outcome`).)
-    if refused && t.refusal.get_or_insert_with(Instant::now).elapsed() < paced(player, REFUSAL) {
-        return Ok(false);
-    }
-    t.refusal = None;
-    let (landing, patience) = (paced(player, if doing.deed == Deed::Blow { LANDING.0 } else { LANDING.1 }), paced(player, doing.wait));
-    let landed = refused || doing.done.is_some_and(|d| d.elapsed() >= landing);
-    if !landed && doing.since.elapsed() < patience {
-        return Ok(false);
-    }
-    let Some(doing) = t.doing.take() else { return Ok(true) };
-    if !refused {
-        spend_scroll(player, who, &doing);
-        closing::landed(player, who, &doing)?;
-    }
-    if refused {
-        // What the game refused did not happen: nothing is spent on it (the turn's action is the turn's again, the
-        // slot the caster's), and whoever it was aimed at is left for this turn (out of reach, out of sight, or
-        // not to be struck). A member refused over and over cannot act at all (held, asleep): its turn is ended.
-        t.refused += 1;
-        t.blows = 0;
-        closing::given_back(t, &doing);
-        let refused_at = doing.at.clone();
-        let blow = doing.deed == Deed::Blow || doing.deed == Deed::Spell(tactics::RECKLESS.to_string());
-        if let Some(target) = refused_at.as_ref().filter(|_| blow && t.refused_blows + 1 >= WAYS) {
-            // A blow refused every way is one from too far: from nearer the next time. (One refused one way and
-            // not another was refused for the way, not for the distance.)
-            if let Some(d) = player.bridge.distance(who, target).ok().flatten().filter(|d| *d >= TOO_FAR) {
-                let known = player.combat.too_far.entry((who.to_string(), target.clone())).or_insert(f64::MAX);
-                *known = known.min(d);
-            }
-        }
-        if doing.deed == Deed::Blow && t.refused_blows + 1 < WAYS {
-            // (A blow refused: ordered another way next, at the same enemy.)
-            t.refused_blows += 1;
-        } else if doing.deed == Deed::Spell(tactics::RECKLESS.to_string()) {
-            // (A reckless blow refused: the plain one next, at the same enemy.)
-        } else if moves::refused(player, who, &doing) {
-            // (One of the skills read from the data: the plain ones next, at the same enemy.)
-        } else if doing.deed != Deed::Blow && !t.walk_up {
-            // (A spell refused from where the caster stands: once more, with the engine's own walk up.)
-            t.walk_up = true;
-        } else if let Some(target) = doing.at.filter(|target| !same(target, who)) {
-            t.walk_up = false;
-            t.out_of_reach.push(target);
-        }
-        match doing.charged {
-            Some((spell, cost)) => {
-                log_info!(LOG, "the game refused {who}'s {spell}");
-                player.combat.ledger.refund(who, &cost, &spell);
-                if cost.concentration {
-                    player.combat.concentrating.remove(guid(who));
-                }
-                player.combat.used.remove(&(guid(who).to_string(), spell.clone()));
-                if spell == SURGE {
-                    t.actions = t.actions.saturating_sub(1);
-                }
-            }
-            None => log_info!(LOG, "the game refused {who}'s attack ({})", acting::why_refused(player, who, refused_at.as_deref())),
-        }
-    }
-    Ok(true)
-}
-
 /// Does the next thing in `who`'s turn: the step, or None while something is under way or nothing is left to do
 /// (then the turn is [ready](Turn::ready) to be ended with the others').
 fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
@@ -731,6 +615,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         return Ok(Some(Step::Acted("turned the forge's valve".into())));
     }
     // (Not where the story's objective is pursued in this fight: the Emperor, near the crown, went over a gap instead of casting at it, 2026-12-17.)
+    if closing::helm::off_to_safety(player, who, t, &foes, movement)? {
+        return Ok(Some(Step::Acted("left the helm to the others".into())));
+    }
     let free = t.blows == 0 && !posted && !closing::helm::errand(player, who, &foes, objective)?;
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));

@@ -622,7 +622,7 @@ pub(crate) fn barred(player: &Player, from: Pos, to: Pos) -> Result<Option<Strin
 
 /// Whether a walk straight from `from` to `to` would cross a stretch the engine walks nobody through. (A walker
 /// standing at a stretch (the engine put it there) walks off it: only a walk across it from afar is barred.)
-fn walled(player: &Player, from: Pos, to: Pos) -> bool {
+pub(super) fn walled(player: &Player, from: Pos, to: Pos) -> bool {
     player.travel.walls.iter().any(|stretch| flat_from(from, stretch) > AT_WALL && barrier::meets(from, to, *stretch))
 }
 

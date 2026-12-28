@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{end, kept_off, leap, ready, shut_bars, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, SAME_FLOOR};
+use super::{end, kept_off, leap, ready, shut_bars, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, LEAST_ORDER, SAME_FLOOR};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
@@ -681,6 +681,54 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     Ok(next_climb(&found.legs, from, reach))
 }
 
+/// How near the farthest spot in a straight line is, in metres, for one farther along the way to be looked for.
+const NEAR_BEND: f64 = 13.0;
+/// How far along the way one order goes round its bends at the most, and how much farther than the spot in a straight line at the least, in metres of walk.
+const ROUND_BENDS: (f64, f64) = (20.0, 3.0);
+/// How wide of the cells of such a stretch nothing is that ways keep off, in metres: the engine finds its own path along it, and may cut its corners.
+const CLEAR_OF: f64 = 4.0;
+
+/// Where the walk along `walk` (the cells of the way ahead, in order) is ordered to from `from`: `spot`, the farthest of them in a straight line, or a cell farther on round the bends, to
+/// which the engine finds the same path by itself, no other ground being shorter. (On winding ground the line ended a few metres on: two orders in five came less than half a second after the
+/// one before, and the walker lost its pace at each, 2026-12-28: "make walking as efficient as possible", the user.) Only where nothing the ways keep off lies by the stretch.
+pub(super) fn on_along(player: &mut Player, grid: &Grid, from: Pos, walk: &[Pos], spot: Pos) -> Result<Pos, BridgeError> {
+    let straight = flat_distance(from, spot);
+    // (A step or two is no walk the game starts: the cell of the way a few metres on is made for, where the game's own path leads round to it.)
+    let least = || if straight < LEAST_ORDER { walk.iter().find(|p| flat_distance(**p, from) >= LEAST_ORDER).copied().unwrap_or(spot) } else { spot };
+    let within = strides(from, walk).iter().take_while(|along| **along <= ROUND_BENDS.0).count();
+    if straight >= NEAR_BEND || !player.travel.chart.watchers.is_empty() || player.state.in_combat() || within == 0 {
+        return Ok(least());
+    }
+    let off = kept_off(player, grid);
+    let clear = clear_cells(&walk[..within], &off);
+    let farther = strides(from, &walk[..clear]).last().copied().unwrap_or(0.0) >= straight + ROUND_BENDS.1;
+    let Some(&far) = walk[..clear].last().filter(|_| farther) else { return Ok(least()) };
+    // (Nor by a drop that kills: there the cells of the way are kept to.)
+    let deadly = |p: &Pos| grid.perilous(*p) || player.travel.chasms.iter().any(|c| flat_distance(*c, *p) < ROUND_BENDS.0);
+    if walk[..clear].iter().any(deadly) || flat_distance(from, far) < LEAST_ORDER || super::doors::walled(player, from, far) || super::barred(player, from, far)?.is_some() {
+        return Ok(least());
+    }
+    Ok(far)
+}
+
+/// How far along `walk` from `from` each of its cells is, in metres of walk.
+fn strides(from: Pos, walk: &[Pos]) -> Vec<f64> {
+    let (mut sum, mut last) = (0.0, from);
+    walk.iter()
+        .map(|p| {
+            sum += flat_distance(last, *p);
+            last = *p;
+            sum
+        })
+        .collect()
+}
+
+/// How many cells of `walk`, from its first, have none of the spots `off` by them (within [`CLEAR_OF`] beyond what each is kept off by).
+fn clear_cells(walk: &[Pos], off: &[Kept]) -> usize {
+    let by = |p: &Pos| off.iter().any(|(spot, berth)| (spot[1] - p[1]).abs() < SAME_FLOOR && flat_distance(*spot, *p) < berth + CLEAR_OF);
+    walk.iter().take_while(|p| !by(p)).count()
+}
+
 /// How far to either side of a fenced line no way goes, in metres: wider across than the longest jump, so that none leaps it.
 const FENCE_BERTH: f64 = 3.0;
 
@@ -729,6 +777,16 @@ mod tests {
         assert!(!worth_the_traps(2.0, 0.0), "the way that keeps off them gets there");
         assert!(!worth_the_traps(13.0, 9.0), "hardly nearer: not worth the risk");
         assert!(worth_the_traps(104.0, 1.5));
+    }
+
+    #[test]
+    fn an_order_goes_round_a_bend_as_far_as_nothing_is_kept_off_by_it() {
+        let walk = [[4.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 0.0, 6.0], [8.0, 0.0, 12.0]];
+        assert_eq!(strides([0.0, 0.0, 0.0], &walk), [4.0, 8.0, 14.0, 20.0]);
+        assert_eq!(clear_cells(&walk, &[]), 4);
+        assert_eq!(clear_cells(&walk, &[([8.0, 0.0, 14.0], 1.5)]), 3, "a trap by the last of them");
+        assert_eq!(clear_cells(&walk, &[([8.0, 9.0, 12.0], 1.5)]), 4, "one on the floor above");
+        assert_eq!(clear_cells(&walk, &[([4.0, 0.0, 1.0], 1.5)]), 0);
     }
 
     #[test]

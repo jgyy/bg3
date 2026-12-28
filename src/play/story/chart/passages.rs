@@ -432,7 +432,9 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // through the goblins' temple and out again, and its guards offered the party their prison. From inside, every way
     // out stays open; and a step of the story's that names something in there goes there: Volo's cage is.)
     let level = player.travel.chart.fixtures.level.clone();
-    let roaming = player.story.current().is_none_or(|o| matches!(o.goal, Goal::Explore | Goal::Hunt));
+    // (Nor for a step yet to be chosen: with none under way, or a hunt, the walks to the grove's quests ended before its gate, an area of level 3 the party of level 2 had stood in, and it went
+    // back to the chapel it had just come from by the map, 2026-12-28.)
+    let roaming = !player.story.explore.nearness.choosing && player.story.current().is_none_or(|o| matches!(o.goal, Goal::Explore | Goal::Hunt));
     let inside = !roaming
         || match player.story.host() {
             Some(host) => player.bridge.position(host)?.is_some_and(|at| barred(player, &level, at)),

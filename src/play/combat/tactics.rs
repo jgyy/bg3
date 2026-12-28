@@ -67,6 +67,8 @@ const BLINDNESS: &str = "Target_Blindness";
 const SLEEP: &str = "Target_Sleep";
 /// A cleric's command to halt (the one commanded loses its next turn).
 const HALT: &str = "Target_Command_Halt";
+/// A cleric's command to drop what one holds: a weapon the party wants, out of the hands that strike it with it (see `closing::spoils`).
+pub(super) const DROP: &str = "Target_Command_Drop";
 /// How many hit points an enemy has at least to be worth blinding (a giant skeleton of 49 strikes twice a round).
 const BLIND_WORTH: i64 = 40;
 /// The haste spell: a second action each turn, double the metres and two points of armour for whoever it is laid on, for as long as its caster keeps
@@ -157,7 +159,7 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-pub(super) const SPELLS: [&str; 44] = [
+pub(super) const SPELLS: [&str; 45] = [
     HEAL,
     super::kit::LIGHTNING_WARD.0,
     SHOT,
@@ -198,6 +200,7 @@ pub(super) const SPELLS: [&str; 44] = [
     "Target_MainHandAttack",
     "Target_Blindness",
     "Target_Command_Halt",
+    DROP,
     "Target_CureWounds",
     MASS_WORD,
     HOLD_MONSTER,

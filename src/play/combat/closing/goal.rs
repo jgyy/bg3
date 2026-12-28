@@ -11,6 +11,9 @@ use crate::play::story::walkthrough::{Done, Goal};
 const USE_FROM: f64 = 3.0;
 /// How near a thing the objective breaks in a fight `who` has to be to strike it, in metres.
 const STRIKE_FROM: f64 = 2.0;
+/// The longest a blow at a thing is waited for, in the game's time: the game may tell nothing of it.
+const AT_A_THING: Duration = Duration::from_secs(5);
+
 /// Whether `who` is the one to cast `o`'s spell (on `item`, where one is given): it knows the spell.
 pub(in crate::play::combat) fn casts_there(player: &Player, who: &str, o: &Objective, item: Option<&str>) -> Result<bool, BridgeError> {
     for &(spell, on) in o.casts {
@@ -166,7 +169,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         // (One blow a turn: the game tells nothing of a blow at a thing, and the Nightsong was ordered a hundred at the High Hall's
         // statue in eighty seconds, none of which took off a hit point, 2026-12-17.)
         t.out_of_reach.push(item.to_string());
-        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Blow, action: true, at: Some(item.to_string()) });
+        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: AT_A_THING, charged: None, deed: Deed::Blow, action: true, at: Some(item.to_string()) });
         return Ok(Some(Step::Acted(format!("struck {item}"))));
     }
     // (Through the air first, by one who has the wings for it: atop the brain the crown lies fifty metres off over ridges and gaps, two rounds

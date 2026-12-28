@@ -3,10 +3,11 @@
 //! every campaign until 2026-12-24.)
 
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{flat_distance, log_info, walk_nearer, BridgeError, Player, Step, Turn, LOG};
+use super::{can_cast, cast, flat_distance, log_info, tactics, walk_nearer, BridgeError, Deed, Doing, Player, Step, Turn, LOG};
 use crate::bridge::osi::{same, Pos};
 use crate::play::combat::ending::selected;
 use crate::play::story::{loot, party};
@@ -27,6 +28,63 @@ const BESIDE_IT: f64 = 1.5;
 const TRIES: u32 = 30;
 /// What an opening that came to nothing counts for among them, against one asking for the member to be selected.
 const AN_OPENING: u32 = 5;
+
+/// How far a command to drop it reaches, in metres.
+const COMMANDED: f64 = 17.5;
+/// How long a thing picked up takes to be in the pack, in the game's time.
+const PICKED_UP: Duration = Duration::from_millis(1000);
+
+/// Has `who` command the one who strikes with one of [`SPOILS`] to drop it, where it knows the word and has a slot for it: he strikes with his fists from then on, and the party with his sword. The
+/// slots are kept for it till then. (Shadowheart halted two imps with her two, and Zhalk, sword in hand, had Lae'zel down to a twentieth of her life and Us dead, four times over, 2026-12-28.)
+fn disarm(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
+    if t.actions == 0 || !t.knows.as_ref().is_some_and(|knows| knows.contains(&tactics::DROP)) {
+        return Ok(None);
+    }
+    for (holder, spoil, what) in SPOILS {
+        if player.bridge.is("IsDead", holder)? {
+            continue;
+        }
+        let Some(item) = player.bridge.item_in_inventory(spoil, holder)? else { continue };
+        let Some(cost) = can_cast(player, who, t, tactics::DROP, 0.0)? else { continue };
+        if player.bridge.distance(who, holder)?.is_some_and(|d| d <= COMMANDED) && player.bridge.sees(who, holder)? {
+            log_info!(LOG, "{who} commands {holder} to drop {what}");
+            player.combat.dropped = Some(item);
+            cast(player, who, t, tactics::DROP, &cost, holder)?;
+            return Ok(Some(Step::Acted(format!("commanded him to drop {what}"))));
+        }
+        let costs = &player.combat.costs;
+        if let Some(knows) = &mut t.knows {
+            knows.retain(|spell| *spell == tactics::DROP || costs.of(spell).slot.is_none());
+        }
+    }
+    Ok(None)
+}
+
+/// Has `who` pick up a weapon that was dropped at the party's command, where it lies within its walk (`movement` metres): the step, or None where there is none for it.
+fn pick_up(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
+    let Some(item) = player.combat.dropped.clone().filter(|_| !same(who, NO_HANDS)) else { return Ok(None) };
+    // (Held still, by him or by one of the party, or in nobody's hands.)
+    let members = party(player)?;
+    let asks: Vec<(&str, &str)> = SPOILS.iter().flat_map(|(holder, spoil, _)| members.iter().map(|m| (*spoil, m.as_str())).chain([(*spoil, *holder)])).collect();
+    if player.bridge.items_in_inventories(&asks)?.iter().flatten().any(|held| same(held, &item)) {
+        return Ok(None);
+    }
+    let Some(at) = player.bridge.position(&item)? else { return Ok(None) };
+    if !taker(player, who, at, movement)?.is_some_and(|first| same(&first, who)) {
+        return Ok(None);
+    }
+    let d = player.bridge.position(who)?.map_or(f64::INFINITY, |from| flat_distance(from, at));
+    if d > AT_HAND {
+        return Ok(walk_nearer(player, who, t, &item, at, d, BESIDE_IT, movement)?.then(|| Step::Acted("goes for the weapon dropped".into())));
+    }
+    if count(player.state.round, AN_OPENING) > TRIES {
+        return Ok(None);
+    }
+    log_info!(LOG, "{who} picks up {item}, which was dropped");
+    player.bridge.call("Pickup", &[json!(who), json!(item), json!("bg3bot_take"), json!(1)])?;
+    t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: PICKED_UP, charged: None, deed: Deed::Quiet, action: false, at: None });
+    Ok(Some(Step::Acted("picked up the weapon dropped".into())))
+}
 
 /// Counts `more` tries in the fight now at its `round`; how many there were by now.
 fn count(round: i64, more: u32) -> u32 {
@@ -66,8 +124,24 @@ fn taker(player: &mut Player, who: &str, at: Pos, movement: f64) -> Result<Optio
     Ok(None)
 }
 
-/// Puts a weapon taken off a body in the host's hands, whoever of the party has it: the step, or None when nobody carries one. (Changing weapons takes a fighter nothing of its turn, and what one
-/// hands another in a fight neither. The guide took the blade, struck on with the sword it had, and leaves the party for good as the ship crashes, 2026-12-26.)
+/// Who of the party's `members` fights best with `item`: the host, or the first of the others, who is a fighter by trade, trained with it and on its feet; the host where nobody is.
+fn wielder(player: &Player, members: &[String], host: &str, item: &str) -> Result<(String, bool), BridgeError> {
+    let mut first: Vec<&String> = members.iter().collect();
+    first.sort_by_key(|member| !same(member, host));
+    for member in first {
+        let trained = player.bridge.query("IsProficientWith", &[json!(member), json!(item), Value::Null])?.and_then(|a| a.last().and_then(Value::as_i64)) == Some(1);
+        // (Not a guide or a guest, who leaves with it.)
+        let fights = !tactics::caster(member) && !same(member, NO_HANDS) && !player.bridge.is("IsPartyFollower", member)?;
+        if trained && fights && player.bridge.hitpoints(member)?.is_some_and(|hp| hp > 0) {
+            return Ok((member.clone(), true));
+        }
+    }
+    Ok((host.to_string(), false))
+}
+
+/// Puts a weapon taken off a body in the hands of whoever of the party fights best with it, whoever has it: the step, or None when nobody carries one. (Changing weapons takes a fighter nothing of
+/// its turn, and what one hands another in a fight neither. The guide took the blade, struck on with the sword it had, and leaves the party for good as the ship crashes, 2026-12-26. And
+/// Shadowheart, who leads the party and is no hand with a greatsword, had it in her pack while Lae'zel struck on with her own, 2026-12-28.)
 fn wield(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     let Some(host) = player.story.host.clone() else { return Ok(None) };
     let members = party(player)?;
@@ -75,23 +149,22 @@ fn wield(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         let asks: Vec<(&str, &str)> = members.iter().map(|m| (spoil, m.as_str())).collect();
         let held = player.bridge.items_in_inventories(&asks)?;
         let Some((owner, item)) = members.iter().zip(held).find_map(|(m, item)| item.map(|item| (m, item))) else { continue };
-        let one = |name: &str, args: &[Value]| player.bridge.query(name, args).ok().flatten().and_then(|a| a.last().and_then(Value::as_i64)) == Some(1);
-        if one("IsEquipped", &[json!(item), Value::Null]) {
+        if player.bridge.query("IsEquipped", &[json!(item), Value::Null])?.and_then(|a| a.last().and_then(Value::as_i64)) == Some(1) {
             continue;
         }
-        let own = same(owner, &host);
-        let fits = one("IsProficientWith", &[json!(host), json!(item), Value::Null]);
+        let (hands, fits) = wielder(player, &members, &host, &item)?;
+        let own = same(owner, &hands);
         if own && !fits {
             continue;
         }
         if !own {
-            player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
+            player.bridge.call("ToInventory", &[json!(item), json!(hands), json!(1), json!(0), json!(0)])?;
         }
         if fits {
-            player.bridge.call("Equip", &[json!(host), json!(item), json!(0), json!(0), json!(1)])?;
+            player.bridge.call("Equip", &[json!(hands), json!(item), json!(0), json!(0), json!(1)])?;
         }
-        log_info!(LOG, "{host} takes {what} {}", if fits { "in hand" } else { "along" });
-        return Ok(Some(Step::Acted(format!("{what} is handed to the host"))));
+        log_info!(LOG, "{hands} takes {what} {}", if fits { "in hand" } else { "along" });
+        return Ok(Some(Step::Acted(format!("{what} is handed on"))));
     }
     Ok(None)
 }
@@ -102,6 +175,12 @@ pub(super) fn take(player: &mut Player, who: &str, t: &mut Turn, movement: f64) 
         return Ok(None);
     }
     if let Some(step) = wield(player)? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = disarm(player, who, t)? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = pick_up(player, who, t, movement)? {
         return Ok(Some(step));
     }
     if tried(*SHUT.lock().unwrap_or_else(PoisonError::into_inner), player.state.round) >= TRIES {

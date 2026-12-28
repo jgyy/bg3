@@ -776,6 +776,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let rest = if rest == Some(Rest::Long) && player.story.holding_inn.0 { screen.named("ShortRestItem").and_then(|n| n.enabled).filter(|on| *on).map(|_| Rest::Short) } else { rest };
     let stayed = rest == Some(Rest::Long) && lingering(player, host)?;
 
+    let wished = rest.is_some();
     let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)) && (in_camp || !nights::too_soon(player)));
     if rest == Some(Rest::Long) && !in_camp {
         player.story.upkeep.night_due = Some(Instant::now());
@@ -792,8 +793,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (A restoration station about restores all a long rest does, and costs no night: the party climbed the brain stem to the last
     // battle worn, ten metres from one, 2026-12-17.)
     // (And before what is to be gone at rested, however little is missing: up the stem to the brain it went at three quarters of its life, past the pod ten metres off, three times, 2026-12-24.)
-    if (rest.is_some() || player.story.current().is_some_and(|o| o.rested && o.level == "END_Main")) && !in_camp {
-        if let Some(step) = stations::restore(player, host)? {
+    // (Nor is a night to be had aboard the ship, and one at hand is used all the same: Shadowheart went into the helm with neither of her two slots, past one ten metres from its door, 2026-12-28.)
+    let far = rest.is_some() || player.story.current().is_some_and(|o| o.rested && o.level == "END_Main");
+    if (far || wished || player.story.current().is_some_and(|o| o.in_combat == Some("TUT_Helm"))) && !in_camp {
+        if let Some(step) = stations::restore(player, host, far)? {
             return Ok(Some(step));
         }
     }

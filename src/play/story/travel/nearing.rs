@@ -76,6 +76,7 @@ impl Walks {
     pub(super) fn not_ordered(&mut self) {
         if let Some(now) = self.now.as_mut() {
             now.looks += 2;
+            now.refused += 1;
         }
     }
 
@@ -102,6 +103,11 @@ pub fn in_vain(player: &Player, who: &str, target: &str) -> bool {
 
 /// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
 const NO_WAY_LOOKS: u32 = 6;
+/// How long it stands besides, where a walk could be ordered: a door opened on the way takes the better part of a second to swing. (Six looks were 0.4 s of a quick step: the key of the
+/// ship's Sharran chest was let be at the open door of the room it lay in, 2026-12-28.)
+const NO_WAY_FOR: Duration = Duration::from_millis(1500);
+/// How many walks in a row that could not even be ordered tell that no way leads there without waiting any longer.
+const NO_WAY_REFUSED: u32 = 3;
 
 /// How far a walker has gone since the last look for it to be on its way, in metres.
 const STIRRED: f64 = 0.25;
@@ -125,6 +131,10 @@ pub(crate) struct Nearing {
     round: f64,
     /// the spots it was seen at since then, the last one last
     stood: Vec<Pos>,
+    /// when it last got on: nearer, or further on a way round
+    on: Instant,
+    /// how many walks in a row could not even be ordered since then
+    refused: u32,
 }
 
 impl Nearing {
@@ -146,7 +156,14 @@ impl Nearing {
         if gone >= STIRRED {
             stood.push(at);
         }
-        Self { key: self.key.clone(), best: d.min(self.best), looks, at, round, stood }
+        // (Ordered or not is told after the look: see `not_ordered`.)
+        let (on, refused) = if looks > self.looks { (self.on, self.refused) } else { (Instant::now(), 0) };
+        Self { key: self.key.clone(), best: d.min(self.best), looks, at, round, stood, on, refused }
+    }
+
+    /// Whether it has got no nearer for so long that no way is taken to lead there.
+    fn stalled(&self) -> bool {
+        self.looks >= NO_WAY_LOOKS && (self.refused >= NO_WAY_REFUSED || self.on.elapsed() >= NO_WAY_FOR)
     }
 }
 
@@ -165,17 +182,17 @@ pub(super) fn looked(player: &mut Player, who: &str, target: &str, d: f64) -> Re
     }
     let next = match player.travel.nearing.now.take().filter(|n| n.key == key) {
         Some(before) => before.next(d, at),
-        None => Nearing { key, best: d, looks: 0, at, round: 0.0, stood: vec![at] },
+        None => Nearing { key, best: d, looks: 0, at, round: 0.0, stood: vec![at], on: Instant::now(), refused: 0 },
     };
     let looks = next.looks;
     player.travel.nearing.now = Some(next);
     Ok(looks)
 }
 
-/// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
+/// Whether the walk up of `who` to `target` has got no nearer for [`NO_WAY_LOOKS`] looks in a row and [`NO_WAY_FOR`]: no way leads there.
 pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
     let key = format!("{who}>{target}");
-    player.travel.nearing.now.as_ref().is_some_and(|n| n.key == key && n.looks >= NO_WAY_LOOKS)
+    player.travel.nearing.now.as_ref().is_some_and(|n| n.key == key && n.stalled())
 }
 
 #[cfg(test)]
@@ -184,13 +201,17 @@ mod tests {
 
     #[test]
     fn a_way_round_something_is_not_held_against_the_walker() {
-        let start = Nearing { key: "host>orb".into(), best: 6.0, looks: 0, at: [0.0; 3], round: 0.0, stood: vec![[0.0; 3]] };
+        let start = Nearing { key: "host>orb".into(), best: 6.0, looks: 0, at: [0.0; 3], round: 0.0, stood: vec![[0.0; 3]], on: Instant::now(), refused: 0 };
         let round = (1..=20).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i), 0.0, 0.0]));
         assert_eq!(round.looks, 0, "twenty metres round about");
         assert_eq!((0..6).fold(round, |n, _| n.next(7.0, [20.0, 0.0, 0.0])).looks, 6, "stood still, no nearer");
         let to_and_fro = (1..=10).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i % 2), 0.0, 0.0]));
         assert!(to_and_fro.looks >= NO_WAY_LOOKS, "to and fro is soon told from a way round: {}", to_and_fro.looks);
         assert_eq!(start.next(5.0, [1.0, 0.0, 0.0]).best, 5.0);
+        let door = (0..10).fold(start, |n, _| n.next(6.0, [0.0; 3]));
+        assert!(!door.stalled(), "a door on the way is still swinging open");
+        assert!(Nearing { refused: NO_WAY_REFUSED, ..door.clone() }.stalled(), "no walk could be ordered at all");
+        assert!(Instant::now().checked_sub(NO_WAY_FOR).is_none_or(|on| Nearing { on, ..door }.stalled()), "stood long enough");
     }
 
     #[test]

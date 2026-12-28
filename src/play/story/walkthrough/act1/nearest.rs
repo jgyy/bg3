@@ -199,6 +199,8 @@ pub(crate) struct Nearness {
     far_off: Option<Instant>,
     /// when no walk was last found to lead to any step, where the host stood, and the step taken up for want of one
     none_led: Option<(Instant, Pos, Option<&'static str>)>,
+    /// whether the walks asked for now are those to steps yet to be chosen (the story's steps go into ground no roaming leads to)
+    pub(crate) choosing: bool,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
@@ -369,6 +371,14 @@ const SHORTER: f64 = 5.0;
 /// How many stops a round is made of at the most: the nearest of them.
 const STOPS: usize = 24;
 
+/// How long a walk it is for `host` from `from` to each of `spots`, where steps yet to be chosen are done (None where no walk leads there).
+fn walks_to(player: &mut Player, host: &str, from: Pos, spots: &[(Pos, f64)]) -> Result<Vec<Option<f64>>, BridgeError> {
+    player.story.explore.nearness.choosing = true;
+    let walks = chart::walks_from(player, host, from);
+    player.story.explore.nearness.choosing = false;
+    Ok(walks?.map(|walks| walks.within(spots)).unwrap_or_default())
+}
+
 /// The first of the round through all of the `candidates` (their places in the line, and the steps) that wait for no other, and how long a walk it is: the one under way where it
 /// is one of them, or what goes on here with what was just done. (In a campaign played for its quests one side of the ground at a time: with the way under the goblins' temple open the
 /// party went down into the Underdark for a sword, its beams on it, while Halsin, Zevlor and Dammon waited in the grove, and would have come down once more after them, 2026-12-24.) Where no walk leads to any, the nearest by the line, if one no walk leads to is to be tried (`anyhow`), else none. The round ends towards `then`,
@@ -428,12 +438,12 @@ pub(in crate::play::story::walkthrough) fn nearest(
     let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
     let spots: Vec<(Pos, f64)> = placed.iter().map(|(o, at)| (*at, reach(o))).chain(onward.map(|at| (at, then.map_or(chart::THERE, reach)))).collect();
     let mut walks = match here {
-        Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default(),
+        Some(from) => walks_to(player, host, from, &spots)?,
         None => Vec::new(),
     };
     if let Some(from) = here.filter(|_| !walks.is_empty() && walks.iter().all(Option::is_none)) {
         if chart::unpen(player, from) {
-            walks = chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default();
+            walks = walks_to(player, host, from, &spots)?;
         }
     }
     let off = |at: Pos| here.map_or(f64::MAX, |here| flat_distance(here, at));
