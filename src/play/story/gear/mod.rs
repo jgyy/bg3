@@ -53,7 +53,7 @@ use crate::play::{Player, Step};
 pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
 use kinds::{load, weapons, Armour, Weapon};
-pub(crate) use lay::{kind_held, kinds_anew, lay_out, Laid};
+pub(crate) use lay::{drag_aside, kind_held, kinds_anew, lay_out, Laid};
 use worth::Gift;
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
@@ -701,6 +701,36 @@ fn first_fit<'a>(player: &Player, who: &str, better: Vec<(f64, usize)>, named: i
     Ok(None)
 }
 
+/// The spell that wards whoever wears no armour, a slot of the first level a day, and how many slots its caster has at least, rested, to give one for it (a fifth level's; below it is two spells of a
+/// fight's five).
+pub(super) const MAGE_ARMOUR: (&str, f64) = ("Target_MageArmor", 9.0);
+
+/// What protects `who` more where it wears no armour: a barbarian's constitution, a dragon's blood, or the wizard's ward it casts each day ([`MAGE_ARMOUR`]).
+fn undressed(player: &Player, who: &str) -> Result<i64, BridgeError> {
+    if player.bridge.has_passive(who, "UnarmouredDefence_Barbarian")? {
+        return Ok(modifier(player, who, "Constitution")?.max(0));
+    }
+    if player.bridge.has_passive(who, "DraconicResilience")? || wards_itself(player, who)? {
+        return Ok(3);
+    }
+    Ok(0)
+}
+
+/// Whether `who` knows the ward for those without armour, has the slots for it, and carries no shield: the game counts one for armour, and ends the ward at its bearer's next turn. (Gale cast it
+/// four times over with the Safeguard Shield on his arm, gone within six seconds each time, 2026-12-28; the shield's two points and its saves are the better.)
+pub(super) fn wards_itself(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let arm = text(player, "GetEquippedItem", &[json!(who), json!(HANDS.2), Value::Null], 2)?;
+    let held = arm.map(|item| text(player, "GetStatString", &[json!(item), Value::Null], 1)).transpose()?.flatten();
+    Ok(held.is_none_or(|stat| !stat.contains("Shield")) && player.bridge.has_spell(who, MAGE_ARMOUR.0)? && crate::play::combat::budget::slots(player, who)?.1 >= MAGE_ARMOUR.1)
+}
+
+/// Whether `who` wears no armour on its body: nothing, or clothes.
+pub(super) fn unarmoured(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+    let Some(item) = text(player, "GetEquippedItem", &[json!(who), json!(BODY), Value::Null], 2)? else { return Ok(true) };
+    let stat = text(player, "GetStatString", &[json!(item), Value::Null], 1)?;
+    Ok(stat.and_then(|stat| armours_known(player).get(&stat).map(|a| a.plain)).unwrap_or(false))
+}
+
 /// The game's body armours, read from its data the first time.
 fn armours_known(player: &mut Player) -> HashMap<String, Armour> {
     if player.story.gear.armours.is_none() {
@@ -737,7 +767,8 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     // (Once when the bot starts, then after each looting.)
     let due = player.story.gear.check || player.story.gear.checked.is_none();
     // (Nothing is put on while the host goes bare-chested for the story.)
-    if !due || player.story.gear.bared.is_some() || player.story.gear.checked.is_some_and(|t| t.elapsed() < CHECK_EVERY) {
+    // (Nor before the counts are told what is spent of them: a wizard's ward hangs on his slots, and Gale, just begun with and short of them, was put in padded armour, 2026-12-28.)
+    if !due || !player.bridge.reckoned() || player.story.gear.bared.is_some() || player.story.gear.checked.is_some_and(|t| t.elapsed() < CHECK_EVERY) {
         return Ok(None);
     }
     player.story.gear.check = false;
@@ -752,14 +783,19 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             spare.push((item, armour, stat, true));
         }
     }
-    let carried = player.bridge.inventory(host)?;
+    // (And those in the others' packs: what is bought for one is handed to them, and Gale's padded armour, never found there, was sold and bought back for 220 gold, 2026-12-28.)
+    let mut carried = player.bridge.inventory(host)?;
+    let the_hosts = carried.len();
+    for member in super::party(player)?.iter().filter(|member| !same(member, host)) {
+        carried.extend(player.bridge.inventory(member)?);
+    }
     let (stats_of, worn) = (stat_names(player, &carried)?, numbers(player, "IsEquipped", &carried)?);
     for (i, item) in carried.into_iter().enumerate() {
         if worn[i] == Some(1) || !wearable_by_name(&item) {
             continue;
         }
         if let Some((stat, armour)) = stats_of[i].as_ref().and_then(|stat| known.get(stat).map(|armour| (stat.clone(), *armour))) {
-            let stays = walkthrough::needed(&item);
+            let stays = i >= the_hosts || walkthrough::needed(&item);
             spare.push((item, armour, stat, stays));
         }
     }
@@ -770,8 +806,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let mut wearers: Vec<(String, i64, i64, f64, Option<String>)> = Vec::new();
     for member in super::party(player)? {
         let dexterity = modifier(player, &member, "Dexterity")?;
-        let barbarian = int(player, "HasPassive", &[json!(member), json!("UnarmouredDefence_Barbarian"), Value::Null], 2)? == Some(1);
-        let unarmoured = if barbarian { modifier(player, &member, "Constitution")?.max(0) } else { 0 };
+        let unarmoured = undressed(player, &member)?;
         let caster = crate::play::combat::tactics::caster(&member);
         let on = text(player, "GetEquippedItem", &[json!(member), json!(BODY), Value::Null], 2)?;
         let worn = match &on {

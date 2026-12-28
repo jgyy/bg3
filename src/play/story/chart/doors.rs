@@ -21,6 +21,8 @@ const DOOR_BLOWS: u32 = 6;
 const DOOR_AGE: Duration = Duration::from_secs(20);
 /// What a door that no hand opens has in its name.
 const SECRET_DOOR: &str = "SecretDoor";
+/// A door of the Blighted Village that is one to the eye alone: no hand opened it in twelve tries, six seconds at each of four comings by (2026-12-28).
+const PAINTED_DOOR: &str = "BLD_Village_House_Door_A_Wood_Scenery_B_001_b84d7899";
 /// The name every one of the Soft-Step trial's two moving walls carries: they slide by a button or a lever, the game does
 /// not read their open state, and a way runs through the gap they leave, so they are not counted shut.
 const MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_00";
@@ -127,6 +129,11 @@ pub(super) struct Survey {
 }
 
 impl Survey {
+    /// Whether `door` is one of those kept off.
+    pub(super) fn bars(&self, door: &str) -> bool {
+        self.barred.contains(door)
+    }
+
     /// The doors are asked about anew at the next step: one was just opened.
     pub(super) fn anew(&mut self) {
         self.due = None;
@@ -210,7 +217,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         if seen_through(player, door) {
             continue;
         }
-        let secret = door.contains(SECRET_DOOR) || door.contains(TALKING_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
+        let secret = door.contains(SECRET_DOOR) || door.contains(TALKING_DOOR) || door.starts_with(PAINTED_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
         let held = crate::play::story::explore::door_held(player, door) || closed && no_lever_here(player, door, at)?;
         let mut locked_to_us = || -> Result<bool, BridgeError> {
             let judged = openable(player, door, began.elapsed() < JUDGING)?;

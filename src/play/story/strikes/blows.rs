@@ -27,6 +27,9 @@ const WALKS: (f64, f64) = (45.0, 1.0);
 const NEARER: f64 = 3.0;
 /// How long the walk to a clear shot may take.
 const WALK_TIME: Duration = Duration::from_secs(20);
+/// How near the spot of a clear shot one stands who gets no nearer, in metres, and how long after it was chosen that is taken for being there. (Gale stood a step and a half off it, where the
+/// map had the way at its end, and was ordered there again every two seconds till the barrel in the counsellor's way was given up, fifteen seconds of them, 2026-12-28.)
+const THERE: (f64, Duration) = (2.5, Duration::from_secs(4));
 /// How much of the line to a thing, at its end, is the thing's own: rubble and doors are walls to the map themselves, in metres.
 const OWN: f64 = 2.0;
 
@@ -72,7 +75,8 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
             (spot, Instant::now())
         }
     };
-    let Some(spot) = spot.filter(|spot| flat_distance(from, *spot) > WALKS.1 && since.elapsed() < WALK_TIME) else { return Ok(None) };
+    let near = if since.elapsed() >= THERE.1.div_f64(player.speed.max(1.0)) { THERE.0 } else { WALKS.1 };
+    let Some(spot) = spot.filter(|spot| flat_distance(from, *spot) > near && since.elapsed() < WALK_TIME) else { return Ok(None) };
     let towards = format!("a clear shot at {obj}");
     player.travel.heading(&towards, o.name);
     if chart::hop(player, who, from, spot, &towards, o.name)? != Some(true) {
@@ -92,9 +96,9 @@ impl Shot {
         self.sent.as_ref().is_some_and(|(sent, at)| same(sent, member) && at.elapsed() < LET_GO)
     }
 
-    /// Whether the last rounds of blows at `obj`, which has `life` hit points now, did nothing to it: it is struck no more.
-    pub(in crate::play::story) fn struck_in_vain(&self, obj: &str, life: Option<i64>) -> bool {
-        self.blows.as_ref().is_some_and(|(at, had, rounds)| same(at, obj) && *had == life && *rounds >= IN_VAIN)
+    /// Whether the last `most` rounds of blows at `obj`, which has `life` hit points now, did nothing to it: it is struck no more.
+    pub(in crate::play::story) fn struck_in_vain(&self, obj: &str, life: Option<i64>, most: u32) -> bool {
+        self.blows.as_ref().is_some_and(|(at, had, rounds)| same(at, obj) && *had == life && *rounds >= most)
     }
 
     /// A round of blows at `obj` is ordered, which has `life` hit points before it.
@@ -105,25 +109,79 @@ impl Shot {
     }
 }
 
+/// How near the line of a shot nobody is to stand who is none of the party's, how near what it is aimed at, and how much higher or lower, in metres. (With a metre and a half off the line and
+/// three past the door Lae'zel's arrow found the next of the Flaming Fists there, who walk about while it flies, 2026-12-28.)
+const CLEAR_OF: (f64, f64, f64) = (2.0, 8.0, 2.5);
+/// From how far off one walks up to a thing to strike it by hand, where a shot at it might hit somebody, in metres.
+const WALKS_UP: f64 = 9.0;
+
+/// Where those stand about `who` whom a shot gone wide would wrong: the living who are none of the party's.
+fn onlookers(player: &Player, who: &str) -> Result<Vec<Pos>, BridgeError> {
+    let around = player.bridge.characters_around(who, ATTACK_RANGE + CLEAR_OF.1)?;
+    let others: Vec<&str> = around.iter().map(String::as_str).filter(|c| !same(c, who) && !crate::play::party::teammate(player, c)).collect();
+    let mut stand = Vec::new();
+    for (other, at) in others.iter().zip(player.bridge.positions(&others)?) {
+        if let Some(at) = at.filter(|_| !player.bridge.in_party(other).unwrap_or(false) && !player.bridge.is("IsDead", other).unwrap_or(false)) {
+            stand.push(at);
+        }
+    }
+    Ok(stand)
+}
+
+/// Whether one of the `others` stands in the line of a shot `from` one spot `at` another, or about what it is aimed at.
+fn crossed(from: Pos, at: Pos, others: &[Pos]) -> bool {
+    let along = [at[0] - from[0], at[2] - from[2]];
+    let long = along[0].hypot(along[1]).max(0.1);
+    others.iter().any(|other| {
+        let off = [other[0] - from[0], other[2] - from[2]];
+        let on = ((off[0] * along[0] + off[1] * along[1]) / long).clamp(0.0, long);
+        let height = from[1] + (at[1] - from[1]) * (on / long);
+        let beside_line = (off[0] - along[0] / long * on).hypot(off[1] - along[1] / long * on) <= CLEAR_OF.0 && (other[1] - height).abs() <= CLEAR_OF.2;
+        beside_line || flat_distance(*other, at) <= CLEAR_OF.1 && (other[1] - at[1]).abs() <= CLEAR_OF.2
+    })
+}
+
+/// Whether a shot of `who` at the thing `obj` might hit somebody who is none of the party's.
+pub(super) fn endangers(player: &Player, who: &str, obj: &str) -> Result<bool, BridgeError> {
+    let (Some(from), Some(at)) = (player.bridge.position(who)?, player.bridge.position(obj)?) else { return Ok(false) };
+    Ok(crossed(from, at, &onlookers(player, who)?))
+}
+
 /// Orders a round of blows at the thing `obj`: `who` and all of the party who stand beside it or have it in sight each do what harms it most, a blow, a shot or a cantrip (see
-/// [`things::way`]). False, and nothing ordered, where the last rounds did nothing to it.
+/// [`things::way`]). False, and nothing ordered, where the last rounds did nothing to it. (Nobody shoots or casts at it past a bystander: Gale's fire bolt at the jammed door in the burning inn
+/// hit the Flaming Fist who hacked at the same door, and the eight of them fell on the party, 2026-12-28. Whoever is near goes up and strikes by hand instead.)
 pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, name: &str) -> Result<bool, BridgeError> {
     let life = player.bridge.hitpoints(obj)?;
-    if player.story.shot.struck_in_vain(obj, life) {
-        log_info!(LOG, "{name}: {IN_VAIN} rounds of blows did nothing to {obj} ({life:?} hit points): it is struck no more");
+    // (What throws light blows off is missed by heavy ones now and then too: twice as many rounds.)
+    let least = super::threshold(player, obj)?;
+    if player.story.shot.struck_in_vain(obj, life, if least.is_some() { 2 * IN_VAIN } else { IN_VAIN }) {
+        log_info!(LOG, "{name}: round after round of blows did nothing to {obj} ({life:?} hit points): it is struck no more");
         return Ok(false);
     }
+    let fires = least.is_some() && player.bridge.is("IsCharacter", obj)?;
     let mut told = Vec::new();
     let members = crate::play::story::party(player)?;
+    let others = onlookers(player, who)?;
+    let thing = player.bridge.position(obj)?;
     for member in std::iter::once(who.to_string()).chain(members.into_iter().filter(|m| !same(m, who))) {
         let Some(far) = player.bridge.distance(&member, obj)?.filter(|far| *far <= ATTACK_RANGE) else { continue };
         if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) {
             continue;
         }
         // (The host has come up to it as near as the map leads: what is big has its middle metres in.)
-        let beside = far <= BESIDE.0 + BESIDE.1 || same(&member, who) && far <= REACH.1;
         let sees = player.bridge.sees(&member, obj)?;
-        let Some((way, does)) = things::way(player, &member, obj, (beside, sees), |player, spell| player.story.shot.useless(spell, obj))? else { continue };
+        let wrongs = match (player.bridge.position(&member)?, thing) {
+            (Some(from), Some(at)) => crossed(from, at, &others),
+            _ => false,
+        };
+        let beside = far <= BESIDE.0 + BESIDE.1 || same(&member, who) && far <= REACH.1 || wrongs && sees && far <= WALKS_UP;
+        let sees = sees && !wrongs;
+        let way = match least {
+            // (By hand from beside it at the worst: a lucky blow does twice its dice.)
+            Some(least) => things::through(player, &member, obj, (beside, sees), least)?.or_else(|| (beside && !fires).then_some((Way::Hand, 0.0))),
+            None => things::way(player, &member, obj, (beside, sees), |player, spell| player.story.shot.useless(spell, obj))?,
+        };
+        let Some((way, does)) = way else { continue };
         let with = match &way {
             Way::Hand => {
                 player.bridge.use_spell(&member, BY_HAND, obj)?;
@@ -134,20 +192,50 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
                 "a shot".to_string()
             }
             Way::Spell(spell) => {
+                if spell.paid.slot.is_some() {
+                    player.combat.ledger.charge(&member, &spell.paid, spell.spell);
+                }
                 player.bridge.use_spell_here(&member, &spell.order, obj)?;
                 spell.order.clone()
             }
         };
         told.push(format!("{member} with {with} ({does:.0})"));
     }
-    // (Nothing the data know harms it: the game's own order is tried.)
-    if told.is_empty() {
+    if told.is_empty() && fires {
+        log_info!(LOG, "{name}: nobody has anything from here that comes through to {obj}, which throws every light blow off");
+        return Ok(false);
+    }
+    // (Nothing the data know harms it: the game's own order is tried. It takes the bow for it, which is none for where somebody stands by.)
+    if told.is_empty() && !others.is_empty() {
+        player.bridge.use_spell(who, BY_HAND, obj)?;
+        told.push(format!("{who} by hand, for those who stand by"));
+    } else if told.is_empty() {
         player.bridge.attack(who, obj)?;
         told.push(format!("{who} as the game has it"));
     }
     log_info!(LOG, "{name}: {obj} is struck ({life:?} hit points) by {}", told.join(", "));
     player.story.shot.struck(obj, life);
     Ok(true)
+}
+
+/// Silences the turret `obj`, which shoots at whoever it sees and throws every light blow off: all who see it strike it at once with what comes through, round after round; where nobody does,
+/// the host goes nearer.
+pub(super) fn silence(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<Step, BridgeError> {
+    if player.story.shot.blow.is_some_and(|t| t.elapsed() < super::BLOW_EVERY.div_f64(player.speed.max(1.0))) && !landed(player, obj)? {
+        return Ok(Step::Waited(format!("{}: a blow is on its way", o.name)));
+    }
+    let mut seen = false;
+    for member in crate::play::story::party(player)? {
+        seen = seen || player.bridge.sees(&member, obj)?;
+    }
+    if !seen && travel::hop(player, who, obj, o.name)? {
+        return Ok(Step::Acted(format!("{}: walking into sight", o.name)));
+    }
+    if round(player, who, obj, o.name)? {
+        return Ok(Step::Acted(format!("{}: struck at it", o.name)));
+    }
+    player.story.give_up(o.name);
+    Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
 
 /// Whether the last round of blows at `obj` has landed and harmed it: the next is struck at once, not when so many seconds are over.
@@ -407,17 +495,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nobody_shoots_at_a_door_past_who_stands_by_it() {
+        let (from, door) = ([0.0, 0.0, 0.0], [16.0, 0.0, 0.0]);
+        assert!(crossed(from, door, &[[15.0, 0.0, 1.0]]), "one who hacks at the same door");
+        assert!(crossed(from, door, &[[21.0, 0.0, 3.0]]), "one behind it");
+        assert!(crossed(from, door, &[[4.0, 0.0, 1.5]]), "one the shot goes past");
+        assert!(!crossed(from, door, &[[4.0, 0.0, 4.0]]), "well beside the line");
+        assert!(!crossed(from, door, &[[-3.0, 0.0, 0.0]]), "behind the archer");
+        assert!(!crossed(from, door, &[[5.0, 5.0, 0.0]]), "on the floor above");
+    }
+
+    #[test]
     fn a_thing_no_blow_harms_is_left_after_three_rounds() {
         let mut shot = Shot::default();
         for _ in 0..IN_VAIN {
-            assert!(!shot.struck_in_vain("S_Barrel", Some(35)), "struck still");
+            assert!(!shot.struck_in_vain("S_Barrel", Some(35), IN_VAIN), "struck still");
             shot.struck("S_Barrel", Some(35));
         }
-        assert!(shot.struck_in_vain("S_Barrel", Some(35)), "whole after three rounds");
-        assert!(!shot.struck_in_vain("S_Barrel", Some(12)), "the last round harmed it");
-        assert!(!shot.struck_in_vain("S_Door", Some(35)), "another thing");
+        assert!(shot.struck_in_vain("S_Barrel", Some(35), IN_VAIN), "whole after three rounds");
+        assert!(!shot.struck_in_vain("S_Barrel", Some(12), IN_VAIN), "the last round harmed it");
+        assert!(!shot.struck_in_vain("S_Door", Some(35), IN_VAIN), "another thing");
         shot.struck("S_Barrel", Some(12));
-        assert!(!shot.struck_in_vain("S_Barrel", Some(12)), "counted afresh once harmed");
+        assert!(!shot.struck_in_vain("S_Barrel", Some(12), IN_VAIN), "counted afresh once harmed");
     }
 
     #[test]

@@ -42,6 +42,9 @@ const WIDGET: &str = "CharacterPanel";
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long between two clicks in the panel (its crafting plays a moment).
 const PACE: Duration = Duration::from_millis(900);
+/// How long after a click that makes nothing: a list opened, a filter ticked, a recipe picked. (Every one of them was waited out as a brewing is, and one elixir stood the party 7.5 seconds,
+/// 2026-12-28.)
+const QUICK: Duration = Duration::from_millis(250);
 /// The most items of one recipe brewed in one opening (a recipe the panel keeps offering is not pressed for ever).
 const MOST_OF_ONE: u32 = 12;
 /// The recipe lists brewed from, in order.
@@ -76,6 +79,8 @@ pub struct Alchemy {
     looked: Option<Instant>,
     /// when something was last clicked in it
     clicked: Option<Instant>,
+    /// whether that click makes something: the panel plays a moment
+    makes_now: bool,
     /// the recipe being brewed (its name) and how many were pressed for
     recipe: Option<(String, u32)>,
     /// the recipes done with in this opening
@@ -170,7 +175,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             if player.state.in_combat() {
                 return close(player, "a fight broke out");
             }
-            if player.alchemy.clicked.is_some_and(|t| t.elapsed() < PACE) {
+            if player.alchemy.clicked.is_some_and(|t| t.elapsed() < if player.alchemy.makes_now { PACE } else { QUICK }) {
                 return Ok(Some(Step::Waited("the Alchemy panel works".into())));
             }
             brew(player, &panel)
@@ -195,8 +200,11 @@ fn brew(player: &mut Player, panel: &Node) -> Result<Option<Step>, BridgeError> 
     let click = |player: &mut Player, id: i64| -> Result<(), BridgeError> {
         player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
         player.alchemy.clicked = Some(Instant::now());
+        player.alchemy.makes_now = false;
         Ok(())
     };
+    // (What a click brings up may take longer to come than the pause after it: nothing is taken for missing before a brewing's time is over.)
+    let may_come = player.alchemy.clicked.is_some_and(|t| t.elapsed() < PACE);
     if !player.alchemy.extracted {
         player.alchemy.extracted = true;
         if let Some(extract) = panel.named("ExtractAllIngredients").filter(|b| b.enabled != Some(false)) {
@@ -205,6 +213,7 @@ fn brew(player: &mut Player, panel: &Node) -> Result<Option<Step>, BridgeError> 
                 log_info!(LOG, "extracting all {count} ingredients");
                 player.alchemy.vain = 0;
                 click(player, extract.id)?;
+                player.alchemy.makes_now = true;
                 return Ok(Some(Step::Acted("extracted the ingredients".into())));
             }
         }
@@ -239,10 +248,12 @@ fn brew(player: &mut Player, panel: &Node) -> Result<Option<Step>, BridgeError> 
         match craft {
             Some(button) if more > 0 && pressed < MOST_OF_ONE => {
                 click(player, button.id)?;
+                player.alchemy.makes_now = true;
                 player.alchemy.recipe = Some((name.clone(), pressed + 1));
                 player.alchemy.brewed += 1;
                 return Ok(Some(Step::Acted(format!("brewed {name}"))));
             }
+            _ if pressed == 0 && may_come => return Ok(Some(Step::Waited("the Alchemy panel works".into()))),
             _ => {
                 if pressed > 0 {
                     log_info!(LOG, "brewed {pressed} of {name}");
@@ -270,6 +281,9 @@ fn brew(player: &mut Player, panel: &Node) -> Result<Option<Step>, BridgeError> 
         click(player, id)?;
         player.alchemy.recipe = Some((name.clone(), 0));
         return Ok(Some(Step::Acted(format!("picked the recipe {name}"))));
+    }
+    if may_come {
+        return Ok(Some(Step::Waited("the Alchemy panel works".into())));
     }
     let brewed = player.alchemy.brewed;
     close(player, &format!("{brewed} items brewed"))

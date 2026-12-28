@@ -353,6 +353,12 @@ fn bonus(player: &mut Player, w: &Node, check: &str, scale: f64) -> Result<Optio
     let (step, click) = if let Some(close) = close {
         let kept = checks::advantage_kept(player, checks::Check::read(&w.texts()))?;
         let chosen: Vec<&str> = w.named("selectedboostmodlist").map(Node::texts).unwrap_or_default();
+        if deck.unlanded(&chosen) {
+            return Ok(Some(Step::Waited("the bonus is to land on the roll first".into())));
+        }
+        if !deck.clicked.is_empty() {
+            log_debug!(LOG, "{check}: of {:?} clicked in the deck it holds {chosen:?}", deck.clicked);
+        }
         let mut next = None;
         for (name, at) in checks::offered(w) {
             if deck.clicked.contains(&name) || chosen.contains(&name.as_str()) {

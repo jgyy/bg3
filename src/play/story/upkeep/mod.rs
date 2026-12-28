@@ -25,7 +25,7 @@ use serde_json::json;
 
 use day::{day_spells, DayCast};
 use raising::{help_up, revive, Reviving};
-pub(crate) use raising::{unraisable, REVIVIFY_SCROLL};
+pub(crate) use raising::{unraisable, RAISES_DEAD, REVIVIFY_SCROLL};
 
 use super::walkthrough::{Goal, Objective, GALE, SHADOWHEART, WITHERS};
 use crate::bridge::osi::same;
@@ -297,6 +297,9 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
+    if player.bridge.unsettled() || player.story.current().is_some_and(|o| super::strikes::under_fire(player, o)) {
+        return Ok(None);
+    }
     // (A party short of four is not slept full: the roster goes to camp for a companion without a night's rest, `roster::step`.)
     // (What was learnt on Explorer, as this campaign's difficulty has it: see `crate::rules`.)
     let rules = player.campaign.difficulty;
@@ -449,7 +452,7 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         player.story.upkeep.night_asked = Some(Instant::now());
         if player.bridge.flag(NIGHT, super::NULL_GUID)? {
             log_info!(LOG, "it is night in camp (the game was loaded in it)");
-            player.state.flags.insert(NIGHT.to_string());
+            player.state.flags.insert(NIGHT);
         }
     }
     if !player.state.flags.contains(NIGHT) || !player.state.in_camp(host) {

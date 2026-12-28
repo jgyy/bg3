@@ -14,10 +14,15 @@ use crate::play::{Player, Step};
 /// The man, the beam over him, the door he lies behind, and the spot beside him inside it: measured in the game, 2026-12-23, the only ground between the two.
 const UNDER: (&str, &str, &str, Pos) =
     (crate::play::story::walkthrough::BENRYN, "S_PLA_StuckHalfElfRubble_f67f111e-160e-4050-ba9e-a16d034f7434", crate::play::story::walkthrough::INN_DOOR, [-83.6, 43.0, 614.2]);
-/// How far off the spot the last steps are walked from, and how near it one stands beside him, in metres.
-const STEPS: (f64, f64) = (7.0, 0.9);
+/// How far off the spot the last steps are walked from, and how near it one stands beside him, in metres. (The fire that bursts out of the broken door throws whoever stands before it back: from
+/// seven metres and a little the map's way was taken, 111 m round through the house, and he was dead before its end, 2026-12-28.)
+const STEPS: (f64, f64) = (15.0, 0.9);
+/// How much higher or lower than he one may stand for that, in metres: the yard under his window is no way in.
+const LEVEL: f64 = 2.5;
 /// How long a talk asked for is given to begin.
 const BEGINS: Duration = Duration::from_millis(2500);
+/// What tells that he is free: the flag the talk sets on him as the beam is lifted, and the status he bears for as long as he lies under it.
+const FREE: (&str, &str) = ("PLA_StuckHalfElf_Event_Free_48093e85-4d7d-2ded-75f4-a29560e39f5c", "PLA_PINNEDUNDERBEAM");
 
 /// The next step of `who` to free him, once the door before him is down and `who` stands before it; None for any other talk, or from elsewhere. (The map
 /// shows the doorway shut and led the party a hundred metres round, then stood it before the open door for ten seconds, four metres from him, while he
@@ -29,11 +34,16 @@ pub(in crate::play::story) fn step(player: &mut Player, o: &Objective, who: &str
     }
     let Some(at) = player.bridge.position(who)? else { return Ok(None) };
     let off = flat_distance(at, spot);
-    if off > STEPS.0 {
+    if off > STEPS.0 || (at[1] - spot[1]).abs() > LEVEL {
         return Ok(None);
     }
     if player.state.in_dialog() {
         return Ok(Some(Step::Waited(format!("{}: the talk is on", o.name))));
+    }
+    // (Free, he is let get up and go: nothing is struck, shot or asked where he lay. The beam goes a moment after the talk that lifts it, and the party shot at it all the same, twice over:
+    // Astarion's arrow and then Shadowheart's fire bolt killed him as he got to his feet, 2026-12-28.)
+    if player.bridge.flag(FREE.0, man)? || player.bridge.is("IsDestroyed", beam)? || !player.bridge.has_status(man, FREE.1)? {
+        return Ok(Some(Step::Waited(format!("{}: he is free, and gets up", o.name))));
     }
     // (Its walk on the map is over: it ends before the door, and called the host back from beyond it.)
     player.travel.walk = None;

@@ -306,6 +306,21 @@ pub(super) fn used_in_vain(player: &mut Player, o: &Objective) -> bool {
     vain
 }
 
+/// How far from what was used the host stands once that took it elsewhere, in metres, and how long the step is given to be found done there.
+const LED_OFF: (f64, Duration) = (20.0, Duration::from_secs(3));
+
+/// Gives a side matter up whose passage was used and took the party elsewhere, the step not done there: gone back to and used again, it leads to the same place. (The ladder out of the Zhentarim's
+/// hideout: seven times down the stairs and up it again in twenty seconds, 2026-12-28.)
+pub(super) fn led_elsewhere(player: &mut Player, who: &str, o: &Objective, item: &str) -> Result<bool, BridgeError> {
+    let Some(used) = player.story.used_at.filter(|_| o.optional && o.passage && player.story.uses.0 == o.name) else { return Ok(false) };
+    if used.elapsed() < LED_OFF.1 || !player.arrival.taken_since(used) || player.bridge.distance(who, item)?.is_none_or(|d| d < LED_OFF.0) {
+        return Ok(false);
+    }
+    log_info!(LOG, "{}: {item} took the party elsewhere, and that was not what was wanted: not gone back to", o.name);
+    player.story.give_up_for_nothing(o.name);
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::walkthrough::MAIN_LINE;

@@ -21,6 +21,8 @@ const MEAT: &str = "S_FOR_KnifeInMeatMeat_aa7495b9-088d-40e9-bffe-0a008ff6f9aa";
 const KNIFE_OUT: (&str, &str) = ("FOR_KnifeInMeat_State_KnifeTaken_606820f4-dc66-8733-c9ef-febc8f7e529a", "FOR_KnifeInMeat_State_KnifeBroken_5e718932-f772-c0cb-5fdf-50435d32478c");
 /// The cover over the Zhentarim's cache (a hidden perception check shows what is under it: `Act1_FOR_Boosters.txt:709-728`).
 const ZHENT_COVER: &str = "S_FOR_ZhentCover_4ac2bc10-833e-47c5-9135-21e0dbd76de0";
+/// The name of the step that drags it off.
+const COVER_OFF: &str = "drag the cover off what the Zhentarim hid";
 /// The Zhentarim's cache: on the stage once the cover has been noticed, opened once it was moved.
 const ZHENT_CACHE: &str = "S_FOR_ZhentCache_0d88a72b-e7b9-4609-8f56-ccb4a15e61bd";
 /// The Selûnite stash's chest, about (-328, -136).
@@ -89,11 +91,18 @@ pub(crate) const LINE: &[Objective] = &[
             Done::Either(&Done::There(ZHENT_CACHE), &Done::Either(&Done::Step(BOOSTERS, "PLA_ZhentCache_SucceededCheck"), &Done::AllNear(ZHENT_COVER, EYES_NEAR))),
         )
     },
-    // Opened (an unlocked chest of their agent's: the loot pass takes what is in it).
+    // Its cover is dragged off it: the cache takes no hand before (`Moved` of the cover is what the script waits for).
     Objective {
         optional: true,
         once: true,
         needs: Some(&Done::There(ZHENT_CACHE)),
-        ..plain("open the Zhentarim's cache", "WLD_Main_A", Goal::Use(ZHENT_CACHE), Done::Either(&Done::Opened(ZHENT_CACHE), &Done::Step(BOOSTERS, "PLA_ZhentCache_SucceededCheck")))
+        ..plain(COVER_OFF, "WLD_Main_A", Goal::Aside(ZHENT_COVER), Done::Either(&Done::GivenUp(COVER_OFF), &Done::Opened(ZHENT_CACHE)))
+    },
+    // Opened (an unlocked chest of their agent's: the loot pass takes what is in it).
+    Objective {
+        optional: true,
+        once: true,
+        needs: Some(&Done::Both(&Done::There(ZHENT_CACHE), &Done::GivenUp(COVER_OFF))),
+        ..plain("open the Zhentarim's cache", "WLD_Main_A", Goal::Empty(ZHENT_CACHE), Done::Either(&Done::Opened(ZHENT_CACHE), &Done::Step(BOOSTERS, "PLA_ZhentCache_SucceededCheck")))
     },
 ];

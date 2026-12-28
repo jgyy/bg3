@@ -91,9 +91,80 @@ pub(crate) fn way(player: &mut Player, by: &str, obj: &str, (beside, sees): (boo
     Ok(ways.into_iter().filter(|(_, does)| *does > 0.0).max_by(|a, b| a.1.total_cmp(&b.1)))
 }
 
+/// The spells tried at a thing that no light blow harms: each strikes with all it does at once. (Not the three rays of fire, nor the darts: each of them is a light blow of its own.)
+const HEAVY: [&str; 11] = [
+    "Projectile_WitchBolt",
+    "Projectile_ChromaticOrb_Lightning",
+    "Projectile_ChromaticOrb_Thunder",
+    "Projectile_GuidingBolt",
+    "Target_Shatter",
+    "Target_InflictWounds",
+    "Target_SacredFlame",
+    "Projectile_RayOfFrost",
+    "Projectile_FireBolt",
+    "Target_TollTheDead",
+    "Projectile_AcidSplash",
+];
+/// How far to each side of its mean a blow's hurt goes, as a share of it.
+const SWING: f64 = 0.75;
+/// What a spell slot's level is worth beside the hurt it does to a thing.
+const SLOT_WORTH: f64 = 1.5;
+
+/// How often a blow that does `mean` on the whole does `least` or more.
+fn reaches(mean: f64, least: f64) -> f64 {
+    if mean <= 0.0 {
+        return 0.0;
+    }
+    ((mean * (1.0 + SWING) - least) / (2.0 * SWING * mean)).clamp(0.0, 1.0)
+}
+
+/// How `by`, who stands `beside` the thing `obj` or not and `sees` it or not, best harms it where a blow under `least` does nothing to it, from a slot too, and how much that does on the whole;
+/// None where nothing it has comes through. (The Arcane Tower's turret, eleven hit points behind such a guard, was struck three times over by all five with swords, a dagger and a staff that
+/// did nothing to it, while it shot at them; Gale stood by with lightning, which harms it twice over, 2026-12-28.)
+pub(crate) fn through(player: &mut Player, by: &str, obj: &str, (beside, sees): (bool, bool), least: f64) -> Result<Option<(Way, f64)>, BridgeError> {
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    sums::thing(player, obj)?;
+    sums::ready(player, by, &[])?;
+    let has = player.bridge.hitpoints(obj)?.unwrap_or(1).max(1) as f64;
+    let mut ways = Vec::new();
+    for spell in HEAVY.into_iter().filter(|_| sees) {
+        let Some(skill) = book().find(|m| m.spell == spell) else { continue };
+        let odds = odds(player, by, skill, obj, false);
+        let does = odds.lands * reaches(skill.hurt * odds.takes, least) * (skill.hurt * odds.takes).min(has);
+        if does <= 0.0 || !player.bridge.has_spell(by, spell)? {
+            continue;
+        }
+        let cost = player.combat.costs.of(spell);
+        let Some(paid) = budget::payable(player, by, spell, &cost, 0.0)? else { continue };
+        let order = player.combat.costs.ordered(spell, paid.slot);
+        let price = SLOT_WORTH * paid.slot.unwrap_or(0) as f64;
+        ways.push((Way::Spell(Breaker { by: by.to_string(), spell, order, paid, does }), does, does - price));
+    }
+    let (arms, sheet) = (player.combat.sums.arms(by), player.combat.sums.sheet(obj));
+    if beside {
+        let blow = arms.hand.blow(&sheet);
+        let does = arms.hand.lands(&sheet, false, false) * reaches(blow, least) * blow.min(has);
+        ways.push((Way::Hand, does, does));
+    }
+    if let Some(shot) = arms.shot.as_ref().filter(|_| sees && !beside) {
+        let blow = shot.blow(&sheet);
+        let does = shot.lands(&sheet, true, false) * reaches(blow, least) * blow.min(has);
+        ways.push((Way::Shot, does, does));
+    }
+    Ok(ways.into_iter().filter(|(_, does, _)| *does > 0.0).max_by(|a, b| a.2.total_cmp(&b.2)).map(|(way, does, _)| (way, does)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_light_blow_never_comes_through_and_a_heavy_one_mostly_does() {
+        assert_eq!(reaches(5.25, 10.0), 0.0, "a greatsword the turret takes by half");
+        assert_eq!(reaches(0.0, 10.0), 0.0);
+        assert!((0.5..0.8).contains(&reaches(13.0, 10.0)), "a witch's bolt, taken twice over");
+        assert_eq!(reaches(60.0, 10.0), 1.0);
+    }
 
     #[test]
     fn a_slot_is_spent_on_a_thing_in_haste_or_where_nothing_free_harms_it() {

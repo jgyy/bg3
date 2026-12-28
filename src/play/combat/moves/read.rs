@@ -273,8 +273,9 @@ const NO_FIGHTERS: [&str; 13] = [
 
 /// Parts of the names of those of them that something worn or held calls up to fight all the same: weapons of the spirit that strike by themselves, a raven that blinds.
 const FIGHTERS: [&str; 2] = ["MAG_SpiritualWeapon", "MAG_FindFamiliar_Raven"];
-/// The beams something held calls down where an enemy stands, with what each hurts there and how wide it is, in metres.
-const BEAMS: [(&str, f64, f64); 1] = [("Target_SHA_SelunesBlessing_Moonbeam", 11.0, 2.5)];
+/// The beams called down where an enemy stands, by something held or by a druid, with what each hurts there and how wide it is, in metres. (A druid's stays where it is, and hurts whoever stands in it
+/// as its turn begins: half as much again.)
+const BEAMS: [(&str, f64, f64); 2] = [("Target_SHA_SelunesBlessing_Moonbeam", 11.0, 2.5), ("Target_Moonbeam", 16.5, 1.0)];
 
 /// How far a skill reaches in metres, where its data say so (the weapon's own reach otherwise).
 fn metres(spells: &Stats, name: &str, field: &str) -> Option<f64> {

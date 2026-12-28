@@ -301,11 +301,15 @@ impl Earned {
 
     /// Notes the flag set.
     pub(crate) fn flag(&mut self, flag: &str, ms: i64) {
-        for (name, flags) in BY_FLAGS.iter().filter(|(_, flags)| flags.contains(&flag)) {
-            self.mark(name, flag, flags.len(), ms);
+        // (By its id: the event may call it by another name.)
+        let told = |known: &&&str| guid(known) == guid(flag);
+        for (name, flags) in BY_FLAGS {
+            if let Some(known) = flags.iter().find(told) {
+                self.mark(name, known, flags.len(), ms);
+            }
         }
-        if ENDINGS.1.contains(&flag) {
-            self.marks.entry(ENDINGS.0.to_string()).or_default().insert(flag.to_string(), ms);
+        if let Some(known) = ENDINGS.1.iter().find(told) {
+            self.marks.entry(ENDINGS.0.to_string()).or_default().insert((*known).to_string(), ms);
         }
     }
 

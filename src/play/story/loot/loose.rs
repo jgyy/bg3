@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{guarded, near_enough, travel, SAME_FLOOR, SAME_FLOORS};
+use super::about::{a_stop, near_enough, Had};
+use super::{guarded, travel, SAME_FLOOR, SAME_FLOORS};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -21,6 +22,8 @@ const REACH: f64 = 3.0;
 /// How far off a thing is picked up on the way, and when the party is out exploring (what it walks the whole level
 /// for, it comes by anyway).
 const REACHES: (f64, f64) = (6.0, 10.0);
+/// The same for what is found nowhere else, arms, scrolls and what the story put down by hand, for a party that plays for its quests.
+const RARE_REACH: f64 = 15.0;
 /// The least a thing is worth to be picked up, when it is no food and nothing worn.
 const WORTH: i64 = 5;
 /// The least a weapon or a suit of armour is worth to be carried off (to wear or to sell).
@@ -293,7 +296,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     let here_and_now = |n: &String| !round.contains(n) && !player.story.loot.is_put_off(n);
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
-    // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
+    // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): what brings most for its walk first.)
     // (Off to another floor, or a long way round, only where the camp is short of it: on the way up to Isobel eight mugs of beer on the floor below, each under eight metres off and fifty by the
     // stairs, were set out for one after the other, two minutes and a half, with eighteen nights in hand, 2026-12-25.)
     let short_of_food = food_reach > super::food::NEAR;
@@ -303,16 +306,21 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         .filter(|(n, at, supply)| {
             *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= food_floors && flat_distance(*at, here) <= food_reach.min(super::food::worth_walking(*supply))
         })
-        .min_by(by_distance);
+        .min_by(|a, b| super::food::cost(a.2, flat_distance(a.1, here)).total_cmp(&super::food::cost(b.2, flat_distance(b.1, here))));
     let on_the_way = |at: Pos| anywhere || flat_distance(at, here) <= super::AT_HAND || super::super::chart::passes_by(player, here, at, super::AT_HAND);
+    let rare = |n: &str, at: Pos| player.story.lead.quests && !player.story.lead.urge && flat_distance(at, here) <= RARE_REACH && a_stop(Had::Loose, n);
     let nearest = all
         .iter()
         .filter(|(n, at, supply)| {
-            (*supply == 0 || food_reach > 0.0) && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= far && on_the_way(*at)
+            (*supply == 0 || food_reach > 0.0)
+                && !state.done.contains(n)
+                && here_and_now(n)
+                && (at[1] - here[1]).abs() <= floors
+                && (flat_distance(*at, here) <= far && on_the_way(*at) || rare(n, *at))
         })
         .min_by(by_distance);
     let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
-    let food_wanted = short_of_food && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
+    let supplies = all.iter().find(|(n, ..)| short_of_food && *n == thing).map_or(0, |(_, _, supply)| *supply);
     let done = |player: &mut Player, thing: String| {
         player.story.loot.loose.done.push(thing);
         player.story.loot.loose.going = None;
@@ -328,7 +336,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         player.story.loot.loose.going = None;
         return Ok(None);
     }
-    if new && d > REACH && (!near_enough(player, host, &thing, food_wanted, true)? || out_of_reach(player, host, &thing)?) {
+    if new && d > REACH && (!near_enough(player, host, &thing, supplies, true)? || out_of_reach(player, host, &thing)?) {
         player.story.loot.round.insert(thing);
         return Ok(None);
     }

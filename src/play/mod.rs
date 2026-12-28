@@ -11,6 +11,7 @@ pub mod chores;
 pub mod combat;
 pub(crate) mod dead;
 pub mod dialog;
+pub mod flags;
 pub mod memory;
 pub mod menus;
 use menus::shown::{up_long_enough, POPUPS, SHOWN};
@@ -56,8 +57,6 @@ pub enum Step {
 const MAX_FALLS: i64 = 5;
 /// How many times a fight won without the one it was fought for is fought again before the win is kept.
 const KEPT_TRIES: i64 = 3;
-/// How soon after a save was loaded for the party's dead the dead found out of reach again show that save to hold them dead too.
-const DEAD_AGAIN: Duration = Duration::from_secs(240);
 /// Of how many of the latest saves what the party had spent at each is kept.
 const SAVES_KEPT: usize = 40;
 /// How long the map is given to close by itself once nothing of the bot's is under way on it.
@@ -788,7 +787,7 @@ impl Player {
                     // save that was loaded so is itself bad: the one before it).
                     // (Nor is the newest any better where the dead lay dead in it a moment ago: the night's own save was loaded five
                     // times over, each load a while old by the time the dead were found out of reach again, 2026-12-18.)
-                    if self.just_loaded || self.last_fall.is_some_and(|t| t.elapsed() < DEAD_AGAIN) {
+                    if self.just_loaded || self.last_fall.is_some_and(|t| t.elapsed() < rollback::DEAD_AGAIN) {
                         self.doom_loaded();
                     }
                     log_info!(LOG, "party members lie dead for good: loading a save ({} skipped)", self.bad_saves);

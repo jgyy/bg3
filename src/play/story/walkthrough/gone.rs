@@ -65,6 +65,7 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     let since = match player.story.reopened {
         Some((name, since)) if name == cur.name => since,
         _ => {
+            log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
             player.story.reopened = Some((cur.name, Instant::now()));
             Instant::now()
         }
@@ -77,7 +78,6 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     if since.elapsed() >= REOPEN_HOLDS {
         return Ok(None);
     }
-    log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
     Ok(Some(cur))
 }
 

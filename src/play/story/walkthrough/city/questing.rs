@@ -4,6 +4,7 @@
 //! last corner, before its land is left: "make sure every single map in all acts are fully explored" (the user, 2026-12-27). What is left out is what shows nothing new: the first looks round a
 //! land that its last sweep repeats, and the camps and waypoints stood in for having stood in them.
 
+use super::super::act1::fights::unfought::{CAMP_LEFT, TEMPLE_LEFT};
 use super::super::act1::side::forge;
 use super::super::interlude::INTERLUDE;
 use super::super::{act2, Done, Goal, Ground, Objective, MAIN_LINE};
@@ -117,8 +118,10 @@ pub(in crate::play::story::walkthrough) fn hunts_again(player: &mut Player, host
     let hunts = MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Hunt && matches!(o.done, Done::GivenUp(_)));
     let mut again: Vec<&str> = Vec::new();
     for name in hunts.map(|o| o.name) {
-        // (But for one whose own ground holds nobody alive.)
-        if player.story.given_up.contains_key(name) && !hunt::empty(player, host, name)? {
+        // (But for one whose own ground holds nobody alive, and those for the goblins' last: weaker than the party then as now. Three guards no walk led to had it set out by the map from the
+        // Underdark, Glut in the party, at the fifth level, 2026-12-28.)
+        let last_of_them = [CAMP_LEFT, TEMPLE_LEFT].contains(&name);
+        if !last_of_them && player.story.given_up.contains_key(name) && !hunt::empty(player, host, name)? {
             player.story.given_up.remove(name);
             again.push(name);
         }

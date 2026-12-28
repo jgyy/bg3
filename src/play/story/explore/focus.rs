@@ -135,7 +135,7 @@ mod tests {
     /// An area of `WLD_Main_A` named `name` over the square from `west` to `west + 100` east and north.
     fn area(name: &str, west: f64) -> Area {
         let ground = vec![[west, 0.0], [west + 100.0, 0.0], [west + 100.0, 100.0], [west, 100.0]];
-        Area { land: "WLD_Main_A".into(), name: name.into(), listed: name.into(), level: 4, zone: Zone { ground, low: -50.0, high: 50.0 } }
+        Area { land: "WLD_Main_A".into(), name: name.into(), listed: name.into(), level: 4, zone: Zone { ground, low: -50.0, high: 50.0, berth: 0.0 } }
     }
 
     /// A tile of bare ground at `east`.

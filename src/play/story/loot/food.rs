@@ -34,8 +34,27 @@ impl Food {
     }
 }
 
-/// How many metres a walk for food is worth, for each camp supply it brings.
-const PER_SUPPLY: f64 = 8.0;
+/// How many metres a walk for food is worth, for each camp supply it brings. (Four: with eight, and the walk itself let be three times as long as it looked and sixty metres more, ninety metres
+/// were walked for the five of a berry bush, and the party went from bush to beehive for a minute and a half in the Blighted Village, 2026-12-28.)
+const PER_SUPPLY: f64 = 4.0;
+/// How much longer than that the walk may be on the ground.
+const ROUND: f64 = 1.5;
+/// How many metres of walking the stop at a container is worth.
+const STOP: f64 = 15.0;
+
+/// The longest walk made for food of `supplies` camp supplies, by the map.
+pub(super) fn longest_walk(supplies: i64) -> f64 {
+    worth_walking(supplies) * ROUND
+}
+
+/// What a container `flat` metres off costs for the `supplies` it is known to hold: the least first. What lies at hand comes before all, and what holds no food after all that does.
+pub(super) fn cost(supplies: i64, flat: f64) -> f64 {
+    match supplies {
+        _ if flat <= super::AT_HAND => flat / f64::from(u16::MAX),
+        1.. => (flat + STOP) / supplies as f64,
+        _ => f64::from(u16::MAX) + flat,
+    }
+}
 
 /// How far off food of `supplies` camp supplies is worth walking to: never a long way for a mushroom (one 196 m round was
 /// walked for, a fortieth of a night's rest).
@@ -135,6 +154,9 @@ mod tests {
         assert_eq!(reach_for(crate::play::trade::SPARE, true, HUNGRY), NEAR, "a week held: no long walk");
         assert_eq!(reach_for(crate::play::trade::LARDER, true, HUNGRY), 0.0, "a full larder");
         assert_eq!((reach_for(156, false, FEW_NIGHTS), reach_for(100, false, FEW_NIGHTS)), (NEAR, BY_THE_WAY), "a run for the quests goes round for food only when it runs out");
-        assert_eq!((worth_walking(1), worth_walking(10), worth_walking(60)), (NEAR, 80.0, FAR), "the more food, the longer the walk it is worth");
+        assert_eq!((worth_walking(1), worth_walking(10), worth_walking(60)), (NEAR, 40.0, FAR), "the more food, the longer the walk it is worth");
+        assert!(longest_walk(5) < 35.0, "no ninety metres for a berry bush");
+        assert!(cost(40, 60.0) < cost(5, 14.0) && cost(5, 14.0) < cost(5, 30.0), "the full crate before the bush by the way");
+        assert!(cost(0, 3.0) < cost(40, 20.0) && cost(3, 190.0) < cost(0, 20.0), "what is at hand first, what holds no food last");
     }
 }

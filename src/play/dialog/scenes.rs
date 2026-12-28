@@ -194,6 +194,12 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
         &["play along", "let's go", "i don't know you", "i'll help if i can", "steel your mind", "if you let me live", "living informant", "why are you hesitating"],
         &["the truth", "stay back", "do nothing", "say nothing", "produce the artefact", "important person", "hold his stare", "attack"],
     ),
+    // (The caged goblin under Arka's crossbow, whatever the party walks by for: "Do nothing", said on the way to the passage under the grove, had Sazza shot and her quest over, 2026-12-28.)
+    (
+        "DEN_CapturedGoblin_GuardsAvenge",
+        &["step between the crossbow and the goblin", "in front of the tiefling's crossbow", "won't avenge kanon", "what would kanon think of you now", "no, shoot me", "not a practice target"],
+        &["do nothing", "step out of the way", "watch what happens", "stand back", "before you lose your nerve", "those words could be your last"],
+    ),
     ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
     // (Her audience alone: the githyanki companion's own night with Vlaakith is named for her too, and kneeling there
     // loses her at the story's end.)

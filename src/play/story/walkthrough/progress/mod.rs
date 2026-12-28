@@ -1,6 +1,7 @@
 //! How far the walkthrough has come: which objectives are done, and which is pursued now.
 
 mod asks;
+pub(crate) mod legs;
 pub(super) mod rounds;
 
 use std::collections::BTreeMap;
@@ -45,14 +46,14 @@ pub(crate) fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bo
     if player.state.flags.contains(flag) {
         return Ok(true);
     }
-    if player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS) {
+    if player.state.flags.unset_within(flag, UNSET_HOLDS) {
         return Ok(false);
     }
     let set = player.bridge.flag(flag, NULL_GUID)? || player.bridge.flag(flag, host)?;
     if set {
-        player.state.flags.insert(flag.to_string());
+        player.state.flags.insert(flag);
     } else {
-        player.state.unset.insert(flag.to_string(), Instant::now());
+        player.state.flags.found_unset(flag);
     }
     Ok(set)
 }

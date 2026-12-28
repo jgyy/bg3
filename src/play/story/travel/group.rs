@@ -207,6 +207,16 @@ pub(crate) fn holds_for_others(player: &mut Player, who: &str) -> Result<bool, B
     yet_to_cross(player, who)
 }
 
+/// What a hurried step `o` still sees to before its order: how the walk goes, and those yet to come over the gap the host has just jumped, who are called over it. (Nobody was: the host held at
+/// each of the three rocks up to the grove passage's forest door for the twenty seconds it holds at the most, the others a jump behind it, "characters idling fix it", the user, 2026-12-28.)
+pub(in crate::play::story) fn hurried(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    super::walking(player, host)?;
+    if holds_for_others(player, host)? {
+        return gather(player, host, o);
+    }
+    Ok(None)
+}
+
 /// How far from the landing the host waits for the others, in metres.
 const ROOM: f64 = 5.0;
 
@@ -623,13 +633,31 @@ fn sent_round(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
 /// How long a going back for a companion is remembered, and how far from where it stood then it stands at the same place yet, in metres.
 const WENT_BACK: (Duration, f64) = (Duration::from_secs(4 * 60), 40.0);
 
+/// One going back for a companion: who it was, where it stood, when, and the side step the party was at.
+pub(super) type Fetched = (String, Pos, Instant, Option<&'static str>);
+
+/// How many times the host goes back for the same companion at the same side step before that is left. (The sword in its stone drew Lae'zel off and the party after her five times in two
+/// minutes, 2026-12-28: whatever the cause, a step that does so is not worth it.)
+const TORN_APART: usize = 3;
+
+/// Whether `who` has been gone back for [`TORN_APART`] times in the step called `name`, as `fetched` tells.
+fn torn_apart(fetched: &[Fetched], who: &str, name: &str) -> bool {
+    fetched.iter().filter(|(of, _, _, at)| same(of, who) && *at == Some(name)).count() >= TORN_APART
+}
+
 /// Has the host go back for `fetch`, if for anybody, and notes it where it has only now set out.
 pub(super) fn goes_back(player: &mut Player, fetch: Option<String>) -> Result<(), BridgeError> {
     if let Some(who) = fetch.as_ref().filter(|_| fetch != player.travel.fetch) {
         log_info!(LOG, "{who} does not come when called: the host goes back for it");
-        player.travel.gone_back.retain(|(_, _, at)| at.elapsed() < WENT_BACK.0);
+        player.travel.gone_back.retain(|(_, _, at, _)| at.elapsed() < WENT_BACK.0);
+        let step = player.story.current().filter(|o| o.optional).map(|o| o.name);
         if let Some(at) = player.bridge.position(who)? {
-            player.travel.gone_back.push((who.clone(), at, Instant::now()));
+            player.travel.gone_back.push((who.clone(), at, Instant::now(), step));
+        }
+        if let Some(name) = step.filter(|name| torn_apart(&player.travel.gone_back, who, name)) {
+            log_info!(LOG, "{name}: {who} was gone back for {TORN_APART} times over it: the step is left, whatever draws the party apart there");
+            player.travel.gone_back.clear();
+            player.story.give_up(name);
         }
     }
     player.travel.fetch = fetch;
@@ -641,7 +669,7 @@ pub(super) fn goes_back(player: &mut Player, fetch: Option<String>) -> Result<()
 /// the clock for the journey by the map began anew each time, 2026-12-17.)
 fn back_again(player: &Player, who: &str) -> Result<bool, BridgeError> {
     let Some(at) = player.bridge.position(who)? else { return Ok(false) };
-    let there = |(of, stood, when): &&(String, Pos, Instant)| same(of, who) && when.elapsed() < WENT_BACK.0 && flat_distance(*stood, at) < WENT_BACK.1;
+    let there = |(of, stood, when, _): &&Fetched| same(of, who) && when.elapsed() < WENT_BACK.0 && flat_distance(*stood, at) < WENT_BACK.1;
     Ok(player.travel.gone_back.iter().filter(there).count() > 1)
 }
 
@@ -888,6 +916,14 @@ mod tests {
         let (from, landing) = ([-34.25, 24.9, -302.2], [-34.25, 21.6, -303.75]);
         assert!(!over_it([-33.5, 24.9, -301.0], from, landing) && !over_it(from, from, landing));
         assert!(over_it([-34.0, 21.6, -304.5], from, landing));
+    }
+
+    #[test]
+    fn a_step_one_companion_is_gone_back_for_three_times_over_is_left() {
+        let back = |who: &str, step| (who.to_string(), [0.0; 3], Instant::now(), step);
+        let fetched = [back("Laezel", Some("sword")), back("Laezel", Some("sword")), back("Gale", Some("sword")), back("Laezel", None)];
+        assert!(!torn_apart(&fetched, "Laezel", "sword"));
+        assert!(torn_apart(&[&fetched[..], &[back("Laezel", Some("sword"))]].concat(), "Laezel", "sword"));
     }
 
     #[test]

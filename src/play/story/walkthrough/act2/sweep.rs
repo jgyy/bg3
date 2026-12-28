@@ -52,6 +52,32 @@ const fn brewer(name: &'static str, who: &'static str) -> Objective {
     Objective { optional: true, ..plain(name, "SCL_Main_A", Goal::Attack(who), Done::Dead(who)) }
 }
 
+/// The bounds the Harpers' scouts hold on the road to the inn: whoever steps in is challenged, and six shadows fall on them all.
+const SCOUTS_BOUNDS: &str = "S_SCL_HarperScoutBoundary_848ffc59-2524-4df0-a4c8-b6067741ee2a";
+/// The shadows are beaten.
+const SHADOWS_BEATEN: Done = Done::Flag("SCL_HarperScouts_State_ShadowsDefeated_bae50f7d-7347-4fb7-ae8a-9fda8f84fc9f");
+/// The scouts have gone back to the inn, by themselves or with the party: their place on the road is empty.
+const SCOUTS_BACK: Done = Done::Either(
+    &Done::Flag("SCL_HarperScouts_State_InspectionFinished_5356e1fa-6d0b-43cd-9635-62a309096ad1"),
+    &Done::Either(
+        &Done::Flag("SCL_HarperScouts_Event_DepartFromBattle_4705c3d6-b8fd-4486-827e-d100e6b5c5fd"),
+        &Done::Flag("HAV_EnteringHaven_State_GainedAccess_07c776da-353a-9050-e9be-c42d51a99412"),
+    ),
+);
+/// The scouts turned on the party: one of them fell while the shadows were about.
+const SCOUTS_TURNED: &str = "SCL_HarperScouts_State_HostileTowardsPlayers_9db27c4a-7fdd-46fc-b290-bc9258364078";
+
+/// The Harpers' scouts and the six shadows that fall on them, 450 points for each of the party (Act2_SCL_HarperScouts.txt). They wait for it on the road only till the party is let into the
+/// Last Light Inn, which every run went to first; so this stands before the inn, with the pixie's ward already on.
+pub(in crate::play::story::walkthrough) const SCOUTS: Objective = Objective {
+    optional: true,
+    needs: Some(&Done::Flag("GLO_Pixie_State_ShieldActive_1225b030-2183-4033-8bcd-819be1bb9e61")),
+    prefer: &["get ready to fight", "take care of this", "get behind me", "become prey", "his soul", "mean you no harm", "hands up", "friend"],
+    avoid: &["run.", "abandon them", "attack"],
+    undo: &[SCOUTS_TURNED],
+    ..plain("stand by the Harpers' scouts against the shadows", "SCL_Main_A", Goal::Reach(SCOUTS_BOUNDS, 3.0), Done::Either(&SHADOWS_BEATEN, &SCOUTS_BACK))
+};
+
 /// The town's fights, as one round from the night-dome to the road west: the pit from the lake's shore, the morgue over it, and out by its door, 48 m from the hunters ("where is the last bit of exp to hit level 10", the user, 2026-12-27).
 pub(in crate::play::story::walkthrough) const REITHWIN: &[Objective] = &[
     Objective { optional: true, ..plain("spring the ambush in the pit under Reithwin's morgue", "SCL_Main_A", Goal::Reach(PIT, 3.0), PIT_CLEARED) },

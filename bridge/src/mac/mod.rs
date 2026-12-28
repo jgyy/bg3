@@ -9,7 +9,7 @@
 //! - AppKit's event polling is replaced ([`window`]), which is where the frames are counted and the bot's keys and
 //!   clicks handed to the game's view;
 //! - the game is kept from bringing itself to the front while the player has another window there ([`front`]);
-//! - Noesis is found by name in the executable's symbol table ([`macho::lookup`]), as on Linux.
+//! - Noesis is found by name in the executable's symbol table ([`macho::lookup`]), as on Linux, and so is what counts a character's spell slots and the like ([`purse`]).
 
 pub mod clocks;
 pub mod cursor;
@@ -17,6 +17,7 @@ pub mod front;
 pub mod keys;
 pub mod macho;
 pub mod objc;
+pub mod purse;
 pub mod window;
 
 use crate::{osiris, speed, waits};

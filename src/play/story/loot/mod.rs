@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use about::caches;
 pub use about::reward;
+use about::{caches, near_enough, nearest_cache};
 
 use super::travel;
 use super::walkthrough::{tadpoles, Goal, Objective};
@@ -50,6 +50,7 @@ impl Loot {
         self.loose.forget_done();
         self.emptied.clone_from(&self.had);
         self.round.clear();
+        self.turned_from.clear();
     }
 
     /// Whether the container `chest` was emptied, or left for good.
@@ -171,8 +172,6 @@ const DETOUR: f64 = 20.0;
 /// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is
 /// farther round waits for the exploring's tour.
 const IN_STRIDE: (f64, f64) = (1.3, 4.0);
-/// How much longer than thrice the distance a walk to food, where the camp is short of it, may be before it is left.
-const HUNGRY_DETOUR: f64 = 60.0;
 /// How far off a container known to hold food is walked to when the camp is short of supplies and the party is free to
 /// go, and how many metres of height off.
 const HUNGRY_REACH: (f64, f64) = (200.0, 40.0);
@@ -219,6 +218,8 @@ pub struct Loot {
     had: Vec<String>,
     /// things and containers a long way round: left
     round: BTreeSet<String>,
+    /// the chests too long a walk to turn aside for, and how far off each stood when that was found: asked again from nearer by (see `about::turned_from`)
+    turned_from: std::collections::BTreeMap<String, f64>,
     /// the container walked to now, and since when
     foraging: Option<(String, Instant)>,
     /// the nearest the host has come to that container, and when it came that near
@@ -229,6 +230,8 @@ pub struct Loot {
     bodies: Vec<(String, Instant)>,
     /// the body walked to now, and since when
     going: Option<(String, Instant)>,
+    /// the bodies set out for, each once for every time
+    set_out: Vec<String>,
     /// the bodies still to loot when the game was last saved (they lie there in the save)
     kept: Vec<String>,
     /// the bodies looted, or left as out of reach
@@ -287,6 +290,8 @@ impl Loot {
     /// Notes the fallen of a fight won, but for what was called up in it: a summon has nothing on it (seven skeletons were gone through one by one, 2026-12-27).
     pub fn fallen(&mut self, bodies: impl IntoIterator<Item = String>) {
         let now = Instant::now();
+        // (Whoever stood by what was left for now lies there with them: it is looked at again before the party goes on.)
+        self.deferred.clear();
         for body in bodies.into_iter().filter(|body| body.starts_with("S_") || !body.contains("_Summon")) {
             if !self.bodies.iter().any(|(b, _)| *b == body) {
                 self.bodies.push((body, now));
@@ -308,6 +313,12 @@ impl Loot {
         }
     }
 
+    /// Notes that the party sets out for `body`: whether it may, or has done so [`SET_OUTS`] times and never got there.
+    fn sets_out(&mut self, body: &str) -> bool {
+        self.set_out.push(body.to_string());
+        self.set_out.iter().filter(|b| *b == body).count() <= SET_OUTS
+    }
+
     /// Whether a walk to a container is under way.
     pub fn foraging(&self) -> bool {
         self.foraging.is_some()
@@ -322,6 +333,7 @@ impl Loot {
         (self.searched, self.opened, self.took, self.going, self.caches) = (None, None, None, None, None);
         self.keys = keys::Keys::default();
         self.unopened.clear();
+        self.set_out.clear();
         // (What was emptied since the save is full again.)
         self.loose = loose::Loose::default();
         self.emptied.clear();
@@ -600,13 +612,17 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     if let Some(step) = traps::disarm(player, host, traps::reach(afield, player.story.lead))? {
         return Ok(Some(step));
     }
-    if passing_through || crate::play::trade::between_two(player) || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
+    // (What is gone after already, a chest just dug up, is emptied before the round of the shops goes on: one was dug up and walked away from, 2026-12-28.)
+    let at_it = player.story.loot.foraging.is_some() && !player.trade.under_way();
+    if passing_through || (crate::play::trade::between_two(player) && !at_it) || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
         return Ok(None);
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
     let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone);
-    if let Some(step) = crate::play::trade::errand(player, host, afield || matches!(o.goal, Goal::Shop(_)) || (can_wait && player.trade.larder_low()))? {
-        return Ok(Some(step));
+    if !at_it {
+        if let Some(step) = crate::play::trade::errand(player, host, afield || matches!(o.goal, Goal::Shop(_)) || (can_wait && player.trade.larder_low()))? {
+            return Ok(Some(step));
+        }
     }
     // (A container walked to already is walked on to first.)
     // (While the larder is not full, food is gone after: from far off where the stock is low and the story does not wait on it.)
@@ -632,64 +648,13 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     forage(player, host, reach, hungry)
 }
 
-/// How the walk to `thing` goes: a long way round is not made for it (through caves below for something a few steps off),
-/// and in passing (`in_stride`) only a walk about as long as it looks.
-fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool, in_stride: bool) -> Result<bool, BridgeError> {
-    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
-    // (Food, where the camp is short of it, is worth a longer way round.)
-    let (times, more) = match () {
-        () if food => (3.0, HUNGRY_DETOUR),
-        () if in_stride => IN_STRIDE,
-        () => (2.0, DETOUR),
-    };
-    let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * crate::bridge::osi::flat_distance(from, to) + more);
-    // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
-    // a pocket there. In passing, nothing is jumped for.)
-    if !short || super::chart::on_foot(player, host, from, to)? {
-        return Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false));
-    }
-    // (Jumped for, and the way back as short: a bottle of wine down a ledge left the party 212 m from the axe it had stood 3 m from, 2026-12-25.)
-    let back = super::chart::walk_length(player, host, to, from)?;
-    Ok((food || !in_stride) && back.is_some_and(|back| back <= times * crate::bridge::osi::flat_distance(from, to) + more.min(DETOUR)))
-}
-
-/// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
-/// reach past one in passing). Where the camp is short of supplies (`hungry`), the containers known to hold food come
-/// first, from farther off.
-fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<Option<Cache>, BridgeError> {
-    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
-    let all = caches(player)?;
-    if let Some(level) = player.story.loot.caches.as_ref().map(|(level, _)| level.clone()).filter(|_| hungry) {
-        food::look(player, &level, &all, here)?;
-    }
-    player.story.loot.deferred.retain(|(_, since)| since.elapsed() < lock::DEFER);
-    // (A locked one is walked to only by a host that holds the tools to pick it, and where nobody was seen by it.)
-    let (picks, quests) = (lock::equipped(player, host)?, player.story.lead.quests);
-    let loot = &player.story.loot;
-    let flat = |at: &[f64; 3]| crate::bridge::osi::flat_distance(*at, here);
-    let on_the_way = |at: &[f64; 3]| reach >= FAR_AFIELD || flat(at) <= AT_HAND || super::chart::passes_by(player, here, *at, AT_HAND);
-    Ok(all
-        .into_iter()
-        .filter(|(n, at)| {
-            let food = hungry && loot.food.holds(n);
-            // (Nor a trapped one while its trap is armed: spotted, it is made safe first; not spotted, it would go off.)
-            !loot.emptied.contains(n)
-                && !loot.traps.bites(n)
-                && !loot.round.contains(n)
-                && (picks || !loot.locked.contains(n))
-                && !loot.is_put_off(n)
-                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= about::worth_going(quests, n, reach) && on_the_way(at))
-                    || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0.min(food::worth_walking(loot.food.supplies_in(n)))))
-        })
-        .min_by(|a, b| {
-            let rank = |c: &Cache| u8::from(!(hungry && loot.food.holds(&c.0)));
-            rank(a).cmp(&rank(b)).then(flat(&a.1).total_cmp(&flat(&b.1)))
-        }))
-}
-
 /// Empties the nearest container worth a walk within `reach` metres of the host; the step, or None when there is
 /// none.
 fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<Option<Step>, BridgeError> {
+    // (Not with the host on its way through a hatch or up a ladder it was told to use.)
+    if player.story.current().is_some_and(|o| player.story.just_used(o.name, LEAVING.div_f64(player.speed.max(1.0)))) {
+        return Ok(None);
+    }
     let nearest = nearest_cache(player, host, reach, hungry)?;
     let all = caches(player)?;
     // (The container walked to already is walked to on: the nearest changes with every ladder taken, and a host
@@ -762,8 +727,12 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let since = match &player.story.loot.foraging {
         Some((c, since)) if *c == cache => *since,
         _ => {
-            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache), true)? {
-                player.story.loot.round.insert(cache);
+            let supplies = if hungry { player.story.loot.food.supplies_in(&cache) } else { 0 };
+            // (Being opened, and out of reach all at once: the ladder used a moment before has taken the party away from it. The Zhentarim's cellar was climbed back down into for a
+            // crate at its foot, 2026-12-28.)
+            let taken_away = d > AT_IT.0 * 4.0 && player.story.loot.opened.as_ref().is_some_and(|(c, _)| *c == cache);
+            if taken_away || !near_enough(player, host, &cache, supplies, true)? {
+                about::turn_from(player, cache, d);
                 return Ok(None);
             }
             log_info!(LOG, "walking to {cache} ({d:.0} m off) for what it holds");
@@ -772,6 +741,13 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
             Instant::now()
         }
     };
+    // (A hatch or a ladder has set the party down elsewhere since: what lay a few steps off lies a kilometre away, and a crate in a cellar was climbed back down to for it, 2026-12-28.)
+    if player.story.loot.nearest.is_some_and(|(best, _)| d > best + ELSEWHERE) {
+        log_info!(LOG, "leaving {cache} ({d:.0} m off): the party is elsewhere now");
+        player.story.loot.put_off(&cache);
+        player.story.loot.foraging = None;
+        return Ok(None);
+    }
     // (A walk that brings the host no nearer for a while goes nowhere: the map's way is not the ground's.)
     if player.story.loot.nearest.is_none_or(|(best, _)| d < best - GAIN) {
         player.story.loot.nearest = Some((d, Instant::now()));
@@ -856,6 +832,12 @@ fn search(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// How much farther off a container lies than the walk to it has come, in metres, once a passage has taken the party elsewhere.
+const ELSEWHERE: f64 = 100.0;
+/// How long after the step's own thing was used nothing is walked to or opened by the way, in the game's time.
+const LEAVING: Duration = Duration::from_secs(5);
+/// How many times the party sets out for one body before it is left.
+const SET_OUTS: usize = 2;
 /// How many of the nearest bodies are measured by the walk to them.
 const BY_WALK: usize = 4;
 
@@ -919,8 +901,12 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }
-        // (One in the flames is left for later.)
-        if !player.story.ground.burns_at(player.bridge.position(&body)?) {
+        // (One in the flames is left for later, and not only while the flames are near enough to be seen: a cultist who lay in some on the floor below was walked to, let be, forgotten to be
+        // burning on the way back up the stairs and walked to again, seven times in two minutes: "fix the back and forth loop", the user, 2026-12-28.)
+        if player.story.ground.burns_at(player.bridge.position(&body)?) {
+            player.story.loot.put_off(&body);
+        }
+        if !player.story.loot.is_put_off(&body) {
             found.push((d, body));
         }
     }
@@ -962,6 +948,11 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 player.story.loot.done(&body);
                 return Ok(None);
             }
+            if !player.story.loot.sets_out(&body) {
+                log_info!(LOG, "leaving the body of {body} ({d:.0} m off): set out for {SET_OUTS} times and never come to");
+                player.story.loot.done(&body);
+                return Ok(None);
+            }
             player.story.loot.going = Some((body.clone(), Instant::now()));
             Instant::now()
         }
@@ -987,6 +978,15 @@ mod tests {
         assert_eq!(loot.bodies.len(), 2);
         loot.loaded();
         assert!(loot.bodies.is_empty() && loot.going.is_none());
+    }
+
+    #[test]
+    fn a_body_never_come_to_is_not_set_out_for_again_and_again() {
+        let mut loot = Loot::default();
+        assert!(loot.sets_out("S_Cultist") && loot.sets_out("S_Goblin") && loot.sets_out("S_Cultist"));
+        assert!(!loot.sets_out("S_Cultist"), "twice is enough");
+        loot.loaded();
+        assert!(loot.sets_out("S_Cultist"), "another try at it all");
     }
 
     #[test]

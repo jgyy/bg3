@@ -582,6 +582,28 @@ pub(crate) fn gaps_anew(player: &mut Player) {
     }
 }
 
+/// How near a gap in the ground something that came open stands for the gap to be its doing, in metres.
+const OPENED_BY: f64 = 4.0;
+
+/// Has the ways looked for anew where something that barred one came open since they last were: a door kept off, or what stood in a gap of the ground. (The mirror before the necromancer's lab
+/// is no door of the map's: it swung open, and for a minute more the ways knew of none into the lab.)
+pub(crate) fn came_open(player: &mut Player) {
+    let opened = std::mem::take(&mut player.state.opened);
+    let chart = &player.travel.chart;
+    if opened.is_empty() {
+        return;
+    }
+    let at = |thing: &String| player.bridge.position(thing).ok().flatten();
+    let by_a_gap = |at: Pos| chart.fixtures.gaps.0.iter().any(|gap| flat_distance(at, gap.low).min(flat_distance(at, gap.high)) < OPENED_BY);
+    let door = opened.iter().any(|thing| chart.survey.bars(thing));
+    if door || opened.iter().filter(|thing| !thing.starts_with("CONT_")).filter_map(at).any(by_a_gap) {
+        player.travel.chart.survey.anew();
+        gaps_anew(player);
+        player.travel.chart.forget_way();
+        player.story.waypoints.forget_walks();
+    }
+}
+
 /// How long what the game said of the gaps holds for a walker the map shows no way on.
 const GAPS_CUT_OFF: Duration = Duration::from_secs(3);
 

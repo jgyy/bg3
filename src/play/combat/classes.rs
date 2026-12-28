@@ -1,6 +1,6 @@
 //! What a class does with its turn beyond a plain blow or spell: the mark a ranger or warlock lays and moves, a bard's
-//! inspiration, a rogue's sneak attack, a paladin's smite, a monk's stun and flurry, a battle master's trip, the
-//! off hand's strike. Each is used only by whoever the game says knows it, so a party of any classes uses its own.
+//! inspiration, a rogue's sneak attack, a paladin's smite, a monk's stun and flurry, a battle master's trip, a
+//! vampire's bite, the off hand's strike. Each is used only by whoever the game says knows it, so a party of any classes uses its own.
 
 use std::collections::BTreeMap;
 
@@ -89,7 +89,9 @@ const CLEAVE: &str = "Target_GreatWeaponMaster_BonusAttack";
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 23] = [
+pub(super) const SPELLS: [&str; 25] = [
+    BITE,
+    story::upkeep::RAISES_DEAD,
     "Target_MAG_HuntersMark_Grymskull",
     // (Not asked about for as long as it was used in the code: nobody ever disengaged.)
     super::closing::DISENGAGE.0,
@@ -115,6 +117,20 @@ pub(super) const SPELLS: [&str; 23] = [
     "Target_UnarmedStrike_Monk",
     "Target_OffhandAttack",
 ];
+/// Astarion's bite, a bonus action once between short rests: two dice of four off whomever he drinks from, as many hit points for him, and of a humanoid's blood a truer hand (one more on every
+/// roll of his) till the next long rest, and a weaker one for whom he bit. (Read by the data alone it was the worst of all skills, for the poison in a dead one's blood and in Gale's: he
+/// never once bit an enemy in five runs, 2026-12-28: "make sure every single origin characters battle strategy are fully coded", the user.)
+const BITE: &str = "Target_VampireBite_Astarion";
+/// The kinds that have no blood in them (the game refuses the bite): the undead, plants, elementals, constructs and oozes.
+const BLOODLESS: [&str; 5] = [
+    "UNDEAD_33c625aa-6982-4c27-904f-e47029a9b140",
+    "PLANT_125b3d94-3997-4fc4-8211-1768b67dbe4a",
+    "ELEMENTAL_196351e2-ff25-4e2b-8560-222ac6b94a54",
+    "CONSTRUCT_22e5209c-eaeb-40dc-b6ef-a371794110c2",
+    "OOZE_92f9e66f-630d-4249-b936-c3dc1ae2b337",
+];
+/// The most the bite takes: whoever has no more left would be dead as he drinks, which poisons him (and is no way to knock anybody out).
+const BITTEN: i64 = 8;
 /// How near an enemy one of the party stands for a rogue to strike it unawares, in metres.
 const FLANKS: f64 = 2.0;
 /// How many hit points an enemy has at least to be worth a slot or a point of ki on a blow: more than the plain one is sure to take.
@@ -218,12 +234,23 @@ fn flanked(player: &mut Player, who: &str, enemy: &Foe) -> Result<bool, BridgeEr
     Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(Value::as_f64).is_some_and(|d| d <= FLANKS)))
 }
 
+/// Whether there is blood in `enemy` for a vampire to drink.
+fn has_blood(player: &Player, enemy: &str) -> Result<bool, BridgeError> {
+    let asks: Vec<Value> = BLOODLESS.iter().map(|tag| json!({ "query": "IsTagged", "args": [enemy, tag, null] })).collect();
+    Ok(!player.bridge.batch(&asks)?.iter().any(|a| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)))
+}
+
 /// The class's bonus strike once the action is spent, at an enemy in reach of `who` (standing at `here`).
 pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
     let near: Vec<Foe> = foes.iter().filter(|e| tactics::in_reach(here, e)).cloned().collect();
     let Some(enemy) = tactics::target(&near, focus, &[], tactics::MELEE_REACH) else { return Ok(None) };
     if !tactics::caster(who) && t.bonus > 0 && player.bridge.has_spell(who, CLEAVE)? {
         return Ok(Some(Bonus::Spell(CLEAVE, enemy.name.clone(), Cost { action: false, bonus: true, ..Cost::default() })));
+    }
+    if let Some(cost) = can_cast(player, who, t, BITE, 0.0)? {
+        if enemy.hp > BITTEN && has_blood(player, &enemy.name)? {
+            return Ok(Some(Bonus::Spell(BITE, enemy.name.clone(), cost)));
+        }
     }
     for spell in FOLLOW_UPS {
         if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
@@ -239,7 +266,7 @@ mod tests {
 
     #[test]
     fn every_move_is_among_the_spells_asked_about() {
-        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP, TENTACLES]);
+        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP, TENTACLES, BITE]);
         for spell in moves {
             assert!(SPELLS.contains(&spell), "{spell} is never learnt of: it would never be used");
         }

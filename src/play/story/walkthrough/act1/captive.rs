@@ -4,14 +4,18 @@
 //! grove once its statues are still and the druid Findal is home, right before the party goes to her tribe's camp, and spoken for before Minthara ("Saved"); it costs about a point of
 //! approval each with Lae'zel, Karlach and Wyll. Gut is asked for a healer while her camp is at peace, and never drunk with; struck down after it she ends her quest ("PriestessDied").
 
-use super::super::branches::sazza::{NEVER, SAYS, TO_THE_DROW};
+use super::super::branches::sazza::{IN_PASSAGE, NEVER, RELEASED, SAYS, SHOT, TO_THE_DROW};
 use super::super::*;
 use super::goblins::GOBLIN_LEADERS;
 use super::grove::FINDAL_HOME;
 use super::LEADERS_DEAD;
 
-/// The druid under the grove is safe and home, and the goblins' leaders live: the passage is clear, and she has a tribe to go back to.
-const TIME_FOR_HER: Done = Done::Both(&Done::Flag(FINDAL_HOME.0), &Done::Unset(LEADERS_DEAD));
+/// The druid under the grove is safe and home, she was not shot, and the goblins' leaders live: the passage is clear, and she has a tribe to go back to.
+const TIME_FOR_HER: Done = Done::Both(&Done::Flag(FINDAL_HOME.0), &Done::Both(&Done::Unset(SHOT), &Done::Unset(LEADERS_DEAD)));
+
+/// She is out of her cage, and the party in the passage. (The passage alone is walked for its statues too: the forest door was gone out by for her while she lay shot in her cage, and the party
+/// set out to walk nine hundred metres round to go out by it again, 2026-12-28.)
+const LED_BELOW: Done = Done::Both(&RELEASED, &IN_PASSAGE);
 
 /// The step of the branch, `of`, as the main line has it, under a name of its own: left where it does not come off, and only while there is time for her.
 const fn kept(name: &'static str, of: &Objective) -> Objective {
@@ -22,6 +26,7 @@ const fn kept(name: &'static str, of: &Objective) -> Objective {
         avoid: NEVER,
         // (What a step of the branch waits for holds only once the one before it is done, which begins with the time for her.)
         needs: match of.needs {
+            Some(&Done::Near(..)) => Some(&LED_BELOW),
             Some(needs) => Some(needs),
             None => Some(&TIME_FOR_HER),
         },
@@ -74,5 +79,6 @@ mod tests {
         let struck = at("strike down the goblins' priestess");
         assert!(at(SPOKEN_FOR[1].name) < struck && at(GUT_ASKED) < struck);
         assert!(FREED.iter().chain(SPOKEN_FOR).all(|o| o.optional && o.needs.is_some()), "a line that never has her goes on");
+        assert!(!FREED.iter().any(|o| matches!(o.needs, Some(Done::Near(..)))), "nobody is led out who was not let out of the cage");
     }
 }

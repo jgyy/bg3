@@ -12,8 +12,14 @@
 
 use super::objects::{nodes, Raw};
 
-/// What the story's deadly triggers have in their names.
-const DEADLY: &str = "DeathTrigger";
+/// What the story's deadly triggers have in their names, and how far about each, in metres, is still ground by a deadly space.
+/// (The pit behind the phase spider queen's lair sets whoever steps in down in the Underdark with no life left: Lae'zel stepped over its brink for a sight of the last spider, and the fight was won
+/// for nothing, 2026-12-28. No more than its brink is kept off: the lair lies all round it.)
+const DEADLY: [(&str, f64); 2] = [("DeathTrigger", PERIL), ("S_FOR_Bottomless_UnderdarkEntrance", BRINK)];
+/// How far about a deadly space's outline and heights one is by it.
+pub const PERIL: f64 = 12.0;
+/// How far about a pit's one is by it.
+const BRINK: f64 = 1.5;
 /// What the deadly triggers that kill somebody else have in their names (the priests of the Conquering God die in the
 /// owlbear's cave by one: a corridor of it is no place the party dies in).
 const NOT_OURS: [&str; 1] = ["PriestsConqueringGod"];
@@ -36,7 +42,7 @@ const BY_HAND: [(&str, [f64; 4], f64, f64); 0] = [];
 
 /// The harmful floors of `level` measured by hand ([`BY_HAND`]), as deadly spaces.
 pub fn by_hand(level: &str) -> Vec<Zone> {
-    BY_HAND.iter().filter(|(l, ..)| *l == level).map(|(_, [w, s, e, n], low, high)| Zone { ground: vec![[*w, *s], [*e, *s], [*e, *n], [*w, *n]], low: *low, high: *high }).collect()
+    BY_HAND.iter().filter(|(l, ..)| *l == level).map(|(_, [w, s, e, n], low, high)| Zone { ground: vec![[*w, *s], [*e, *s], [*e, *n], [*w, *n]], low: *low, high: *high, berth: PERIL }).collect()
 }
 
 /// A deadly space of a level.
@@ -48,6 +54,8 @@ pub struct Zone {
     pub low: f64,
     /// its highest height
     pub high: f64,
+    /// how far about it is by it, in metres
+    pub berth: f64,
 }
 
 impl Zone {
@@ -121,16 +129,21 @@ fn shape(all: &[Raw], i: usize) -> Option<Zone> {
     let points: Vec<[f64; 2]> = inside().filter(|n| n.kind == "Points").map(|n| n.numbers("Object")).filter(|p| p.len() == 2).map(|p| spot(f64::from(p[0]), f64::from(p[1]))).collect();
     if extents.len() == 3 {
         let (wide, tall, deep) = (f64::from(extents[0]), f64::from(extents[1]), f64::from(extents[2]));
-        Some(Zone { ground: vec![spot(-wide, -deep), spot(wide, -deep), spot(wide, deep), spot(-wide, deep)], low: at[1] - tall, high: at[1] + tall })
+        Some(Zone { ground: vec![spot(-wide, -deep), spot(wide, -deep), spot(wide, deep), spot(-wide, deep)], low: at[1] - tall, high: at[1] + tall, berth: PERIL })
     } else if points.len() >= 3 {
         let height = trigger.numbers("Height").first().map_or(0.0, |h| f64::from(*h));
-        Some(Zone { ground: points, low: at[1], high: at[1] + height })
+        Some(Zone { ground: points, low: at[1], high: at[1] + height, berth: PERIL })
     } else {
         // (A ball: its outline a ring of sixteen corners.)
         let radius = trigger.numbers("Radius").first().map(|r| f64::from(*r)).filter(|r| *r > 0.0)?;
         let ring = (0..ROUND).map(|k| std::f64::consts::TAU * f64::from(k) / f64::from(ROUND)).map(|a| [at[0] + radius * a.cos(), at[2] + radius * a.sin()]).collect();
-        Some(Zone { ground: ring, low: at[1] - radius, high: at[1] + radius })
+        Some(Zone { ground: ring, low: at[1] - radius, high: at[1] + radius, berth: PERIL })
     }
+}
+
+/// How far about the trigger called `name` is by a deadly space (None: it is none, or one for somebody else).
+fn berth_of(name: &str) -> Option<f64> {
+    DEADLY.iter().find(|(part, _)| name.contains(part) && !name.starts_with("MusicVolume") && !NOT_OURS.iter().any(|w| name.contains(w))).map(|(_, berth)| *berth)
 }
 
 /// The deadly spaces of a level's `Triggers/_merged.lsf` file.
@@ -139,8 +152,9 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
     Ok(all
         .iter()
         .enumerate()
-        .filter(|(_, trigger)| trigger.kind == "GameObjects" && trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))))
-        .filter_map(|(i, _)| shape(&all, i))
+        .filter(|(_, trigger)| trigger.kind == "GameObjects")
+        .filter_map(|(i, trigger)| Some((i, berth_of(&trigger.text("Name")?)?)))
+        .filter_map(|(i, berth)| shape(&all, i).map(|zone| Zone { berth, ..zone }))
         .collect())
 }
 
@@ -264,7 +278,7 @@ pub(crate) mod tests {
 
     /// A square zone of `half` metres about (`x`, `z`), from `low` to `high`.
     pub(crate) fn square(x: f64, z: f64, half: f64, low: f64, high: f64) -> Zone {
-        Zone { ground: vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]], low, high }
+        Zone { ground: vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]], low, high, berth: PERIL }
     }
 
     /// A trigger for a test file: its name, its place, and either a box's half extents or a flat shape's points and
@@ -336,8 +350,11 @@ pub(crate) mod tests {
             ("S_SHA_DeathTrigger_FirstPart_000", [100.0, -29.0, 200.0], None, shape, 1.25),
             ("S_SHA_SomeOtherTrigger", [0.0, 0.0, 0.0], Some([50.0, 50.0, 50.0]), &[], 0.0),
             ("S_FOR_Owlbear_PriestsConqueringGod_DeathTrigger", [-340.0, 0.0, -107.0], Some([10.0, 5.0, 10.0]), &[], 0.0),
+            ("MusicVolumeTrigger_S_FOR_Bottomless_UnderdarkEntrance", [-559.0, -37.0, -365.0], Some([10.0, 5.0, 10.0]), &[], 0.0),
         ]))
         .unwrap();
+        let pit = parse(&file(&[("S_FOR_Bottomless_UnderdarkEntrance", [-562.6, -22.3, -359.6], Some([19.25, 3.85, 9.5]), &[], 0.0)])).unwrap();
+        assert!(matches!(&pit[..], [z] if z.berth < zones[0].berth && z.high > -19.0), "the pit of the spiders' depths is one, with no more than its brink about it");
         assert_eq!(zones.len(), 2, "only the deadly ones, and not the one that kills priests");
         // The box: its half extents about its place.
         assert_eq!((zones[0].low, zones[0].high), (-33.0, -27.0));

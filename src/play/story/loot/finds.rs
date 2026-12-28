@@ -413,7 +413,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
     let since = player.story.loot.finds.open.iter().find(|f| f.what == what).and_then(|f| f.since);
     let prize = player.story.loot.finds.is_prize(what);
     let Some(since) = since else {
-        if super::guarded(player, host, what)? || kind != Kind::Way && !prize && !super::near_enough(player, host, what, false, false)? {
+        if super::guarded(player, host, what)? || kind != Kind::Way && !prize && !super::about::near_enough(player, host, what, 0, false)? {
             log_info!(LOG, "{what} ({far:.0} m off): no short way to it, or somebody the party is no match for stands by it");
             player.story.loot.finds.put_off(what, Instant::now());
             return Ok(None);

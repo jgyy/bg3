@@ -167,6 +167,9 @@ const MAIN_TALK_TRIES: u32 = 12;
 /// a half: "now stuck talking to wyll", the user, 2026-12-24.)
 const REMARK_TRIES: u32 = 2;
 
+/// How many talks others of the party spoke over are not counted, one after another.
+const SPOKEN_OVER: u32 = 3;
+
 /// How soon after the objective's thing was used a talk is the one that use began.
 const OF_ITS_USE: Duration = Duration::from_secs(60);
 
@@ -227,6 +230,19 @@ impl Story {
     /// Whether what the step `name` uses was used within the last `span`.
     pub(crate) fn just_used(&self, name: &str, span: Duration) -> bool {
         self.uses.0 == name && self.used_at.is_some_and(|t| t.elapsed() < span)
+    }
+
+    /// Whether the conversation shown since the talk for the step `name` was asked for was another's: whom it is with came into one last at `spoke` (None: into none). Such a talk is no try, a
+    /// few times over. (The owlbear's cub was asked twice, and twice the companions had a word with each other instead: its step was given up for nothing, 2026-12-28.)
+    pub(super) fn spoken_over(&mut self, name: &'static str, spoke: Option<Instant>) -> bool {
+        let others = self.talks.0 == name && self.talk_began() && self.asked_to_talk.is_some_and(|asked| spoke.is_none_or(|at| at < asked));
+        let times = if self.talkers.spoken_over.0 == name { self.talkers.spoken_over.1 } else { 0 };
+        if !others || times >= SPOKEN_OVER {
+            return false;
+        }
+        self.talkers.spoken_over = (name, times + 1);
+        self.talks.1 = self.talks.1.saturating_sub(1);
+        true
     }
 
     /// Whether a conversation has been shown since the last talk was asked for: one that never began lost no roll (the save loaded for it brought the

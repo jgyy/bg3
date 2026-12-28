@@ -408,8 +408,9 @@ const FIRED: [&str; 1] = ["S_WYR_MerchantBasementTrap_Explosive"];
 
 /// Traps that lie by the dozen in open ground and do next to nothing (by the start of their names): gone round, disarmed only where one bars the way, and
 /// nobody is held back by them. The spikes in the hag's wetlands, two points of damage at a tread: twelve were gone up to one after the other, five to
-/// nineteen metres apart, with twenty rolls, two short rests and two and a half minutes, and some stood armed again a moment after (2026-12-23).
-const GONE_ROUND: [&str; 1] = ["S_HAG_SpikeTrap"];
+/// nineteen metres apart, with twenty rolls, two short rests and two and a half minutes, and some stood armed again a moment after (2026-12-23). The goblins'
+/// mines before their checkpoint: six in a row took fifty seconds and a kit, for nothing (2026-12-28).
+const GONE_ROUND: [&str; 2] = ["S_HAG_SpikeTrap", "S_GOB_Checkpoint_Mine"];
 
 /// Traps that throw whoever stands before them metres off, by the brink of a chasm (by the start of their names): gone up to from beside, out of their blast, and disarmed before anybody walks
 /// on past them. The Dawnbreakers of the corridor to the Blood of Lathander: one blew Wyll off the ledge he was to shoot from, and to his death, 2026-12-25: "wyll died fix it" (the user).

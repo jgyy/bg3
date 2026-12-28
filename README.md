@@ -23,7 +23,8 @@ The bot is Rust (`src/`); inside the game it works through a bridge, a Rust libr
   (a loading screen at 0% for minutes, a "verifying mods" step that never seemed to end).
 
 It answers the bot over HTTP on `127.0.0.1:15541` (`/osi`, `/osi/batch`, `/events`, `/ui/tree`, `/ui/act`, `/input`,
-`/configure`).
+`/configure`, and `/resources`, which spends a character's spell slots and the like by the engine's own function, so that
+the HUD shows them empty and a save holds what is left).
 
 **The bot** (`src/`) runs a loop of steps (`play/`): read the new story events into what it knows (`state`), read the
 screen, and do one thing:

@@ -7,3 +7,4 @@
 pub(crate) mod bulette;
 pub(crate) mod cove;
 pub(crate) mod sword;
+pub(crate) mod unfought;

@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 use super::kinds::{Armour, Weapon};
 use super::worth::Gift;
 use super::{
-    armours_known, first_fit, foresee_slots, gifts_known, int, modifier, stat_names, text, theirs, weapons_known, worth_to, BODY, GIFT_ARMOUR, HANDS, LOG, MAIN_HAND, RANGED_HAND, SHIELD_HAND, WORN,
+    armours_known, first_fit, foresee_slots, gifts_known, modifier, stat_names, text, theirs, undressed, weapons_known, worth_to, BODY, GIFT_ARMOUR, HANDS, LOG, MAIN_HAND, RANGED_HAND, SHIELD_HAND,
+    WORN,
 };
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
@@ -84,8 +85,7 @@ impl Wardrobe {
         }
         let (struck_with, shield, body) = (worn(HANDS.0)?, worn(HANDS.2)?, worn(BODY)?);
         let able = (modifier(player, member, "Strength")?, modifier(player, member, "Dexterity")?);
-        let barbarian = int(player, "HasPassive", &[json!(member), json!("UnarmouredDefence_Barbarian"), Value::Null], 2)? == Some(1);
-        let unarmoured = if barbarian { modifier(player, member, "Constitution")?.max(0) } else { 0 };
+        let unarmoured = undressed(player, member)?;
         let heft = body.as_ref().and_then(|stat| self.armours.get(stat)).map_or(0, |a| a.heft);
         let mut dressed = Dressed { member: member.to_string(), able, free: shield.is_none(), unarmoured, heft, now: HashMap::new() };
         for (slot, held, free) in [(MAIN_HAND, struck_with.clone(), dressed.free), (RANGED_HAND, worn(HANDS.1)?, true)] {

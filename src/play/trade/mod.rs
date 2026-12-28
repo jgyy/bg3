@@ -801,7 +801,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 player.trade.stage = Stage::Closing(None);
                 return Ok(Some(Step::Acted("sold".into())));
             }
-            if since.elapsed() > PATIENCE {
+            // (One that goes through does within a tenth of a second: at the tieflings' cook the party stood twelve before an offer that never did, 2026-12-28.)
+            if since.elapsed() > BARTER_WITHIN {
                 leave(player, "the sale did not go through");
             }
             Ok(Some(Step::Waited("the sale goes through".into())))
@@ -855,7 +856,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 (player.trade.stage, player.trade.picks) = (Stage::Picking, player.trade.picks + 1);
                 return Ok(Some(Step::Waited("the ware is picked again".into())));
             }
-            if since.elapsed() > PATIENCE {
+            // (Picked five times over it was, the grove's potato scones, and the party stood twelve seconds more before the empty offer, 2026-12-28.)
+            if since.elapsed() > PICK_AGAIN {
                 leave(player, "the ware did not go into the offer");
             }
             Ok(Some(Step::Waited("the ware goes into the offer".into())))

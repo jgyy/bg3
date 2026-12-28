@@ -106,6 +106,11 @@ impl Arrival {
         times
     }
 
+    /// Whether the host was taken elsewhere since `when`.
+    pub(crate) fn taken_since(&self, when: Instant) -> bool {
+        self.taken.is_some_and(|taken| taken > when)
+    }
+
     /// Whether the host was taken elsewhere, or ordered through a passage, within the last `span`.
     pub(crate) fn within(&self, span: Duration) -> bool {
         self.taken.into_iter().chain(self.ordered.map(|(_, when)| when)).any(|when| when.elapsed() < span)

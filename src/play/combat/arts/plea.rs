@@ -54,6 +54,13 @@ const DOUBLE: (f64, f64) = (1.6, 9.0);
 /// How many enemies make a fight it is called up for.
 const DOUBLED: usize = 2;
 
+/// Whether `who` has its double to call up yet, for nothing but what the next short rest gives back, in a fight worth it: its mind is kept free for it. (A shield of faith laid on one of the
+/// party in the turn before took it, and the slot, and the double was never called: the swamp's seven, 2026-12-28.)
+pub(in crate::play::combat) fn doubles(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let enough = foes.iter().filter(|e| !e.asleep).count() >= DOUBLED && !super::powers::refused_last(player, who, DUPLICITY);
+    Ok(enough && can_cast(player, who, t, DUPLICITY, 0.0)?.is_some())
+}
+
 /// Has `who` call up its double beside the nearest enemy, where its mind is on nothing dearer; the step, or None. (Two uses of a cleric's channelled divinity came back
 /// with every short rest, and went on nothing but the undead: they were full after every fight with the living, 2026-12-23.)
 pub(in crate::play::combat) fn double(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {

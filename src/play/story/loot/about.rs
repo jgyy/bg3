@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{forage, guarded, lock, loose, Cache, CACHES, LOG, NOT_CACHES, ROUND_ABOUT};
+use super::{food, forage, guarded, lock, loose, Cache, AT_HAND, CACHES, DETOUR, FAR_AFIELD, HUNGRY_REACH, IN_PASSING, IN_STRIDE, LOG, NOT_CACHES, ROUND_ABOUT, SAME_FLOOR, SAME_FLOORS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -177,6 +177,97 @@ pub(super) fn worth_going(quests: bool, name: &str, reach: f64) -> f64 {
     }
 }
 
+/// How far off a chest may stand that a party on its way from one quest to the next turns aside for, how far above or below, and how long the walk to it may be, in metres. (Seven chests of the
+/// crypt under the chapel, eight to twenty metres from where the party fought and walked, were left shut, each a few steps farther than what is had in passing: "not all treasure collected fix it",
+/// the user, 2026-12-28.)
+const TURNS_ASIDE: (f64, f64, f64) = (30.0, 6.0, 40.0);
+/// How much nearer a chest too long a walk off is to be, in metres, for the walk to it to be looked at again.
+const NEARER_BY: f64 = 6.0;
+
+/// Whether the container `name` is one a party turns aside for: somebody's chest, or one the story put down by hand.
+fn treasured(name: &str) -> bool {
+    a_stop(Had::Cache, name) || name.starts_with("S_") && CACHES.iter().any(|c| name.contains(c)) && !name.contains("CampSetup")
+}
+
+/// Whether the party turns aside for the chests by its way now: it plays for its quests, has not all it needs yet, and what it is at can wait.
+fn turns_aside(player: &Player) -> bool {
+    let lead = player.story.lead;
+    lead.quests && !lead.urge && !lead.grown_up() && player.story.current().is_some_and(|o| !(o.held || o.stays || o.sleepless || o.guided || o.alone || o.apart || o.hurried))
+}
+
+/// Whether a chest `off` metres away is still too long a walk, found so from so far off as `found` tells.
+fn too_far_still(found: Option<&f64>, off: f64) -> bool {
+    found.is_some_and(|found| off > found - NEARER_BY)
+}
+
+/// Leaves the container `cache`, `off` metres away, whose way is too long: for good this time over the land where it stands beside the party, else till the party comes nearer to it.
+pub(super) fn turn_from(player: &mut Player, cache: String, off: f64) {
+    if off > IN_PASSING {
+        player.story.loot.turned_from.insert(cache, off);
+    } else {
+        player.story.loot.round.insert(cache);
+    }
+}
+
+/// How the walk to `thing` goes: a long way round is not made for it (through caves below for something a few steps off),
+/// and in passing (`in_stride`) only a walk about as long as it looks, or for a chest the one it is worth ([`TURNS_ASIDE`]). (Food of so many `supplies`, where the camp is short of it, is worth a longer way round: 0 for anything else.)
+pub(super) fn near_enough(player: &mut Player, host: &str, thing: &str, supplies: i64, in_stride: bool) -> Result<bool, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
+    let food = supplies > 0;
+    let (times, more) = match () {
+        () if food => (0.0, food::longest_walk(supplies)),
+        () if in_stride && treasured(thing) => (0.0, TURNS_ASIDE.2),
+        () if in_stride => IN_STRIDE,
+        () => (2.0, DETOUR),
+    };
+    let short = story::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * flat_distance(from, to) + more);
+    // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
+    // a pocket there. In passing, nothing is jumped for.)
+    if !short || story::chart::on_foot(player, host, from, to)? {
+        return Ok(short && story::chart::comes_back(player, host, from, to)? != Some(false));
+    }
+    // (Jumped for, and the way back as short: a bottle of wine down a ledge left the party 212 m from the axe it had stood 3 m from, 2026-12-25.)
+    let back = story::chart::walk_length(player, host, to, from)?;
+    Ok((food || !in_stride) && back.is_some_and(|back| back <= times * flat_distance(from, to) + more.min(DETOUR)))
+}
+
+/// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
+/// reach past one in passing). Where the camp is short of supplies (`hungry`), the containers known to hold food come
+/// first, from farther off.
+pub(super) fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<Option<Cache>, BridgeError> {
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let all = caches(player)?;
+    if let Some(level) = player.story.loot.caches.as_ref().map(|(level, _)| level.clone()).filter(|_| hungry) {
+        food::look(player, &level, &all, here)?;
+    }
+    player.story.loot.deferred.retain(|(_, since)| since.elapsed() < lock::DEFER);
+    // (A locked one is walked to only by a host that holds the tools to pick it, and where nobody was seen by it.)
+    let (picks, quests) = (lock::equipped(player, host)?, player.story.lead.quests);
+    let loot = &player.story.loot;
+    let flat = |at: &[f64; 3]| flat_distance(*at, here);
+    let on_the_way = |at: &[f64; 3]| reach >= FAR_AFIELD || flat(at) <= AT_HAND || story::chart::passes_by(player, here, *at, AT_HAND);
+    let asides = reach == IN_PASSING && turns_aside(player);
+    let aside = |n: &str, at: &[f64; 3]| asides && treasured(n) && flat(at) <= TURNS_ASIDE.0 && (at[1] - here[1]).abs() <= TURNS_ASIDE.1 && !too_far_still(loot.turned_from.get(n), flat(at));
+    Ok(all
+        .into_iter()
+        .filter(|(n, at)| {
+            let food = hungry && loot.food.holds(n);
+            // (Nor a trapped one while its trap is armed: spotted, it is made safe first; not spotted, it would go off.)
+            !loot.emptied.contains(n)
+                && !loot.traps.bites(n)
+                && !loot.round.contains(n)
+                && (picks || !loot.locked.contains(n))
+                && !loot.is_put_off(n)
+                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= worth_going(quests, n, reach) && on_the_way(at))
+                    || aside(n, at)
+                    || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0.min(food::worth_walking(loot.food.supplies_in(n)))))
+        })
+        .min_by(|a, b| {
+            let cost = |c: &Cache| food::cost(if hungry { loot.food.supplies_in(&c.0) } else { 0 }, flat(&c.1));
+            cost(a).total_cmp(&cost(b))
+        }))
+}
+
 /// Of a body only a jump leads to: how many hit points its owner had at the least, or how much gold is on it, for the party to jump there. (The whole of it jumps after the host, one after
 /// another: over a ledge of the goblins' gate that took 25 seconds, for one guard's piece of gold, 2026-12-26. That guard had 10 hit points, on Explorer.)
 const WORTH_A_JUMP: (i64, i64) = (25, 25);
@@ -199,7 +290,7 @@ pub(super) fn worth_the_way(player: &mut Player, host: &str, body: &str) -> Resu
 
 /// Whether `name` is a stop of its own on the round of a land for a party that plays for its quests: a chest, or a thing put down by hand. The rest is had as the round comes by it: nine
 /// hundred sacks, bottles and plates of the shadow-cursed lands would be a stop each.
-fn a_stop(kind: Had, name: &str) -> bool {
+pub(super) fn a_stop(kind: Had, name: &str) -> bool {
     match kind {
         Had::Cache => CHESTS.iter().any(|c| name.contains(c)),
         Had::Loose => (name.starts_with("S_") || RARE.iter().any(|r| name.contains(r))) && !HUNG.iter().any(|h| name.contains(h)),
@@ -358,5 +449,12 @@ mod tests {
         assert!(!a_stop(Had::Loose, "S_WYR_Painting_Memorial_da6cfed1") && !a_stop(Had::Loose, "BOOK_UNI_WYR_GortashPoster_f09e456a"), "what hangs on a wall");
         assert!(gold_alone("CONT_GEN_Chest_Heavy_A") && !gold_alone("S_LOW_Sewers_AncientChest_00") && !gold_alone("MAG_Harpers_HarpersAmulet"));
         assert!(a_stop(Had::Cache, "CONT_GEN_Chest_Heavy_A") && !a_stop(Had::Cache, "CONT_GEN_Basket_Wicker_A_007"));
+    }
+
+    #[test]
+    fn a_chest_is_turned_aside_for_and_asked_after_again_from_nearer_by() {
+        assert!(treasured("CONT_GEN_Chest_Jewel_D_b576528a") && treasured("S_PLA_ZhentShipment_ZhentBackpack_000_1bd43073"));
+        assert!(!treasured("CONT_GEN_Crate_Wood_A_006") && !treasured("S_CampSetup_CONT_Barrel_A_000") && !treasured("S_DEN_Hay"));
+        assert!(!too_far_still(None, 29.0) && too_far_still(Some(&29.0), 25.0) && !too_far_still(Some(&29.0), 22.0));
     }
 }

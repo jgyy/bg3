@@ -467,6 +467,7 @@ pub(super) const LINE: &[Objective] = &[
         undo: PIXIE_DEAD,
         ..plain("take the lantern the drider laid down and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Unset(LANTERN_GIVEN)))
     },
+    sweep::SCOUTS,
     // The Last Light Inn (Act2_HAV_EnteringHaven.txt): Jaheira holds the party at the gate until it has talked its
     // way in.
     Objective {

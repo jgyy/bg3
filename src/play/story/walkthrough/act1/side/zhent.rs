@@ -32,8 +32,8 @@ const WARDROBE: &str = "S_PLA_EscapingZhentarim_HiddenEntrance_216fae68-3bff-486
 /// The stairs behind the wardrobe to the hideout, about (383, -262): off the stage until the wardrobe has moved
 /// (`Act1_PLA_HuntCoward.txt:16, 741-777`; `probes/objects/WLD_Main_A.txt:5681`).
 const HIDEOUT_STAIRS: &str = "S_PLA_EscapingZhentarim_EntranceToCave_8a3d943f-fda7-4044-a40c-184e221d5ea6";
-/// The ladder up out of the cellar to the barn's hatch, about (391, -290) (`Act1_PLA_HuntCoward.txt:785`; `probes/objects/WLD_Main_A.txt:2920`).
-const CELLAR_LADDER: &str = "S_PLA_ZhentDungeon_LadderUp_46b911d0-321f-431e-9936-33c793943b78";
+/// The ladder up out of the hideout's cave, about (262, -297), to the room of the wardrobe (`Act1_PLA_HuntCoward.txt:785`; `probes/objects/WLD_Main_A.txt:2920`).
+const HIDEOUT_LADDER: &str = "S_PLA_ZhentDungeon_LadderUp_46b911d0-321f-431e-9936-33c793943b78";
 /// The hideout's waypoint, about (256, -295) (`probes/goals/_Gustav_Waypoints_Act1.txt:12`; `probes/objects/WLD_Main_A.txt:8513`).
 const HIDEOUT_WAYPOINT: &str = "S_PLA_WaypointShrine_ZhentDungeon_d1337745-a031-4b7c-b612-5a0814b51f60";
 /// How far from that waypoint the whole of the Zhentarim's area lies, the hideout and the cellar and tunnel to the barn (its box is
@@ -41,8 +41,6 @@ const HIDEOUT_WAYPOINT: &str = "S_PLA_WaypointShrine_ZhentDungeon_d1337745-a031-
 const HIDEOUT_AREA: f64 = 160.0;
 /// How far from it the hideout's own cave reaches (the cellar's wardrobe is 131 metres off, the hideout's trader 60).
 const HIDEOUT_CAVE: f64 = 100.0;
-/// How far from it the party is when it is out of the Zhentarim's area for good.
-const HIDEOUT_FAR: f64 = 200.0;
 /// Zarys, the hideout's captain, about (272, -278): the shipment's reward and the trust are his (`Act1_PLA_ZhentShipment_Journal.txt:653`).
 const ZARYS: &str = "S_PLA_ZhentDungeon_Zhent02_8a064abd-3582-4a32-a9f8-748ad60f63ca";
 /// Brem, the hideout's trader, about (295, -250), who holds the artist Oskar (`Act1_PLA_HuntCoward.txt:104, 172-173`).
@@ -309,11 +307,12 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Flag(SPECIAL_STOCK)),
         ..plain("buy the Zhentarim's special stock from Brem", "WLD_Main_A", Goal::Shop(shops::ZHENTARIM), Done::GivenUp("buy the Zhentarim's special stock from Brem"))
     },
-    // Back up the tunnel to the barn: the ladder at the cellar's end (the walks to it go through the wardrobe's way and the stairs).
+    // Out of the cave, where the map takes nobody anywhere: its ladder leads up to the wardrobe's room, 131 m off, and from there the walks and the map go on by themselves (the room's own ladder
+    // up to the barn is one of the ways they know). It was to bring the party 200 m off, which it never did: seven times down the stairs and up the ladder again, 2026-12-28.
     Objective {
         optional: true,
         passage: true,
-        needs: Some(&Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_AREA)),
-        ..plain("climb out of the Zhentarim's cellar to the barn", "WLD_Main_A", Goal::Use(CELLAR_LADDER), Done::Far(HIDEOUT_WAYPOINT, HIDEOUT_FAR))
+        needs: Some(&Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_CAVE)),
+        ..plain("climb the ladder out of the Zhentarim's hideout", "WLD_Main_A", Goal::Use(HIDEOUT_LADDER), Done::Far(HIDEOUT_WAYPOINT, HIDEOUT_CAVE))
     },
 ];

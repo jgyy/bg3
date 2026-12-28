@@ -93,7 +93,8 @@ const PASS_HUNTS: [&str; 3] = [super::CRECHE_HUNT, "gain experience in the Mount
 const CAPTAIN_FIRST: &str = "show the crèche's captain the artefact the party carries";
 /// The hunts that begin with a journey by the map to their ground, where the party is far from it: the Blighted Village's and the crèche's (no walk leads
 /// from the monastery's waypoint into the crèche's halls, a land away on the map).
-pub(crate) const BY_MAP: [&str; 3] = [super::after::BLIGHTED_HUNT, super::CRECHE_HUNT, super::side::inquisitor::TURNED_HUNT];
+/// (And the goblins' temple's: from the camp before it no walk is looked for as far as its halls, and its last ten were left as out of reach, 2026-12-28.)
+pub(crate) const BY_MAP: [&str; 5] = [super::after::BLIGHTED_HUNT, super::CRECHE_HUNT, super::side::inquisitor::TURNED_HUNT, super::fights::unfought::CAMP_LEFT, super::fights::unfought::TEMPLE_LEFT];
 
 /// Whether `prey` stands at peace with the party and is hunted by one of the first act's hunts all the same.
 pub(crate) fn at_peace(prey: &str) -> bool {

@@ -403,11 +403,12 @@ fn help(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], action: bool, mo
     }
     let given_up = if action { blow_of(player, who)? } else { 0.0 };
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ready | Kind::Lend(_)))?;
+    let minded = arts::doubles(player, who, t, foes)?;
     skills.retain(|(m, cost)| {
         let own_time = if action { cost.action } else { !cost.action };
         // (Metres given for it are given by one who needs none more this turn.)
         let metres = m.metres <= 0.0 || near <= MELEE_REACH && movement >= m.metres;
-        own_time && metres && m.laid >= price(cost) + given_up + MORE && (!cost.concentration || m.laid >= MINDED)
+        own_time && metres && m.laid >= price(cost) + given_up + MORE && (!cost.concentration || m.laid >= MINDED && !minded)
     });
     skills.sort_by(|(a, x), (b, y)| (b.laid - price(y)).total_cmp(&(a.laid - price(x))));
     let mut party = story::party(player)?;

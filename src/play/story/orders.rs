@@ -5,7 +5,7 @@ use super::strikes::blows::strike;
 use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::walkthrough::urge;
 use super::*;
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{guid, Pos};
 
 /// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
 const NO_WAY_GIVE_UP: u32 = 12;
@@ -271,6 +271,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = super::strikes::once_over(player, o) {
                 return Ok(step);
             }
+            if super::sides::led_elsewhere(player, who, o, item)? {
+                return Ok(Step::Acted(format!("gave up on {}", o.name)));
+            }
             if let Some(step) = super::strikes::pool::bathe(player, who, o, item)? {
                 return Ok(step);
             }
@@ -409,6 +412,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
+                let spoke = player.state.spoke.get(guid(npc)).copied();
+                if player.story.spoken_over(o.name, spoke) {
+                    log_info!(LOG, "{}: others spoke, not {npc}: asked once more", o.name);
+                }
                 let tries = player.story.talk_tries(o.optional);
                 if player.story.talks.0 == o.name && player.story.talks.1 >= tries {
                     log_info!(LOG, "{}: talked to {tries} times and nothing came of it: given up", o.name);
@@ -510,6 +517,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             };
             player.story.sequence = Some((o.name, tried, since));
+            // (The host first, and the rest of the party with it: one sent on alone was drawn back by the game's own following at every order, to and fro between the host and the barn's haystack
+            // until the step was given up, 2026-12-28.)
+            if !same(member, who) && player.bridge.distance(who, item)?.is_some_and(|d| d > USE_RANGE) && !travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
+                return Ok(Step::Acted(format!("{}: the party walks up", o.name)));
+            }
             // (Whoever's try it is walks right up to it first.)
             if !travel::walk_up(player, member, item, USE_NEAR, USE_RANGE, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
@@ -523,6 +535,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 log_info!(LOG, "{}: {member} tries {item} ({} of {})", o.name, tried + 1, members.len());
                 player.bridge.use_item(member, item, "bg3bot_use")?;
                 player.story.sequence = Some((o.name, tried + 1, Instant::now()));
+                // (A try is no standing still, for the host the others try beside.)
+                player.story.used_at = Some(Instant::now());
             }
         }
         Goal::Ride(lever, calls) => {
@@ -683,6 +697,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Vanish(gap) => return super::strikes::gap::vanish(player, who, o, gap),
         Goal::Pocket(owner, thing) => return super::pocket::pick(player, who, o, owner, thing),
         Goal::Empty(container) => return super::loot::empty_out(player, who, container, o.name),
+        Goal::Aside(cover) => return super::gear::drag_aside(player, who, cover, o.name),
         Goal::Throw(thing, at, stand) => return super::strikes::gap::throw(player, o, thing, at, stand),
         Goal::Cast(spell, obj) => {
             if travel::walk_up(player, who, obj, super::strikes::cast_from(spell), super::strikes::cast_from(spell), o.name)? {

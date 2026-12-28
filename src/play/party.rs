@@ -433,7 +433,7 @@ impl Player {
     pub(super) fn gone_wrong(&self, host: &str) -> Result<Option<String>, BridgeError> {
         let own = self.story.current().filter(|o| !story::walkthrough::fought_out(self, o)).map_or(&[][..], |o| o.undo);
         for flag in own.iter().chain(self.story.current().map_or(&[][..], |o| self.story.lead.lost_by(o))) {
-            if self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)? {
+            if self.state.flags.contains(flag) || self.bridge.flag(flag, story::NULL_GUID)? {
                 return Ok(Some(format!("the flag {flag} of the objective is set")));
             }
         }

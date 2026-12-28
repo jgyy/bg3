@@ -8,6 +8,7 @@
 //! | `GET /events?since=N&max=M` | `{events: [{seq, name, args, ms}], last}` |
 //! | `POST /osi` `{call\|query\|event: NAME, args: [...]}` | `{ok, args}` (a query's out-parameters filled in; an event is sent to the story as the engine sends it) |
 //! | `POST /osi/batch` `[{call\|query: ...}, ...]` | `[{ok, args} \| {error}]`, all run in one pass of the story's thread |
+//! | `POST /resources` `[{who, resource, level?, by?}, ...]` | `[{value, most} \| {error}]`: what a character has of a spell slot and the like, `by` more or fewer (see [`crate::purse`]); 404 in a build of the game it is not known of |
 //! | `POST /input` `[INPUT, ...]` | `{due}`: the frame the last input is due on (see [`crate::input::Input`]) |
 //! | `GET /sdl` | the window, the frame, the bot's mouse, whether the window really has the focus |
 //! | `GET /ui` | whether the UI hooks are in place, how many views are alive |
@@ -171,6 +172,12 @@ fn route(req: &Request) -> Result<Value, Failure> {
         ("POST", "/osi/batch") => {
             let many: Vec<OsiRequest> = body(req)?;
             let answers = STORY.ask(story_wait(osiris::since_tick()), move || many.into_iter().map(|r| r.run().unwrap_or_else(|e| json!({ "error": e }))).collect::<Vec<Value>>());
+            answers.map(Value::from).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))
+        }
+        ("POST", "/resources") => {
+            let asks: Vec<crate::purse::Ask> = body(req)?;
+            crate::purse::ready().map_err(|e| (404, e))?;
+            let answers = STORY.ask(story_wait(osiris::since_tick()), move || crate::guard("resources", Vec::new(), || crate::purse::run(&asks)));
             answers.map(Value::from).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))
         }
         ("POST", "/input") => {

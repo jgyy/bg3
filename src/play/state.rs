@@ -87,11 +87,8 @@ pub struct GameState {
     pub fight_events: i64,
     /// each quest's unlocked steps, in the order they came
     pub quests: BTreeMap<String, Vec<String>>,
-    /// story flags seen set (and not cleared since)
-    pub flags: BTreeSet<String>,
-    /// flags found not set, and when: not asked about again for a while, unless the story sets them (each question
-    /// costs a pass of the story's thread, and the walkthrough asks about its objectives' flags at every step)
-    pub unset: std::collections::BTreeMap<String, std::time::Instant>,
+    /// the story's flags seen set, and those found not set
+    pub flags: super::flags::Flags,
     /// characters seen dying (GUIDs)
     pub dead: BTreeSet<String>,
     /// the credits rolled: the playthrough is complete
@@ -175,6 +172,8 @@ pub struct GameState {
     pub uses: BTreeMap<String, i64>,
     /// whether one of the party is at a door it was sent to open, and when the last of those came open
     pub door: (bool, Option<std::time::Instant>),
+    /// what came open since the ways were last told of it (`chart::passages::came_open`)
+    pub opened: Vec<String>,
     /// when the game last told that an elixir was drunk
     pub drunk: Option<std::time::Instant>,
     /// when the game last told that each had come to the end of a walk ordered in a fight, or of one it was called back by
@@ -185,6 +184,8 @@ pub struct GameState {
     pub use_over: Option<std::time::Instant>,
     /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), and by what, newest last
     pub hurt: Vec<(std::time::Instant, String)>,
+    /// who took part in a conversation (GUIDs), and when each last came into one
+    pub spoke: std::collections::BTreeMap<String, std::time::Instant>,
     /// when the game last moved each of the party elsewhere at once (a passage that leads elsewhere, the map's journey; GUIDs)
     pub moved_at: BTreeMap<String, std::time::Instant>,
     /// those of the party a passage or a journey took far off of late (GUIDs)
@@ -303,15 +304,12 @@ impl GameState {
                     self.level = None;
                 }
             }
-            "CharacterJoinedParty" => {
-                self.party.insert(guid(e.s(0)).to_string());
-            }
+            "CharacterJoinedParty" => drop(self.party.insert(guid(e.s(0)).to_string())),
             "CharacterLeftParty" => {
                 self.party.remove(guid(e.s(0)));
             }
-            "DialogStarted" => {
-                self.dialogs.insert(e.i(1), e.s(0).to_string());
-            }
+            "DialogStarted" => drop(self.dialogs.insert(e.i(1), e.s(0).to_string())),
+            "DialogActorJoined" if fresh(e.ms) => drop(self.spoke.insert(guid(e.s(2)).to_string(), std::time::Instant::now())),
             "DialogEnded" => {
                 self.dialogs.remove(&e.i(1));
                 self.passed.remove(e.s(0));
@@ -415,13 +413,8 @@ impl GameState {
             "QuestAccepted" => {
                 self.quests.entry(e.s(1).to_string()).or_default();
             }
-            "FlagSet" => {
-                self.flags.insert(e.s(0).to_string());
-                self.unset.remove(e.s(0));
-            }
-            "FlagCleared" => {
-                self.flags.remove(e.s(0));
-            }
+            "FlagSet" => self.flags.insert(e.s(0)),
+            "FlagCleared" => self.flags.remove(e.s(0)),
             // (A blow at a hit proxy is told of by the proxy's name here alone: the damage goes by its owner's.)
             "MissedBy" | "HitProxy" => {
                 self.reached.insert(guid(e.s(0)).to_string(), e.seq);
@@ -520,7 +513,12 @@ impl GameState {
             "EntityEvent" if e.s(1) == "bg3bot_door" => self.door.0 = true,
             "UseFinished" if self.ours(e.s(0)) => drop(self.uses.insert(guid(e.s(0)).to_string(), e.seq)),
             "DualEntityEvent" if e.s(2) == "WaypointDiscovered" => drop(self.uses.insert(guid(e.s(1)).to_string(), e.seq)),
-            "Opened" if self.door.0 => self.door = (false, Some(std::time::Instant::now())),
+            "Opened" => {
+                self.opened.push(e.s(0).to_string());
+                if self.door.0 {
+                    self.door = (false, Some(std::time::Instant::now()));
+                }
+            }
             "EntityEvent" if e.s(1) == "bg3bot_tinker" => self.used_at = Some(std::time::Instant::now()),
             "RollResult" if e.s(0).starts_with("bg3bot_") => {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
@@ -538,6 +536,7 @@ impl GameState {
             "DroppedBy" => self.fell(e.s(0)),
             "TemplateRemovedFrom" if e.s(0).contains("CriticalExecution") => self.fell(e.s(1)), // (taken out of a vanishing double's pack, not dropped)
             // (What the Adamantine Forge has cast lies on its anvil.)
+            "EnteredLevel" if e.s(0).contains("FurnaceWithBark") => drop(self.made.insert("FurnaceWithBark".into(), e.s(0).to_string())),
             "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
@@ -640,7 +639,7 @@ impl GameState {
 
     /// Whether a flag (by name, the GUID part ignored) was seen set.
     fn has_flag(&self, name: &str) -> bool {
-        self.flags.iter().any(|f| f == name || f.starts_with(&format!("{name}_")))
+        self.flags.named(name)
     }
 }
 

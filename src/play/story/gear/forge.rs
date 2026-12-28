@@ -110,7 +110,7 @@ const INSERT: Window = Window { name: "Insert", place: "Slot", button: "ButtonIn
 /// The one that makes one thing of two, a smith's furnace among them (`Combine.xaml`; the furnace's template opens it, `ActionType` 23, with one place beside its own).
 const COMBINE: Window = Window { name: "Combine", place: "SlotR1", button: "CombineButton", close: "CloseButton" };
 /// How long the game takes to set the one into the other, once the window's button is pressed.
-const SETS: Duration = Duration::from_millis(2500);
+const SETS: Duration = Duration::from_millis(4500);
 
 /// What is known of the forge.
 #[derive(Debug, Clone, Default)]
@@ -512,12 +512,20 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
 /// Forges a weapon at a smith's furnace, as a player does (`Act1_FOR_IncompleteMasterwork.txt`): the furnace used, which lights it; its bellows, which bring it to heat; the bark set into it by
 /// the game's Combine window, and a plain weapon after that. One of them each time it is called.
 pub(crate) fn smith(player: &mut Player, who: &str, o: &Objective, smithy: &'static Smithy) -> Result<Step, BridgeError> {
-    let (furnace, bellows) = (smithy.furnace.0, smithy.bellows.0);
+    // (With the bark in it the game has another furnace in its place: the host stood sixteen seconds before one that was no more, 2026-12-28.)
+    let stands = player.bridge.position(smithy.furnace.0)?.is_some();
+    let Some(furnace) = (if stands { Some(smithy.furnace.0.to_string()) } else { player.state.made.get(smithy.barked).cloned() }) else {
+        log_info!(LOG, "{}: the furnace with the bark in it is not known: given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    };
+    let furnace = furnace.as_str();
+    let bellows = smithy.bellows.0;
     let lit = player.bridge.flag(smithy.furnace.1, furnace)?;
     let hot = player.bridge.flag(smithy.bellows.1, furnace)?;
-    let part = if lit && !hot { bellows } else { furnace };
-    if !travel::walk_up(player, who, part, 2.0, NEAR.1 + 1.0, o.name)? {
-        return Ok(Step::Acted(format!("{}: walking up to {part}", o.name)));
+    let (part, thing) = if lit && !hot { (bellows, bellows) } else { (smithy.furnace.0, furnace) };
+    if !travel::walk_up(player, who, thing, 2.0, NEAR.1 + 1.0, o.name)? {
+        return Ok(Step::Acted(format!("{}: walking up to {thing}", o.name)));
     }
     if player.story.gear.forge.worked.is_some_and(|(what, at)| what == part && at.elapsed() < CATCHES.div_f64(player.speed.max(1.0))) {
         return Ok(Step::Waited(format!("{}: {part} does its work", o.name)));
@@ -531,10 +539,10 @@ pub(crate) fn smith(player: &mut Player, who: &str, o: &Objective, smithy: &'sta
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     if !hot {
-        log_info!(LOG, "{}: {who} works {part} (time {turn})", o.name);
-        player.bridge.use_item(who, part, "bg3bot_forge")?;
+        log_info!(LOG, "{}: {who} works {thing} (time {turn})", o.name);
+        player.bridge.use_item(who, thing, "bg3bot_forge")?;
         player.story.gear.forge.worked = Some((part, Instant::now()));
-        return Ok(Step::Acted(format!("{}: {part} worked", o.name)));
+        return Ok(Step::Acted(format!("{}: {thing} worked", o.name)));
     }
     let barked = player.bridge.query("GetTemplate", &[json!(furnace), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(|t| t.contains(smithy.barked))).unwrap_or(false);
     let thing = if barked { plain_weapon(player, smithy.weapons)? } else { Some(smithy.bark.to_string()) };
@@ -544,7 +552,7 @@ pub(crate) fn smith(player: &mut Player, who: &str, o: &Objective, smithy: &'sta
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     };
     log_info!(LOG, "{}: {who} sets {thing} into {furnace} (time {turn})", o.name);
-    let gone = |player: &Player| Ok(!carried(player, &thing)?);
+    let gone = |player: &Player| Ok(player.bridge.position(furnace)?.is_none() || !carried(player, &thing)?);
     let set = fit(player, who, o.name, furnace, &thing, &COMBINE, turn, &gone)?;
     Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
 }

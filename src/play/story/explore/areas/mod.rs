@@ -617,7 +617,7 @@ mod tests {
     /// An area for a test: a square of `half` metres about (`x`, `z`), twenty metres high from the ground up.
     fn area(land: &str, name: &str, listed: &str, level: i64, (x, z, half): (f64, f64, f64)) -> Area {
         let ground = vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]];
-        Area { land: land.into(), name: name.into(), listed: listed.into(), level, zone: Zone { ground, low: 0.0, high: 20.0 } }
+        Area { land: land.into(), name: name.into(), listed: listed.into(), level, zone: Zone { ground, low: 0.0, high: 20.0, berth: 0.0 } }
     }
 
     #[test]

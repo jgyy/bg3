@@ -9,7 +9,7 @@ mod known;
 mod listings;
 pub mod osi;
 mod renamed;
-mod taken;
+pub(crate) mod taken;
 pub mod ui;
 mod walks;
 

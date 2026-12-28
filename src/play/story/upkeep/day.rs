@@ -2,7 +2,7 @@
 //! casts them in the morning: an ally called from the planes (a deva who fights beside the party all day, for the one slot of the
 //! sixth level), an aid for all who stand near its caster, a ward against death on the first to fall (the wizard).
 //!
-//! (No mage armour: it is for those who wear no armour, and the party's wizard wears what it found. No heroes' feast: it takes the
+//! (Mage armour only for one who wears no armour and has slots to spare: the gear is chosen with it in mind. No heroes' feast: it takes the
 //! slot of the deva. Until 2026-12-16 the aid was cast from the lowest slot and nothing else at all: the party went into the
 //! Farslayer's ambush with twelve of its cleric's sixteen slots, came out of it dead, and had used three.)
 
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use super::super::gear;
 use super::super::walkthrough::GALE;
 use super::LOG;
 use crate::bridge::osi::{flat_distance, guid, Pos};
@@ -23,6 +24,8 @@ use crate::play::{Player, Step};
 enum Aim {
     /// its caster (it takes in all who stand near)
     Oneself,
+    /// its caster, where it wears no armour and has the slots for it (`gear::wards_itself`)
+    Unarmoured,
     /// one of the party, by touch (its caster itself where that one is not of the party)
     One(&'static str),
     /// a spot beside its caster (what is called appears there)
@@ -42,7 +45,7 @@ struct DaySpell {
 }
 
 /// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
-const DAY_SPELLS: [DaySpell; 7] = [
+const DAY_SPELLS: [DaySpell; 9] = [
     // (A githyanki's knowledge of the astral plane, for nothing and till the next long rest: Persuasion, Deception, Intimidation and Performance are Lae'zel's trade for the day, who speaks for
     // the party with a Charisma of 8. "Improve chances", the user, 2026-12-27, of the rolls that bring the companions round to their tadpoles.)
     DaySpell { spell: "Shout_AstralKnowledge_Charisma", statuses: &["ASTRAL_KNOWLEDGE_CHARISMA"], slot: 0, aim: Aim::Oneself },
@@ -52,6 +55,9 @@ const DAY_SPELLS: [DaySpell; 7] = [
     DaySpell { spell: "Target_MAG_FindFamiliar_Raven", statuses: &[], slot: 0, aim: Aim::Spot },
     // (An intellect devourer, which stays till it falls. Called up in the fight it took the whole of Lae'zel's first turn, three blows of 12, for a beast that strikes for 5, 2026-12-27.)
     DaySpell { spell: "Target_ConjureIntellectDevour", statuses: &[], slot: 0, aim: Aim::Spot },
+    // (A fiend's own warlock halves one kind of hurt from the tenth level on, for nothing: the blades', which most of the enemies carry.)
+    DaySpell { spell: "Target_Fiendish_Resilience_Slashing", statuses: &["FIENDISH_RESILIENCE_SLASHING"], slot: 0, aim: Aim::Oneself },
+    DaySpell { spell: "Target_MageArmor", statuses: &["MAGE_ARMOR"], slot: 1, aim: Aim::Unarmoured },
     DaySpell { spell: "Shout_Aid", statuses: &["AID_5", "AID_4", "AID_3", "AID"], slot: 4, aim: Aim::Oneself },
     DaySpell { spell: "Target_DeathWard", statuses: &["DEATH_WARD"], slot: 4, aim: Aim::One(GALE) },
 ];
@@ -160,7 +166,7 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
                 Aim::One(one) => members.iter().find(|m| guid(m) == guid(one)).unwrap_or(member).clone(),
                 _ => member.clone(),
             };
-            if bears(player, &target, day.statuses)? {
+            if bears(player, &target, day.statuses)? || day.aim == Aim::Unarmoured && !(gear::wards_itself(player, member)? && gear::unarmoured(player, member)?) {
                 continue;
             }
             let Some(paid) = payable(player, member, day.spell, &cost, 0.0)?.filter(|paid| paid.slot.is_none_or(|slot| slot <= day.slot)) else { continue };

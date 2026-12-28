@@ -486,12 +486,21 @@ pub(crate) struct Deck {
 /// How long a bonus clicked in the deck is given to show on the roll's total before the die is thrown without it.
 const LANDS: Duration = Duration::from_millis(2500);
 
+/// How long the deck is held open for a click on one of its bonuses to land.
+const DECK_OPEN: Duration = Duration::from_millis(1200);
+
 /// The bonus the roll's window adds up to ("+12", "13~16").
 pub(crate) fn total<'a>(texts: &[&'a str]) -> Option<&'a str> {
     texts.iter().skip_while(|t| **t != "Total Bonus").nth(1).copied()
 }
 
 impl Deck {
+    /// Whether the open deck is to stay open yet for the bonus clicked last, which `chosen` does not name so far: the click takes its half a second to come. (The deck was closed a third of a
+    /// second after it, from under the click: of nineteen rolls "with Guidance" none had it, and each stood two seconds before the dice for it to show, 2026-12-28.)
+    pub(crate) fn unlanded(&self, chosen: &[&str]) -> bool {
+        self.clicked.last().is_some_and(|last| !chosen.contains(&last.as_str())) && self.before.as_ref().is_some_and(|(_, at)| at.elapsed() < DECK_OPEN)
+    }
+
     /// Whether the die is to wait yet for the bonus clicked last: the window's total (`now`) is still what it was before the click. (Thrown half a second after
     /// the click, a roll of 30 went without its Guidance, 2026-12-26.)
     pub(crate) fn landing(&self, now: Option<&str>) -> bool {
@@ -831,6 +840,8 @@ mod tests {
         assert_eq!(total(&window), Some("+12"));
         assert_eq!(total(&["Persuasion"]), None);
         let deck = Deck { before: Some(("+12".into(), Instant::now())), ..Deck::default() };
+        let clicked = Deck { clicked: vec!["Guidance".into()], ..deck.clone() };
+        assert!(clicked.unlanded(&[]) && !clicked.unlanded(&["Guidance"]) && !deck.unlanded(&[]), "the deck stays open for the click under way alone");
         assert!(deck.landing(Some("+12")) && !deck.landing(Some("13~16")) && !Deck::default().landing(Some("+12")));
         assert!(worth_again(1, Some(30), false) && worth_again(1, None, false) && worth_again(1, Some(10), true) && worth_again(3, Some(10), false));
         assert!(!worth_again(2, Some(10), false) && !worth_again(0, Some(30), true));

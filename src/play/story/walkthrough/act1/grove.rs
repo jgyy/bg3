@@ -96,7 +96,7 @@ const EAGLE_AWAKE: &str = "DEN_GoblinScouts_State_EagleTurretActive_38ffe461-d5c
 const KOMIRA: &str = "S_DEN_ParentA_d6d88c8b-6ba7-4350-b3b3-d60565a44e90";
 /// The name of the talk with her: told had by a journal's step or the locket in a pack, and done with by being given up as well
 /// (the thanks are had once: a step unanswered and the locket sold must not send the party back).
-const PARENTS_THANKS: &str = "take the thanks of the freed child's parents";
+pub(super) const PARENTS_THANKS: &str = "take the thanks of the freed child's parents";
 /// Komira's Locket, which Locke gives with their thanks (Act1_DEN_SacredPond_GuardedEntrance.txt:57).
 const KOMIRA_LOCKET: &str = "S_DEN_SnakeKidReward_3702ac42-c46a-40c6-be73-35041dba50c7";
 /// The healer Nettie, Halsin's apprentice, in the druids' chambers, about (-436.2, 1.4, -5.7) (Act1_DEN_Apprentice.txt).
@@ -749,7 +749,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         guided: true,
-        prefer: &["sent me to relieve you", "leave, both of you"],
+        prefer: &["leave, both of you", "sent me to relieve you"],
         avoid: &["through his paces", "master show you", "shut up and watch", "rather watch", "another time", "attack the goblins", "thoughts", "your club", "get results", "real talent"],
         undo: &TORTURERS_SPOILT,
         needs: Some(&IN_TEMPLE),

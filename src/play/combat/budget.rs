@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bridge::osi::{guid, same};
+use crate::bridge::taken::Spent;
 use crate::bridge::{Bridge, BridgeError};
 use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
@@ -457,8 +458,8 @@ pub(in crate::play) fn keep_books(player: &mut Player) {
     }
 }
 
-/// Has the game's count of each thing the rests give lack what the ledger says is spent of it (see [`crate::bridge::Bridge::take_off`]). Nobody's whose order is under way: what it costs is
-/// there till it is done.
+/// Has the game's count of each thing the rests give lack what the ledger says is spent of it (see [`crate::bridge::Bridge::settle`]). Nobody's whose order is under way: what it costs is
+/// there till it is cast, and gone as it is, while the HUD still shows its caster. (It was only once the spell had landed, as the turn passed to the next, 2026-12-28.)
 fn show_spent(player: &mut Player) -> Result<(), BridgeError> {
     let story = player.state.stories;
     let kinds = kinds();
@@ -468,15 +469,23 @@ fn show_spent(player: &mut Player) -> Result<(), BridgeError> {
         player.bridge.give_all_back(Some(story), &everybody, &all_kinds())?;
         return Ok(());
     }
-    let members = crate::play::story::party(player)?;
+    let mut members = crate::play::story::party(player)?;
+    members.retain(|member| !player.combat.turn.iter().any(|(who, t)| same(who, member) && t.doing.as_ref().is_some_and(|doing| doing.done.is_none())));
+    let spent = |(who, (name, level)): (&String, &(&'static str, i64))| {
+        let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
+        Spent { who: who.clone(), name, level: *level, spent: player.combat.ledger.spent(who, &under) }
+    };
+    let all: Vec<Spent> = members.iter().flat_map(|who| kinds.iter().map(move |kind| (who, kind))).map(spent).collect();
+    if let Some(changed) = player.bridge.settle(&all, true)? {
+        for change in changed {
+            log_debug!(LOG, "the game's own count of {change}");
+        }
+    } else {
+        for one in &all {
+            player.bridge.take_off(&one.who, one.name, one.level, one.spent)?;
+        }
+    }
     for member in &members {
-        if player.combat.turn.iter().any(|(who, t)| same(who, member) && t.doing.is_some()) {
-            continue;
-        }
-        for (name, level) in &kinds {
-            let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
-            player.bridge.take_off(member, name, *level, player.combat.ledger.spent(member, &under))?;
-        }
         show_turn(player, member)?;
     }
     Ok(())

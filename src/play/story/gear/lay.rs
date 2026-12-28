@@ -163,9 +163,41 @@ pub(crate) fn lay_out(player: &mut Player, who: &str, name: &'static str, things
     Ok(Step::Acted(format!("gave up on {name}")))
 }
 
+/// How far aside a cover is dragged, in metres.
+const ASIDE: f64 = 2.0;
+
+/// Has `who` drag `cover` a step aside for the objective `name`, away from where `who` stands, as a player drags a rug or a crate off what lies under it: the story shows it once the cover has
+/// been moved. (The Zhentarim's cache was tried again and again under its cover and took no hand, 2026-12-28.)
+pub(crate) fn drag_aside(player: &mut Player, who: &str, cover: &str, name: &'static str) -> Result<Step, BridgeError> {
+    if !travel::walk_up(player, who, cover, ARM.0, ARM.1, name)? {
+        return Ok(Step::Acted(format!("{name}: to the cover")));
+    }
+    if let (Some(here), Some(there)) = (player.bridge.position(who)?, player.bridge.position(cover)?) {
+        let to = shoved(here, there);
+        log_info!(LOG, "{name}: {who} drags {cover} {ASIDE} m aside");
+        player.bridge.call("ItemDragToPosition", &[json!(cover), json!(to[0]), json!(to[1]), json!(to[2])])?;
+    }
+    player.story.give_up(name);
+    Ok(Step::Acted(format!("{name}: dragged aside")))
+}
+
+/// Where a thing at `there` comes to lie when somebody at `here` pushes it [`ASIDE`] metres on.
+fn shoved(here: Pos, there: Pos) -> Pos {
+    let (dx, dz) = (there[0] - here[0], there[2] - here[2]);
+    let far = dx.hypot(dz);
+    let (dx, dz) = if far > 0.1 { (dx / far, dz / far) } else { (1.0, 0.0) };
+    [there[0] + dx * ASIDE, there[1], there[2] + dz * ASIDE]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_goes_away_from_who_drags_it() {
+        assert_eq!(shoved([0.0, 1.0, 0.0], [0.0, 1.5, 1.0]), [0.0, 1.5, 3.0]);
+        assert_eq!(shoved([4.0, 0.0, 4.0], [4.0, 0.0, 4.0]), [6.0, 0.0, 4.0], "stood upon: to any side");
+    }
 
     #[test]
     fn one_steps_off_the_place_to_the_side_one_is_on_first() {

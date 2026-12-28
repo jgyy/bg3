@@ -145,6 +145,10 @@ pub fn by_nearest(player: &mut Player, host: &str, item: &str, name: &str) -> Re
     by_member(player, &member, item, name, "the host cut off from it")
 }
 
+/// How near the host has to be to what another of the party has a throw at before that one is sent to it, in metres. (Lae'zel was sent to the sword in its stone from 188 m off, called
+/// back, gone back for by the whole party and sent off again, for two minutes: "fix some of the repeated loops", the user, 2026-12-28.)
+const BESIDE: f64 = 10.0;
+
 /// How long after a companion used something, or was sent to it, nothing else is asked of it, in seconds.
 const GIVEN: u64 = 3;
 
@@ -186,8 +190,11 @@ pub fn to_the_ablest(player: &mut Player, holder: &str, item: &str, o: &Objectiv
 }
 
 /// Has the member whose throw is next use `item`, the ablest of them first (`next`: by which ability, and how many have had theirs); the step, and whether it was used now.
-/// None where that is the `host`, or everybody has had a throw.
+/// None where that is the `host`, or everybody has had a throw, and as long as the host is not there itself: the party goes there together first ([`BESIDE`]).
 pub fn by_the_next(player: &mut Player, host: &str, item: &str, name: &str, next: (Ability, u32)) -> Result<Option<(Step, bool)>, BridgeError> {
+    if player.bridge.distance(host, item)?.is_none_or(|d| d > BESIDE) {
+        return Ok(None);
+    }
     let mut able: Vec<(i64, String)> = Vec::new();
     for member in story::party(player)? {
         if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {

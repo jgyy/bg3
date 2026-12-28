@@ -19,6 +19,7 @@
 //! - `ui`: the game's menus and windows, drawn with Noesis (linked into the game, its symbols readable through
 //!   `symbols`: the executable's own symbol table, ELF or Mach-O): the bridge reads every view's visual tree and
 //!   clicks, picks, slides and types the way the UI's own controls do.
+//! - `purse`: what a character's rests give it, read and spent by the engine's own count, so that its HUD shows it spent.
 //! - `climbs`: a ladder used for the bot is climbed once, not over and over.
 //! - `server`: the HTTP server; `jobs` hands each request to the thread that may run it (the story's thread for
 //!   Osiris, the main thread for input, the UI's thread for the UI) and waits for its answer.
@@ -45,9 +46,9 @@ pub(crate) mod ui;
 pub(crate) mod waits;
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{elf as symbols, sdl as window};
+pub(crate) use linux::{elf as symbols, purse, sdl as window};
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{macho as symbols, window};
+pub(crate) use mac::{macho as symbols, purse, window};
 
 use std::sync::Once;
 

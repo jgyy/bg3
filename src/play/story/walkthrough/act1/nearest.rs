@@ -9,7 +9,7 @@
 use std::time::Duration;
 use std::time::Instant;
 
-use super::super::progress::{done, farming, flag_set, open, rounds};
+use super::super::progress::{done, farming, flag_set, legs, open, rounds};
 use super::super::{gone, urge, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
@@ -46,7 +46,7 @@ const HOLDS: Duration = Duration::from_secs(20);
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 33] = [
+const AFTER: [(&str, &str); 34] = [
     // (Doni opens his hatch to whoever names the Dragon's Lair, which the boy saved from the harpies tells of: asked before him he only stared, was given up, and Mol was never met, 2026-12-26.)
     ("ask Doni for the Dragon's Lair", "hear the boy the harpies sang to"),
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
@@ -71,6 +71,8 @@ const AFTER: [(&str, &str); 33] = [
     ("take the infernal iron from the smith's cellar", "take the masterwork cellar's key"),
     ("unmask BOOOAL at the kuo-toa's altar and put the false god down", "climb down the cragged rock into the kuo-toa's cove"),
     ("sail on to the duergar's shore", "sail out on the Underdark's dark lake"),
+    // (One visit to the furnace, with the bark and the blade: the bark alone was set into it, and the blade lay in the depths under the village yet, 2026-12-28.)
+    (super::masterwork::FORGED, "take the plain greatsword from the spiders' depths"),
     // (The way up stands two metres from where the way down ends: left at once, the hag 322 m on never seen, 2026-12-27.)
     ("leave the hag's lair for the teahouse", "face Auntie Ethel in her lair"),
     // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
@@ -201,6 +203,8 @@ pub(crate) struct Nearness {
     none_led: Option<(Instant, Pos, Option<&'static str>)>,
     /// whether the walks asked for now are those to steps yet to be chosen (the story's steps go into ground no roaming leads to)
     pub(crate) choosing: bool,
+    /// the walks between the steps, as far as they are known
+    pub(in crate::play::story::walkthrough) legs: legs::Legs,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
@@ -244,8 +248,30 @@ const STRUCK_FROM: f64 = 10.0;
 
 /// Which of the steps (their places in the line's order) may be taken up first: those no step named before them in the line is done near by.
 fn first_of_their_place(places: &[Option<Pos>]) -> Vec<usize> {
-    let near = |a: &Option<Pos>, b: &Option<Pos>| matches!((a, b), (Some(a), Some(b)) if flat_distance(*a, *b) <= ONE_PLACE && (a[1] - b[1]).abs() <= ONE_STOREY);
-    (0..places.len()).filter(|&k| !places[..k].iter().any(|before| near(before, &places[k]))).collect()
+    (0..places.len()).filter(|&k| !places[..k].iter().any(|before| one_place(before, &places[k]))).collect()
+}
+
+/// Whether both are of one place: near each other, and on one storey.
+fn one_place(a: &Option<Pos>, b: &Option<Pos>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if flat_distance(*a, *b) <= ONE_PLACE && (a[1] - b[1]).abs() <= ONE_STOREY)
+}
+
+/// By how much nearer a talk of one place is to be than the one named first there, in metres, to be held first.
+const NEARER_TALK: f64 = 10.0;
+
+/// The `firsts` of their places, each that is a talk (`talks`) changed for the talk of its place nearest to `here` where that is much the nearer: neither waits for the other, or it would not be
+/// free. (The party had traded with Blurg and stood three metres from him, went 54 m to the myconids' sovereign, and came back the same way to have its word with Blurg, 2026-12-28.)
+fn talks_at_hand(firsts: Vec<usize>, places: &[Option<Pos>], talks: &[bool], here: Pos) -> Vec<usize> {
+    let off = |k: usize| places[k].map_or(f64::MAX, |at| flat_distance(here, at));
+    let mut out: Vec<usize> = Vec::new();
+    for k in firsts {
+        let nearer = (0..places.len()).filter(|&j| talks[k] && talks[j] && one_place(&places[k], &places[j]) && off(j) + NEARER_TALK < off(k)).min_by(|&a, &b| off(a).total_cmp(&off(b)));
+        let k = nearer.unwrap_or(k);
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
 }
 
 /// Whether `o` waits for a step it builds on (see [`AFTER`]) that is neither done nor given up.
@@ -305,12 +331,14 @@ fn between(a: (f64, Pos), b: (f64, Pos)) -> f64 {
 /// How much longer a walk is than the line it follows, about.
 const WINDING: f64 = 1.25;
 
-/// The round of `stops` (how long a walk each is from the walker, and where it lies) that is the shortest walk through all of them and on to `then`, about: their places in it. (The nearest first
+/// The round of `stops` (how long a walk each is from the walker, and where it lies) that is the shortest walk through all of them and on to `then`: their places in it, by the walks
+/// between them that are `known`, else about. (The nearest first
 /// each time leaves behind what lies a little farther on the other side, and the way back for it is the longest of all: "try to make the playthrough more efficient less wasted
 /// walking around", the user, 2026-12-24.)
-fn round(stops: &[(f64, Pos)], then: Option<(f64, Pos)>) -> Vec<usize> {
-    let apart: Vec<Vec<f64>> = stops.iter().map(|a| stops.iter().map(|b| between(*a, *b)).collect()).collect();
-    let on: Vec<f64> = stops.iter().map(|a| then.map_or(0.0, |then| between(*a, then))).collect();
+fn round(stops: &[(f64, Pos)], then: Option<(f64, Pos)>, known: &dyn Fn(Pos, Pos) -> Option<f64>) -> Vec<usize> {
+    let walk = |a: (f64, Pos), b: (f64, Pos)| known(a.1, b.1).unwrap_or_else(|| between(a, b));
+    let apart: Vec<Vec<f64>> = stops.iter().map(|a| stops.iter().map(|b| walk(*a, *b)).collect()).collect();
+    let on: Vec<f64> = stops.iter().map(|a| then.map_or(0.0, |then| walk(*a, then))).collect();
     let step = |a: Option<usize>, b: usize| a.map_or(stops[b].0, |a| apart[a][b]);
     let length = |order: &[usize]| order.iter().enumerate().map(|(i, &b)| step(i.checked_sub(1).map(|a| order[a]), b)).sum::<f64>() + order.last().map_or(0.0, |&last| on[last]);
     // (The nearest first, to begin with.)
@@ -374,9 +402,9 @@ const STOPS: usize = 24;
 /// How long a walk it is for `host` from `from` to each of `spots`, where steps yet to be chosen are done (None where no walk leads there).
 fn walks_to(player: &mut Player, host: &str, from: Pos, spots: &[(Pos, f64)]) -> Result<Vec<Option<f64>>, BridgeError> {
     player.story.explore.nearness.choosing = true;
-    let walks = chart::walks_from(player, host, from);
+    let walks = legs::walks(player, host, from, spots);
     player.story.explore.nearness.choosing = false;
-    Ok(walks?.map(|walks| walks.within(spots)).unwrap_or_default())
+    walks
 }
 
 /// The first of the round through all of the `candidates` (their places in the line, and the steps) that wait for no other, and how long a walk it is: the one under way where it
@@ -433,8 +461,15 @@ pub(in crate::play::story::walkthrough) fn nearest(
             free.push(o);
         }
     }
+    let lead = player.story.lead;
+    if lead.quests && player.state.level.as_deref() == Some(LAND) && free.iter().any(|o| !waits_to_pay_more(o.name, lead.level)) {
+        free.retain(|o| !waits_to_pay_more(o.name, lead.level));
+    }
     let places = places(player, &free)?;
-    let placed: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
+    let talks: Vec<bool> = free.iter().map(|o| o.optional && matches!(o.goal, Goal::Talk(_))).collect();
+    let firsts = first_of_their_place(&places);
+    let firsts = here.map_or_else(|| firsts.clone(), |here| talks_at_hand(firsts.clone(), &places, &talks, here));
+    let placed: Vec<(&'static Objective, Pos)> = firsts.into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
     let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
     let spots: Vec<(Pos, f64)> = placed.iter().map(|(o, at)| (*at, reach(o))).chain(onward.map(|at| (at, then.map_or(chart::THERE, reach)))).collect();
     let mut walks = match here {
@@ -488,7 +523,7 @@ pub(in crate::play::story::walkthrough) fn nearest(
     }
     reached.truncate(STOPS);
     let stops: Vec<(f64, Pos)> = reached.iter().map(|(_, walk, at)| (*walk, *at)).collect();
-    let planned = round(&stops, onward);
+    let planned = round(&stops, onward, &|a, b| player.story.explore.nearness.legs.between(a, b));
     if planned.len() > 1 {
         let told: Vec<String> = planned.iter().map(|&k| format!("{} ({:.0} m)", reached[k].0.name, reached[k].1)).collect();
         log_info!(LOG, "the round ahead: {}", told.join(", "));
@@ -553,11 +588,33 @@ const FIGHTS_FIRST: (i64, [&str; 12]) = (
     ],
 );
 
+/// What is owed to the party for a quest seen through, and pays by the party's own level, twice as much from the fifth on (60 points for 120, 100 for 200: the game's `ExperienceRewards`), while a
+/// foe pays the same whenever it falls: none of these is gone to before that level while anything else is left to do. ("it is possible to level 7 by end of act 1", the user, 2026-12-28.)
+const PAY_DOUBLE: (i64, [&str; 7]) = (
+    5,
+    [
+        super::grove::PARENTS_THANKS,
+        // (The Zhentarim's hideout is gone down into once, by either of its ways, with its trader, its artist and Zarys in it.)
+        "go down the hatch in the barn at Waukeen's Rest",
+        "slide the Zhentarim's wardrobe aside",
+        "go down the stairs behind the wardrobe to the Zhentarim's hideout",
+        "report to Zarys in the Zhentarim's hideout",
+        "read the Necromancy of Thay to its last page",
+        super::fights::unfought::TRUE_SOULS,
+    ],
+);
+
+/// Whether the step called `name` is put off by a party of this `level` for what it pays more later on.
+fn waits_to_pay_more(name: &str, level: i64) -> bool {
+    level < PAY_DOUBLE.0 && PAY_DOUBLE.1.contains(&name)
+}
+
 /// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth the seven hundred and fifty points the
 /// party lacked for the sixth level while it went the round of the Underdark's errands. ("so close to level 6 fast earn exp", the user, 2026-12-25.)
 /// (And the gnolls at the Risen Road's edge: a level 3 party 87 points short of the fourth was sent after a dead man's pockets with those four 130 m off, "so close to level 4 faster level up",
 /// the user, 2026-12-26.)
-const WELL_PAID: [(&str, i64); 2] = [(side::forge::CASTS, 5), (after::GNOLLS, 3)];
+/// (And the goblins' camp with its leaders dead, then their temple's last guards: seven hundred points that lay about for the taking, 2026-12-28.)
+const WELL_PAID: [(&str, i64); 4] = [(side::forge::CASTS, 5), (super::fights::unfought::CAMP_LEFT, 4), (super::fights::unfought::TEMPLE_LEFT, 4), (after::GNOLLS, 3)];
 
 /// The best paid fight that can be had now among the steps `free` to be taken up; it has leave for its journey by the map.
 fn well_paid(player: &mut Player, free: &[&'static Objective]) -> Option<&'static Objective> {
@@ -739,6 +796,8 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
             && !o.passage
             && !matches!(o.goal, Goal::Shop(_) | Goal::Prizes)
             && !TAKEN_BY.contains(&o.name)
+            // (No crossing of the lake in passing: Glut was sent home for it with his colony's matters open and the tower undone, 2026-12-28.)
+            && o.name != OVER_THE_LAKE
     };
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
@@ -846,15 +905,29 @@ mod tests {
     #[test]
     fn the_round_is_begun_with_what_would_else_be_come_back_for() {
         let stop = |x: f64| (x.abs() * WINDING, [x, 0.0, 0.0]);
-        assert_eq!(round(&[stop(10.0), stop(-12.0), stop(200.0), stop(230.0)], None), [1, 0, 2, 3], "not the nearest, which is on the way back");
-        assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], None), [0, 2, 1], "the near side first where the far one is the end");
-        assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], Some(stop(300.0))), [1, 0, 2], "but the far one first where the way goes on by the other side");
-        assert!(round(&[], None).is_empty());
+        let by_guess = |stops: &[(f64, Pos)], then| round(stops, then, &|_, _| None);
+        assert_eq!(by_guess(&[stop(10.0), stop(-12.0), stop(200.0), stop(230.0)], None), [1, 0, 2, 3], "not the nearest, which is on the way back");
+        assert_eq!(by_guess(&[stop(10.0), stop(-40.0), stop(30.0)], None), [0, 2, 1], "the near side first where the far one is the end");
+        assert_eq!(by_guess(&[stop(10.0), stop(-40.0), stop(30.0)], Some(stop(300.0))), [1, 0, 2], "but the far one first where the way goes on by the other side");
+        assert!(by_guess(&[], None).is_empty());
         // (The sword under the Elfsong, the clown's head in the sewers, the graveyard and the docks, on to the murderer's house.)
         let city = [(52.0, [-1200.0, 0.0, 40.0]), (957.0, [-120.0, 0.0, 980.0]), (296.0, [80.0, 0.0, 40.0]), (684.0, [-250.0, 0.0, -230.0])];
-        assert_eq!(round(&city, Some((400.0, [-60.0, 0.0, -90.0]))).first(), Some(&0), "what is at hand before a long way out and back");
+        assert_eq!(by_guess(&city, Some((400.0, [-60.0, 0.0, -90.0]))).first(), Some(&0), "what is at hand before a long way out and back");
+        // (Two stops side by side on the map, a gorge between them: the farther one is on the way of the third.)
+        let gorge = |a: Pos, b: Pos| (a[0] + b[0] == 90.0 || a[0] + b[0] == 60.0).then_some(400.0);
+        let stops = [(40.0, [40.0, 0.0, 0.0]), (62.0, [50.0, 0.0, 0.0]), (30.0, [20.0, 0.0, 0.0])];
+        assert_ne!(by_guess(&stops, None), round(&stops, None, &gorge), "by the walks, and not by the line");
         // (A hall behind a door, a kilometre off on the map and forty metres by the walk.)
         assert_eq!(between((20.0, [0.0; 3]), (20.0, [-900.0, 0.0, 400.0])), 40.0);
+    }
+
+    #[test]
+    fn what_pays_twice_as_much_later_waits_for_the_fifth_level() {
+        for name in PAY_DOUBLE.1 {
+            assert!(MAIN_LINE.iter().any(|o| o.name == name && o.level == LAND), "{name}: no step of the land");
+            assert!(waits_to_pay_more(name, 4) && !waits_to_pay_more(name, 5));
+        }
+        assert!(!waits_to_pay_more("recruit Karlach", 1));
     }
 
     #[test]
@@ -886,6 +959,11 @@ mod tests {
         assert_eq!(first_of_their_place(&[place(0.0), place(30.0), place(200.0), None, place(230.0)]), [0, 2, 3], "one of each place, and what has none");
         assert_eq!(first_of_their_place(&[place(0.0), place(50.0), place(100.0)]), [0], "a row of them, each waiting for the one before");
         assert!(first_of_their_place(&[]).is_empty());
+        let colony = [place(54.0), place(3.0), place(300.0)];
+        let here = [0.0, 0.0, 0.0];
+        assert_eq!(talks_at_hand(vec![0, 2], &colony, &[true, true, true], here), [1, 2], "whom the party stands beside is heard first");
+        assert_eq!(talks_at_hand(vec![0, 2], &colony, &[false, true, true], here), [0, 2], "a fight there goes first as it is named");
+        assert_eq!(talks_at_hand(vec![0], &[place(12.0), place(8.0)], &[true, true], here), [0], "a few steps are none");
         assert_eq!(first_of_their_place(&[Some([0.0, 30.0, 0.0]), Some([10.0, 15.5, 0.0]), Some([20.0, 16.0, 0.0])]), [0, 1], "the cellar is not the house above it");
     }
 }

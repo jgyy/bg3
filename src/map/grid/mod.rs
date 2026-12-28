@@ -63,8 +63,6 @@ const SAME_FLOOR: f32 = 0.3;
 pub const STEP: f32 = 0.75;
 /// How high above the ground it starts from or lands on a jump rises at most.
 const JUMP_RISE: f64 = 2.5;
-/// How near a deadly space a spot is by it, in metres (there only the map's way is walked).
-const PERIL: f64 = 12.0;
 /// How wide a berth a jump's line gives a deadly space, in metres.
 const JUMP_BERTH: f64 = 1.0;
 /// The most cells a patch may have (the game's are 128 by 128 at most).
@@ -355,11 +353,12 @@ impl Grid {
     /// no void to jump across either), and marks the places right beside it as edges.
     pub fn doom(&mut self, zones: Vec<Zone>) {
         let bounds: Vec<[f64; 4]> = zones.iter().map(Zone::bounds).collect();
+        let by: Vec<f64> = zones.iter().map(|zone| zone.berth).collect();
         // (Ground the game's walking shuns matters by a deadly space only: there a walk led round it may kill.)
         let mut shunned: Field<bool> = Field::default();
         for ((east, north), _) in std::mem::take(&mut self.shunned).iter().filter(|(_, shuns)| *shuns) {
             let (x, z) = ((f64::from(east) + 0.5) * CELL, (f64::from(north) + 0.5) * CELL);
-            if bounds.iter().any(|b| x >= b[0] - PERIL && x <= b[1] + PERIL && z >= b[2] - PERIL && z <= b[3] + PERIL) {
+            if bounds.iter().zip(&by).any(|(b, by)| x >= b[0] - by && x <= b[1] + by && z >= b[2] - by && z <= b[3] + by) {
                 *shunned.at(east, north) = true;
             }
         }
@@ -396,11 +395,11 @@ impl Grid {
         self.edges.get(east, north)
     }
 
-    /// Whether a spot lies by a deadly space: within a dozen metres of its outline's bounds and of its heights.
+    /// Whether a spot lies by a deadly space: within its berth of its outline's bounds and of its heights (there only the map's way is walked).
     pub fn perilous(&self, at: Pos) -> bool {
         self.zones.iter().any(|zone| {
-            let b = zone.bounds();
-            at[0] >= b[0] - PERIL && at[0] <= b[1] + PERIL && at[2] >= b[2] - PERIL && at[2] <= b[3] + PERIL && at[1] >= zone.low - PERIL && at[1] <= zone.high + PERIL
+            let (b, by) = (zone.bounds(), zone.berth);
+            at[0] >= b[0] - by && at[0] <= b[1] + by && at[2] >= b[2] - by && at[2] <= b[3] + by && at[1] >= zone.low - by && at[1] <= zone.high + by
         })
     }
 

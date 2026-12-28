@@ -31,6 +31,14 @@ pub(super) fn out_of_sight(player: &Player, who: &str, obj: &str) -> Result<bool
     Ok(player.bridge.is("IsCharacter", obj)? && !player.bridge.is("IsDead", obj)? && !player.bridge.sees(who, obj)?)
 }
 
+/// Whether what the objective `o` strikes at shoots at the party just now: nothing is done by the way, nor rested for, till it is silent. (Under the Arcane Tower's turret the party went off to a
+/// chest, a mound and a lock, twenty-five shots hitting it meanwhile, and then to its beds, 2026-12-28.)
+pub(super) fn under_fire(player: &Player, o: &Objective) -> bool {
+    matches!(o.goal, super::walkthrough::Goal::Attack(what) if player.state.hurt.iter().any(|(at, by)| at.elapsed() < SHOOTS_ON && same(by, what)))
+}
+/// How long after its last shot a thing is taken to be shooting still.
+const SHOOTS_ON: Duration = Duration::from_secs(8);
+
 /// How long a side matter whose foe lies dead, and is not done by that, is pursued: the body is searched, and that is all there is to do.
 const DEAD_FOE_OPTIONAL: Duration = Duration::from_secs(60);
 /// The same for an objective of the main line (a longer stay: a body the story wakes takes a few tries).
@@ -142,6 +150,12 @@ pub(crate) struct Shot {
 }
 
 impl Shot {
+    /// A save was loaded: no cast, blow or walk from before it is under way any more, only what does nothing to what is known still. (A ray of Gale's from before the load was waited for after it,
+    /// told to have left the barrel whole, and the party climbed the burning inn for another try at it, Benryn under his beam in the fire that began with that, 2026-12-28.)
+    pub(super) fn loaded(&mut self) {
+        *self = Shot { idle: std::mem::take(&mut self.idle), ..Shot::default() };
+    }
+
     /// Whether `spell` did nothing to `obj` cast after cast, and is not cast at it again.
     pub(super) fn useless(&self, spell: &str, obj: &str) -> bool {
         self.idle.iter().any(|(s, o, times)| s == spell && o == obj && *times >= 2 * IN_VAIN)
@@ -182,6 +196,9 @@ pub(super) fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, Bridg
 /// at it from the highest slot it has left that may break through (written down as in a fight: the story's calls
 /// charge nothing), one cast after another until it falls. With the slots gone the party rests and takes it up again.
 pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -> Result<Step, BridgeError> {
+    if player.bridge.is("IsCharacter", obj)? {
+        return blows::silence(player, o, who, obj);
+    }
     // (What the weapons in hand do not break, an explosive the party carries does, before any slot is spent on it.)
     if least > BLOW {
         if let Some(step) = blast(player, o, who, obj)? {
@@ -635,6 +652,10 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
     let hidden = !player.bridge.sees(caster, obj)?;
     if hidden && player.story.shot.unseen.as_deref() == Some(obj) {
         log_debug!(LOG, "{}: {obj} is out of {caster}'s sight: nothing is cast at it from there", o.name);
+        return Ok(None);
+    }
+    if !player.bridge.is("IsCharacter", obj)? && blows::endangers(player, caster, obj)? {
+        log_info!(LOG, "{}: somebody stands in the way of {caster}'s {spell} at {obj}: it is not cast", o.name);
         return Ok(None);
     }
     player.story.shot.unseen = hidden.then(|| obj.to_string());

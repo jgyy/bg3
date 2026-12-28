@@ -18,7 +18,7 @@ use super::super::{areas, closed_off, within, CLEAR, LOG};
 use super::mounds::MOUNDS;
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
-use crate::play::story::{chart, travel};
+use crate::play::story::{chart, loot, travel};
 use crate::play::{Player, Step};
 use crate::{log_debug, log_info};
 
@@ -343,6 +343,7 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         let lies = player.bridge.position(&under)?.unwrap_or(at);
         log_info!(LOG, "{name}: dug up at {id}: {under}{}", if locked { ", locked" } else { "" });
         player.story.loot.unearthed(&under, lies, locked);
+        loot::about::go_after(player, who, loot::about::Had::Cache, &under, lies)?;
         leave(player, id);
         return Ok(Some(Step::Acted(format!("{name}: dug something up"))));
     }

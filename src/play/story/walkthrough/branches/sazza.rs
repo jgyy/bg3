@@ -20,9 +20,11 @@ const CAGE: &str = "S_DEN_GoblinCageDoor_208e7554-1199-4737-b107-b3c1ccddd588";
 /// The tiefling Arka put her crossbow down.
 const ARKA_YIELDED: Done = Done::Flag("DEN_CapturedGoblin_State_PlayerRescuedGoblin_2030e459-3a80-1172-8bbd-1d90395deace");
 /// What went wrong before the cage: Arka turned on the party, or shot.
-const ARKA_LOST: &[&str] = &["DEN_CapturedGoblin_Event_GuardCombat_e19c82e5-5463-fe2a-5511-fb5d08a93899", "DEN_CapturedGoblin_Event_GoblinShot_1ccc6b3f-7255-de5f-75ee-296962b85e5c"];
+const ARKA_LOST: &[&str] = &["DEN_CapturedGoblin_Event_GuardCombat_e19c82e5-5463-fe2a-5511-fb5d08a93899", SHOT];
+/// Arka shot her in her cage.
+pub(in crate::play::story::walkthrough) const SHOT: &str = "DEN_CapturedGoblin_Event_GoblinShot_1ccc6b3f-7255-de5f-75ee-296962b85e5c";
 /// The cage is open.
-const RELEASED: Done = Done::Flag("DEN_CapturedGoblin_State_Released_63535870-e8f0-6b53-4194-0ca66bc2416e");
+pub(in crate::play::story::walkthrough) const RELEASED: Done = Done::Flag("DEN_CapturedGoblin_State_Released_63535870-e8f0-6b53-4194-0ca66bc2416e");
 /// She follows the party. (Set on whom she follows.)
 const FOLLOWS: Done = Done::On("DEN_CapturedGoblin_Follow_8df7d87d-1b18-7be5-1003-f4ce70ff1f25", HOST);
 /// She is out of the grove.
@@ -37,7 +39,7 @@ const FOREST_DOOR_IN: &str = "S_DEN_TunnelFrontIn_d03fc0d8-2f7f-4b5e-9e5c-674358
 /// How wide the passage lies about its far door, in metres.
 const PASSAGE_WIDE: f64 = 110.0;
 /// The party is in the passage.
-const IN_PASSAGE: Done = Done::Near(FOREST_DOOR_IN, PASSAGE_WIDE);
+pub(in crate::play::story::walkthrough) const IN_PASSAGE: Done = Done::Near(FOREST_DOOR_IN, PASSAGE_WIDE);
 
 /// Where she waits for the party before her tribe's camp, about (-60, 364).
 const HER_WAIT: &str = "S_GOB_Checkpoint_CapturedGoblinWaitingArea_fe91aad2-1ddc-4a1a-8864-5892fa2c3e71";

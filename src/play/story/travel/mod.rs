@@ -34,7 +34,7 @@ mod flood;
 mod group;
 pub(crate) use group::{before_the_gap, clear_the_landing, comes_no_more, holds_for_others, make_room, others_about, to_follow, waits_for_others, Across};
 use group::{comes, left_behind};
-pub(in crate::play::story) use group::{gather, goes_alone, gone_ahead, linked, look_again, muster, mustered_in_vain};
+pub(in crate::play::story) use group::{gather, goes_alone, gone_ahead, hurried, linked, look_again, muster, mustered_in_vain};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing};
 pub(crate) mod ladder;
 mod leaps;
@@ -244,7 +244,7 @@ const FAR_END: f64 = 15.0;
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
     /// each time the host set out back for a companion that did not come, and where that one stood
-    gone_back: Vec<(String, Pos, Instant)>,
+    gone_back: Vec<group::Fetched>,
     /// who comes over to the host by a way of its own: since when, when last told on, and whether it had one then
     coming: Option<(String, Instant, Instant, bool)>,
     /// how near the end of its walk the host has come

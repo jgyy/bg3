@@ -381,9 +381,9 @@ impl Story {
         self.reach_asked = None;
         // (Nor is an answer given before the load one already given, a talk one had, or a stand before it one still going on.)
         (self.menu, self.stood, self.talks) = (None, None, ("", 0));
+        self.shot.loaded();
         self.furthest.clear();
-        self.fought_next = None;
-        self.matched = None;
+        (self.fought_next, self.matched) = (None, None);
         self.explore.loaded();
     }
 
@@ -469,6 +469,7 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Throw(_, t, _)
         | Goal::Pocket(t, _)
         | Goal::Empty(t)
+        | Goal::Aside(t)
         | Goal::Camp(t) => Some(t),
         Goal::Play(games) => games.first().and_then(|g| g.moves.first()).map(|m| m.piece),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
@@ -478,9 +479,8 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
     }
 }
 
-/// Asks the game in one go what seeing to the party is about to ask one thing at a time (who is in the party, how
-/// each member is, where, what its casters have left): the host is walking meanwhile, and should not have to stand
-/// while the bot asks.
+/// Asks the game in one go what seeing to the party is about to ask one thing at a time (who is in the party, how each member is, where, what its casters have left): the host is walking
+/// meanwhile, and should not have to stand while the bot asks.
 fn ask_ahead(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     use serde_json::{json, Value};
     let companions = player.story.companions();
@@ -680,7 +680,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     // (No moment to lose: the order itself, and nothing of what is seen to in between but how its walk goes: a walk over and not looked at was "under way" for three minutes before Haarlep, 2026-12-28.)
     if o.hurried && !player.state.in_combat() && !player.state.in_dialog() && player.story.last_order.is_none_or(|t| t.elapsed() >= HURRIED) {
-        return travel::walking(player, &host).and_then(|_| order(player, &host, o));
+        return travel::hurried(player, &host, o)?.map_or_else(|| order(player, &host, o), Ok);
     }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     travel::goes_alone(player, &host, o, target(&o.goal))?;
@@ -931,7 +931,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(step);
     }
     let after_upkeep = began.elapsed();
-    if !player.state.in_combat() && !player.state.in_dialog() && !player.travel.solo {
+    if !player.state.in_combat() && !player.state.in_dialog() && !player.travel.solo && !strikes::under_fire(player, o) {
         // (A use the story answers to once is seen out first: a walk to a sack called the host off the button, 2026-12-21.)
         if let Some(step) = strikes::once_over(player, o) {
             return Ok(step);

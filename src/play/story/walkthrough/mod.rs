@@ -51,6 +51,8 @@ pub enum Goal {
     Pocket(&'static str, &'static str),
     /// open a container and take all it holds, whoever goes for it alone and unseen or not (see [`super::loot::empty_out`])
     Empty(&'static str),
+    /// drag a thing a step aside, off what lies under it (see [`super::gear::drag_aside`]); done with then
+    Aside(&'static str),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
     Hunt,
     /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
@@ -538,7 +540,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 124] = [
+const PARTS: [&[Objective]; 125] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -560,6 +562,7 @@ const PARTS: [&[Objective]; 124] = [
     act1::after::B2,
     act1::side::forge::LINE,
     act1::side::forge::WORKED,
+    act1::fights::unfought::LINE,
     act1::side::hidden::deep::LINE,
     act1::side::underdark::HEAD,
     act1::after::C1,
@@ -855,6 +858,7 @@ mod tests {
                 | Goal::Throw(_, t, _)
                 | Goal::Pocket(t, _)
                 | Goal::Empty(t)
+                | Goal::Aside(t)
                 | Goal::Camp(t) => t,
                 Goal::UseEach(items) | Goal::Shock(&Struck { things: items, .. }) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);

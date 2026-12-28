@@ -4,4 +4,5 @@
 //! one the game binds to.
 
 pub mod elf;
+pub mod purse;
 pub mod sdl;

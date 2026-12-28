@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::{HURT, LOG};
 use crate::bridge::BridgeError;
+use crate::play::combat::budget::{payable, Cost};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -284,6 +285,9 @@ impl AtNone {
 pub(crate) const REVIVIFY_SCROLL: &str = "LOOT_SCROLL_Revivify_c1c3e4fb-d68c-4e10-afdc-d4550238d50e";
 /// The spell the scroll holds.
 const REVIVIFY: &str = "Teleportation_Revivify_Scroll";
+/// The spell of whoever raises the dead by its own class (a cleric from the fifth level on), for a slot of the third level. (Shadowheart knew it in five runs, and only bought scrolls were read,
+/// till 2026-12-28.)
+pub(crate) const RAISES_DEAD: &str = "Teleportation_Revivify";
 /// How near the dead the reader of the scroll walks, and from how far it reads at most where no walk leads nearer.
 const REVIVE_REACH: (f64, f64) = (3.0, 8.0);
 /// How long a reading of the scroll is given to raise the dead before it is read again.
@@ -300,6 +304,22 @@ pub(super) struct Reviving {
     dead: String,
     /// since when
     since: Instant,
+    /// what it cost, where it is a spell of the reader's own and no scroll
+    paid: Option<Cost>,
+}
+
+/// The one of `living` who can raise the dead by a spell of its own now, and what that costs.
+fn raiser(player: &Player, living: &[String]) -> Result<Option<(String, Cost)>, BridgeError> {
+    let cost = player.combat.costs.of(RAISES_DEAD);
+    for member in living {
+        if !player.bridge.has_spell(member, RAISES_DEAD)? || player.bridge.silenced(member)? {
+            continue;
+        }
+        if let Some(paid) = payable(player, member, RAISES_DEAD, &cost, 0.0)? {
+            return Ok(Some((member.clone(), paid)));
+        }
+    }
+    Ok(None)
 }
 
 /// The party's dead (the host among them) and its living, each by name.
@@ -378,7 +398,8 @@ pub(crate) fn unraisable(player: &Player, host: &str) -> Result<bool, BridgeErro
         }
     }
     let packs: Vec<String> = dead.iter().chain(&living).cloned().collect();
-    let scrolls = revivify_scrolls(player, &packs)?;
+    // (A cleric's own spell raises one as a scroll does.)
+    let scrolls = revivify_scrolls(player, &packs)? + i64::from(raiser(player, &living)?.is_some());
     let gold = crate::play::story::loot::gold(player, living.first().map_or(host, String::as_str))?;
     let lost = beyond_raising(dead.len() as i64, host_dead, living.len(), scrolls, gold);
     if lost {
@@ -393,14 +414,21 @@ pub(crate) fn unraisable(player: &Player, host: &str) -> Result<bool, BridgeErro
 pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if let Some(r) = player.story.upkeep.reviving.clone() {
         if !player.bridge.is("IsDead", &r.dead)? {
-            log_info!(LOG, "{} stands again: {}'s scroll of revivify is spent", r.dead, r.reader);
-            player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(r.reader), json!(1)])?;
+            if r.paid.is_some() {
+                log_info!(LOG, "{} stands again by {}'s spell", r.dead, r.reader);
+            } else {
+                log_info!(LOG, "{} stands again: {}'s scroll of revivify is spent", r.dead, r.reader);
+                player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(r.reader), json!(1)])?;
+            }
             player.story.upkeep.reviving = None;
             player.story.upkeep.revive_tries = 0;
             return Ok(Some(Step::Acted("raised a fallen party member".into())));
         }
         if r.since.elapsed() < REVIVE_TIME {
             return Ok(Some(Step::Waited("a scroll of revivify is being read".into())));
+        }
+        if let Some(paid) = &r.paid {
+            player.combat.ledger.refund(&r.reader, paid, RAISES_DEAD);
         }
         player.story.upkeep.reviving = None;
     }
@@ -431,6 +459,9 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
             break;
         }
     }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let by_spell = if reader.is_none() { raiser(player, &living)? } else { None };
+    let (reader, paid) = by_spell.map_or((reader, None), |(who, paid)| (Some(who), Some(paid)));
     let Some(reader) = reader else {
         // (The scrolls may all lie with the fallen: one of the living walks up to the body and takes one, as a player
         // loots it.)
@@ -453,10 +484,17 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         note_body(&mut player.story.upkeep.body, fallen, far);
         return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
     }
-    log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
     player.story.upkeep.revive_tries += 1;
-    player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
-    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now() });
+    if let Some(paid) = &paid {
+        log_info!(LOG, "{reader} raises {fallen} with a spell of its own");
+        let order = player.combat.costs.ordered(RAISES_DEAD, paid.slot);
+        player.bridge.use_spell(&reader, &order, fallen)?;
+        player.combat.ledger.charge(&reader, paid, RAISES_DEAD);
+    } else {
+        log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
+        player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
+    }
+    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now(), paid });
     Ok(Some(Step::Acted("read a scroll of revivify".into())))
 }
 

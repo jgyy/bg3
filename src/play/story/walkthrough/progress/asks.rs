@@ -26,7 +26,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
             asks(player, host, b, out);
         }
         Done::Flag(flag) | Done::Unset(flag) => {
-            let known = player.state.flags.contains(flag) || player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS);
+            let known = player.state.flags.contains(flag) || player.state.flags.unset_within(flag, UNSET_HOLDS);
             if !known {
                 out.extend([NULL_GUID, host].map(|owner| ("GetFlag", vec![json!(flag), json!(owner), Value::Null])));
             }

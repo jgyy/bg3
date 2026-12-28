@@ -95,6 +95,8 @@ const TONGUE_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// What the bot remembers of who wants to talk.
 #[derive(Debug, Clone, Default)]
 pub struct Talkers {
+    /// the objective whose talk others of the party spoke over, and how often in a row
+    pub(crate) spoken_over: (&'static str, u32),
     /// when the map was last looked at
     looked: Option<Instant>,
     /// when the party itself was last looked at for the "!"
@@ -723,6 +725,10 @@ fn worthy(around: &[String], answers: &[Value]) -> Vec<(String, Pos)> {
         let dialog = args(k + 2).and_then(|a| a.get(1)).and_then(Value::as_str).is_some_and(|d| !d.is_empty() && !guid(d).trim_matches(['0', '-']).is_empty());
         let summoned = int(k + 3, 1) == Some(1);
         let on_stage = int(k + 4, 1) != Some(0);
+        // (A turret has a name in the story, and nothing to say: spoken to, it shot the party, 2026-12-28.)
+        if who.contains("Turret") {
+            continue;
+        }
         if who.starts_with("S_") || (on_stage && !summoned && (beast || dialog)) {
             out.push((who.clone(), at));
         }

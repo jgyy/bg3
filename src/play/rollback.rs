@@ -25,6 +25,9 @@ use crate::{log_info, log_warning};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.rollback");
 
+/// How soon after a save was loaded for the party's dead the dead found out of reach again show that save to hold them dead too.
+pub(super) const DEAD_AGAIN: Duration = Duration::from_secs(240);
+
 /// The story's flag of the Emperor's tadpole eaten (by the host, on the astral shore or out of the pack): nobody else has it then.
 const GIFT_EATEN: &str = "GLO_Tadpole_Event_AstralTouchedTadpoleEaten_249a47a8-7c31-8360-7d93-197a3c6b4057";
 /// The level of Rivington, where the companions are given the Emperor's gift.
@@ -453,7 +456,7 @@ impl Player {
     /// to get to it; the further back the next load goes the more saves in a row proved so. The user's wish, 2026-12-18: "edit the bot code to
     /// skip bad saves otherwise there is no good way to resolve situations".
     pub(super) fn doom_loaded(&mut self) {
-        let fresh = self.loaded_at.is_some_and(|t| t.elapsed() < super::DEAD_AGAIN);
+        let fresh = self.loaded_at.is_some_and(|t| t.elapsed() < DEAD_AGAIN);
         let Some(((quick, number), laid)) = fresh.then(|| self.aside.condemn()).flatten() else {
             // (A save not told, or loaded long ago: the one before the newest, as it was.)
             self.bad_saves += 1;
@@ -517,7 +520,7 @@ impl Player {
     /// A death, or a fall nobody gets up from, out of a fight is taken back: the save before it is loaded (one further back where the
     /// save loaded a moment ago had the party fall at once, and that one is laid aside for good).
     fn take_back(&mut self) -> Step {
-        if self.loaded_at.is_some_and(|t| t.elapsed() < super::DEAD_AGAIN) {
+        if self.loaded_at.is_some_and(|t| t.elapsed() < DEAD_AGAIN) {
             self.doom_loaded();
         } else {
             self.bad_saves = 0;
@@ -813,7 +816,7 @@ impl Player {
         if undo.is_empty() {
             return Ok(None);
         }
-        let mut wrong = undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
+        let mut wrong = undo.iter().copied().find(|flag| self.state.flags.contains(flag));
         if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
             // (Set before the bot looked, or before the save was made: asked about now and then.)
             self.undo_asked = Some(Instant::now());

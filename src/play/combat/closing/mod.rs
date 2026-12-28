@@ -21,7 +21,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::travel::harm::{heard, spheres};
-use crate::play::story::upkeep::REVIVIFY_SCROLL;
+use crate::play::story::upkeep::{RAISES_DEAD, REVIVIFY_SCROLL};
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
@@ -693,6 +693,7 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
         return Ok(None);
     }
     let carries = player.bridge.item_in_inventory(REVIVIFY_SCROLL, who)?.is_some();
+    let knows = if carries { None } else { can_cast(player, who, t, RAISES_DEAD, 0.0)? };
     // (The dead first: the living of the party are all [`story::party`] names. And those fighting beside the party are kept alive as its
     // own are, raised when they fall and healed at death's door: the user's wish, 2026-12-17, that as many allies as can be live
     // through every battle.)
@@ -711,9 +712,14 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
             continue;
         }
         if player.bridge.is("IsDead", &ally)? {
-            let (true, Some(at), Some(d)) = (carries && !t.silenced, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
+            let (true, Some(at), Some(d)) = ((carries || knows.is_some()) && !t.silenced, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
             if d <= REVIVE_REACH {
                 player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
+                if let Some(cost) = &knows {
+                    log_info!(LOG, "{who} raises {ally} with a spell of its own");
+                    cast(player, who, t, RAISES_DEAD, cost, &ally)?;
+                    return Ok(Some(Step::Acted(format!("raised {ally}"))));
+                }
                 log_info!(LOG, "{who} reads a scroll of revivify over {ally}");
                 t.actions -= 1;
                 player.bridge.use_spell(who, REVIVIFY, &ally)?;

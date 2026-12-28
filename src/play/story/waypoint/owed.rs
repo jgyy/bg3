@@ -41,6 +41,12 @@ const LEFT_NEAR: f64 = 500.0;
 /// How far from where a side matter was put off the party must have come for it to be weighed afresh, in metres.
 const COME_AWAY: f64 = 200.0;
 
+/// How near a target lies, along the ground and in height, for a journey by the map to it to be doubted in the moments after a talk or a use, in metres. (The mirror before the necromancer's lab
+/// swung open a third of a second after the notes in the room behind it had been put off as a journey away: the party climbed out of the cellar, and walked 300 m back, 2026-12-28.)
+const BESIDE: (f64, f64) = (50.0, 8.0);
+/// How soon after a talk or a use what it opens may open still.
+const OPENS_IN: Duration = Duration::from_secs(5);
+
 /// The side matters owed a journey by the map, and the waypoint last left.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Owed {
@@ -139,6 +145,7 @@ pub(super) fn waits(player: &Player, o: &Objective) -> bool {
 
 /// Has what was put off elsewhere weighed afresh, now that `host` stands where it stands (see [`Owed::come_to`]).
 pub(crate) fn come_to(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    crate::play::story::chart::passages::came_open(player);
     if !player.story.waypoints.owed.marks.is_empty() {
         if let Some(here) = player.bridge.position(host)? {
             player.story.waypoints.owed.come_to(here);
@@ -150,6 +157,13 @@ pub(crate) fn come_to(player: &mut Player, host: &str) -> Result<(), BridgeError
 /// Puts `o` off, whose target `bound` is come to from the waypoint `place`: the step.
 pub(super) fn put_off(player: &mut Player, host: &str, o: &Objective, bound: &str, place: &str) -> Result<Step, BridgeError> {
     let here = player.bridge.position(host)?.unwrap_or_default();
+    let beside = player.bridge.position(bound)?.is_some_and(|at| flat_distance(at, here) < BESIDE.0 && (at[1] - here[1]).abs() < BESIDE.1);
+    let just_now = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < OPENS_IN);
+    if beside && (just_now(player.story.dialog_seen) || just_now(player.story.used_at)) {
+        player.story.reach_asked = None;
+        crate::play::story::chart::passages::gaps_for_one_cut_off(player);
+        return Ok(Step::Waited(format!("{}: right here, and no way there yet: what was just done may open one", o.name)));
+    }
     if player.story.waypoints.owed.mark(o.name, place, here) {
         log_info!(LOG, "{}: {bound} is a journey away (by {place}): owed, what lies near goes first", o.name);
     }
