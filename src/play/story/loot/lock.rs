@@ -658,9 +658,8 @@ fn surest(hands: &[(String, i64)], who: &str) -> String {
     hands.iter().max_by_key(|(_, skill)| *skill).filter(|(_, skill)| *skill >= own + SURER).map_or_else(|| who.to_string(), |(m, _)| m.clone())
 }
 
-/// Who picks the lock of `what`, `who` (the host) having come to it: whoever of the party about it has the surest hand, given a set of
-/// thieves' tools where they hold none. (It was the host alone, with 1 to a roll where Astarion has 17: six tries at a lock, five
-/// seconds each, and the Foundry's front door lost to it all the same, 2026-12-17.)
+/// Who picks the lock of `what`, `who` (the host) having come to it: whoever of the party about it has the surest hand, given a set of thieves' tools where they hold none. (It was the host
+/// alone, with 1 to a roll where Astarion has 17: six tries at a lock, five seconds each, and the Foundry's front door lost to it all the same, 2026-12-17.)
 fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeError> {
     if let Some(by) = player.story.loot.locks.picker(what) {
         return Ok(by);
@@ -687,9 +686,8 @@ fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeErro
     Ok(by)
 }
 
-/// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host), or whoever
-/// with it has a much surer hand ([`hand`]), rolls Sleight of Hand against it, and the lock is open on a success, tried
-/// again a moment later on a failure.
+/// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host), or whoever with it has a much surer hand ([`hand`]), rolls Sleight of
+/// Hand against it, and the lock is open on a success, tried again a moment later on a failure.
 pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
     let locked = player.bridge.is("IsLocked", what)?;
     // (Its key opens it, and one that lies near is fetched for a hard one: see `keys`.)
@@ -711,9 +709,8 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
     Ok(picked)
 }
 
-/// Notes that whoever was called to a lock or a trap (`hand`: what to, who, since when) is waited for at `now`, and calls them anew where nobody
-/// waited a moment ago (`awaited`: the last look): what came in between, a talk or a roll, was no time to come in. (Called just before a talk of
-/// forty seconds, Astarion was done without the moment it was over, and Wyll failed at the apothecary's hatch four times, 2026-12-22.)
+/// Notes that whoever was called to a lock or a trap (`hand`: what to, who, since when) is waited for at `now`, and calls them anew where nobody waited a moment ago (`awaited`: the last look):
+/// what came in between, a talk or a roll, was no time to come in. (Called just before a talk of forty seconds, Astarion was done without, and Wyll failed four times, 2026-12-22.)
 pub(super) fn waited_for(hand: &mut Option<(String, String, Instant)>, awaited: &mut Option<Instant>, now: Instant) {
     if awaited.replace(now).is_none_or(|last| now.saturating_duration_since(last) > BETWEEN_LOOKS) {
         if let Some((.., since)) = hand {
@@ -775,6 +772,9 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
             }
             // (The game's own picking breaks the tools on a failure, and one asked for by the story leaves them whole.)
             Some(false) => {
+                if player.story.loot.locks.tries.get(what).is_some_and(|t| t.n == 1) {
+                    player.story.loot.locks.hand = None; // (A sure one done without, a climb away, is called once more: six sets broke on the toll house's chest at +2, 2026-12-29.)
+                }
                 spend(player, who, KIT)?;
                 log_info!(LOG, "{who} failed to pick the lock of {what}: a set of thieves' tools broke on it");
             }

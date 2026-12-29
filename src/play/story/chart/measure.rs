@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{end, kept_off, leap, ready, shut_bars, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, LEAST_ORDER, SAME_FLOOR};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
-use crate::map::route::{route_for, Avoid, Costs, Kept, Leg, Link, Route};
+use crate::map::route::{route_for, Avoid, Costs, Kept, Leg, Link, Route, KEEP_OFF};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
@@ -168,9 +168,42 @@ pub fn way_there(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<O
     Ok(way(player, who, from, to)?.map(|way| (way.short, length(from, &way.legs))))
 }
 
+/// [`way_there`], of the walk only what is walked: not how far off its doors, hatches and ladders set one down.
+pub(crate) fn walk_there(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<(f64, f64)>, BridgeError> {
+    Ok(way(player, who, from, to)?.map(|way| (way.short, on_the_ground(from, &way.legs))))
+}
+
 /// How long a walk the map's way from `from` to `to` is, for `who`, in metres; None when no way gets there.
 pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| length(from, &way.legs)))
+}
+
+/// How far short of `target`, at `to`, the way ends that a step of the story's is walked by, with the jumps that walk counts on and past the traps it disarms, and how many metres of it
+/// are walked (the sun door behind the statues of Lathander sets one down 190 m on); None without a map.
+pub(crate) fn as_walked(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str) -> Result<Option<(f64, f64)>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let jumps = super::jumps::planned(player, who, target)?;
+    let off = kept_off(player, &map.grid);
+    let Some(found) = way_to(player, who, &map, from, to, &off, &[], jumps)? else { return Ok(None) };
+    let found = past_traps(player, who, &map, (from, to), "how far it is on foot", found, &[], jumps)?;
+    Ok(Some((found.short, on_the_ground(from, &found.legs))))
+}
+
+/// Whether `who` comes from `from` to `to` by the map's way, past the traps and what harms where nothing keeps off them: what parts two of the party for good, and what only slows one.
+pub(crate) fn gets_there(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if walk_length(player, who, from, to)?.is_some() {
+        return Ok(true);
+    }
+    let Some(map) = ready(player, who)? else { return Ok(false) };
+    let jumps = super::jumps::in_company(player, who)?;
+    let slows: Vec<Kept> = trap_spots(player).into_iter().chain(harmed_spots(player)).collect();
+    let off: Vec<Kept> = kept_off(player, &map.grid).into_iter().filter(|spot| !slows.contains(spot)).collect();
+    Ok(way_to(player, who, &map, from, to, &off, &[], jumps)?.is_some_and(|way| way.short <= THERE))
+}
+
+/// The spots kept off about where the party was harmed of late, as the ways have them.
+fn harmed_spots(player: &Player) -> Vec<Kept> {
+    player.story.harmed.iter().filter(|(_, at)| at.elapsed() < HARMED_AGE).flat_map(|(spot, _)| wide(*spot)).map(|spot| (spot, KEEP_OFF)).collect()
 }
 
 /// How far `who` walks and jumps itself on the map's way from `from` to `to`, in metres, where its doors, hatches and ladders set it down not
@@ -191,18 +224,24 @@ pub fn walks_to(player: &mut Player, who: &str, from: Pos, spots: &[Pos]) -> Res
     Ok(walks_from(player, who, from)?.map(|walks| walks.to(spots)))
 }
 
-/// Whether the way being walked, from where `from` stands on it, passes within `near` metres of `at` on its floor: what
-/// is on the way costs next to nothing to stop at.
-pub fn passes_by(player: &Player, from: Pos, at: Pos, near: f64) -> bool {
-    let Some(way) = &player.travel.chart.way else { return false };
-    let ahead: Vec<Pos> = way
+/// The spots of the way being walked that are still ahead of `from`; None where none is under way.
+pub(crate) fn ahead(player: &Player, from: Pos) -> Option<Vec<Pos>> {
+    let way = player.travel.chart.way.as_ref()?;
+    let spots: Vec<Pos> = way
         .legs
         .iter()
         .map(|leg| match leg {
             Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
         })
         .collect();
-    passes(&ahead, from, at, near)
+    let here = (0..spots.len()).min_by(|&a, &b| flat_distance(spots[a], from).total_cmp(&flat_distance(spots[b], from)))?;
+    Some(spots[here..].to_vec())
+}
+
+/// Whether the way being walked, from where `from` stands on it, passes within `near` metres of `at` on its floor: what
+/// is on the way costs next to nothing to stop at.
+pub fn passes_by(player: &Player, from: Pos, at: Pos, near: f64) -> bool {
+    ahead(player, from).is_some_and(|ahead| passes(&ahead, from, at, near))
 }
 
 /// [`passes_by`] over a way's spots: only those after the one nearest `from` are still to be walked.
@@ -421,6 +460,9 @@ fn worth_the_traps(kept: f64, past: f64) -> bool {
     kept > DARK_SHORT && past + TRAP_GAIN <= kept
 }
 
+/// How long a way that keeps off the traps one led after the host is led before the one past them is looked for, and how much longer it is than that one to be left for it, in metres.
+const LED_ROUND: f64 = 40.0;
+
 /// How much longer, in metres, a way that keeps out of the light may be than the plain one: being seen costs whoever is led past watchers a walk of half a minute.
 pub(super) const DARK_ROUND: f64 = 30.0;
 
@@ -436,8 +478,13 @@ pub(super) fn worth_the_light(from: Pos, dark: &Route, lit: &Route) -> bool {
 /// stood at the end of a trial, shut in by the plate at its door, until the game was restarted and again.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn past_traps(player: &mut Player, who: &str, map: &Arc<LevelMap>, (from, to): (Pos, Pos), name: &str, found: Route, danger: &[Pos], reach: f64) -> Result<Route, BridgeError> {
-    let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
-    if found.short <= DARK_SHORT {
+    // (One led after the host goes past them whatever the step is: the host is over there already. Behind a gas pit of the hag's lair no kit had disarmed, on a side matter, Lae'zel and Astarion
+    // were led to its edge and back, held for walled off, and the host met Ethel alone: "characters not following each other fix it", the user, 2026-12-29.)
+    let led = player.story.host().is_some_and(|host| !same(host, who));
+    let line = led || player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
+    // (Nor is one led far round them: 26 steps from the host, three spore vents between, Lae'zel was sent off on 486 m by the beach, and the party then by the map to have her back, 2026-12-29.)
+    let round = led && length(from, &found.legs) > LED_ROUND;
+    if found.short <= DARK_SHORT && !round {
         return Ok(found);
     }
     // (A way cut by a trap ends beside it: no trap by where this one ends, and the cut is something else's.)
@@ -453,13 +500,16 @@ pub(super) fn past_traps(player: &mut Player, who: &str, map: &Arc<LevelMap>, (f
         }
     }
     // (No side matter goes past a trap. Ground that burns is nothing it is given up for: it burns out.)
-    let traps = if line { trap_spots(player) } else { player.story.ground.spots().collect() };
-    if !traps.iter().any(|(spot, _)| flat_distance(*spot, end) <= TRAP_NEAR_END) {
+    let mut traps = if line { trap_spots(player) } else { player.story.ground.spots().collect() };
+    if led {
+        traps.extend(harmed_spots(player));
+    }
+    if !round && !traps.iter().any(|(spot, _)| flat_distance(*spot, end) <= TRAP_NEAR_END) {
         return Ok(found);
     }
     let off: Vec<Kept> = kept_off(player, &map.grid).into_iter().filter(|spot| !traps.contains(spot)).collect();
     Ok(match way_to(player, who, map, from, to, &off, danger, reach)? {
-        Some(past) if worth_the_traps(found.short, past.short) => {
+        Some(past) if worth_the_traps(found.short, past.short) || round && past.short <= found.short.max(DARK_SHORT) && length(from, &past.legs) + LED_ROUND < length(from, &found.legs) => {
             crate::log_info!(LOG, "{name}: no way keeps off the traps: the way past them ends {:.0} m short, not {:.0}", past.short, found.short);
             past
         }

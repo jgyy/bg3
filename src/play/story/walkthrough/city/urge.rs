@@ -51,6 +51,8 @@ pub(crate) struct Lead {
     pub(crate) urge: bool,
     /// whether the campaign is played for its quests, another than the Dark Urge leading it (see [`questing`])
     pub(crate) quests: bool,
+    /// whether every part of every land is walked over in it, once its quests are done
+    pub(crate) everywhere: bool,
     /// whether it has taken Bhaal's gift: Jaheira and Minsc are its enemies from then on, and whoever leaves it is not had back
     pub(crate) accepted: bool,
     /// whether it leads and the Gauntlet of Shar's trials are won
@@ -164,7 +166,14 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
             level = if level == 0 { of } else { level.min(of) };
         }
     }
-    Ok(Lead { urge, quests, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?, level })
+    Ok(Lead {
+        urge,
+        quests,
+        everywhere: !urge && player.questing.everywhere.0,
+        accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?,
+        trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?,
+        level,
+    })
 }
 
 /// Whom the Dark Urge has a word with in the camp's night before it sleeps, as `upkeep` keeps such words: who, the flag that makes it due and the one that ends it. Karlach, on
@@ -340,7 +349,7 @@ const TRIPS_BACK: [&str; 4] = [act2::QUESTS_TRIP, act2::TRIP, act2::FARM_TRIP, a
 
 /// Errands of the Underdark that take the party across it and back for next to no experience. The blooms and the Arcane Tower they open above all: whoever carries one stands in an
 /// antimagic field, and nobody about can cast (`pack::blooms`; "there is antimagic field debuff fix it", the user, 2026-12-23).
-const LITTLE: [&str; 21] = [
+const LITTLE: [&str; 24] = [
     "shoot down the turret on the way to the Arcane Tower",
     "shoot down the turret by the Arcane Tower's entrance",
     "shoot down the first turret in the Arcane Tower's hall",
@@ -354,6 +363,9 @@ const LITTLE: [&str; 21] = [
     "pick the Timmask spore in the Arcane Tower's basement",
     "read the play on the Arcane Tower's upper floor",
     "answer the Arcane Tower's automaton with the play's line",
+    "read the poem of secrets on the Arcane Tower's second floor",
+    "ask Bernard for the ring of the Arcane Tower's lift",
+    "open Lenore's chest on the Arcane Tower's hidden floor",
     "hear Derryth Bonecloak out on her husband",
     "tell Derryth Bonecloak that Baelen is dead",
     "have Blurg send for Omeluum, the mind flayer of the Society",

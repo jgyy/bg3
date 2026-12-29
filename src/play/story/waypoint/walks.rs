@@ -23,7 +23,8 @@ pub const LONG_WALK: f64 = 400.0;
 /// half a minute's walk at the speed the game runs at, and to who watches it is the party vanishing and standing elsewhere: saving
 /// 120 m was enough, twenty-nine were made in half an hour, one of them eight seconds after another, 2026-12-16. It takes six seconds by now, and with 500 m to be saved the 739 m to
 /// the Cloister were walked past the wall's waypoint, half the way there, 2026-12-26: "help to be more efficient in walking around", the user.)
-const SAVES: (f64, f64) = (200.0, 600.0);
+/// (So soon after another, 600 m: 714 m were walked to a cove's bottle on the far shore with a waypoint by it, 2026-12-29.)
+const SAVES: (f64, f64) = (200.0, 400.0);
 /// How long after a journey the next has to save that much more.
 const SOON: Duration = Duration::from_secs(180);
 /// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
@@ -98,8 +99,22 @@ fn farther_than(player: &mut Player, host: &str, least: f64) -> Result<Vec<(Stri
 /// The waypoints found elsewhere that may be travelled to, each with the walks from it (searched once, and held a
 /// while: each search takes a second or two).
 fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, chart::Walks)>, BridgeError> {
+    let places = elsewhere(player, host)?;
+    walks_out_of(player, host, places)
+}
+
+/// For each of `spots`, the waypoint the walk to it is the shortest from, that by which the party stands among them, and that walk.
+pub(crate) fn homes(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
+    let places = farther_than(player, host, 0.0)?;
+    let walks: Vec<(String, Vec<Option<f64>>)> = walks_out_of(player, host, places)?.into_iter().map(|(name, walks)| (name, walks.to(spots))).collect();
+    let nearest = |i: usize| walks.iter().filter_map(|(name, walks)| walks[i].map(|walk| (name.clone(), walk))).min_by(|a, b| a.1.total_cmp(&b.1));
+    Ok((0..spots.len()).map(nearest).collect())
+}
+
+/// The walks from each of the waypoints `places` the party is not kept from, those searched of late not anew.
+fn walks_out_of(player: &mut Player, host: &str, places: Vec<(String, Pos)>) -> Result<Vec<(String, chart::Walks)>, BridgeError> {
     let level = player.state.level.clone().unwrap_or_default();
-    let places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
+    let places: Vec<(String, Pos)> = places.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
     // (Searched for jumps as far as are planned now: with those of a moment before, the spell for a longer one to be had, 179 m from a
     // waypoint were 579 on arrival, and the party travelled on, 2026-12-16.)
     let jumps = chart::in_company(player, host)?;
@@ -239,6 +254,25 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
     Ok(leading_to(player, host, to, NEAR_ENOUGH)?.map_or(Reach::Nowhere, Reach::Travel))
 }
 
+/// How long it is taken to hold whether a target is walked to.
+const ON_FOOT_HOLDS: Duration = Duration::from_secs(20);
+
+/// Whether `target` is walked to from where `host` stands, however barred the journeys are there: a walk leads to it that is no long one, or to within [`NEAR_ENOUGH`] of it. (Two hundred and
+/// seventy metres from the traps before the Blood of Lathander, the party turned round for the monastery at each look, to travel from there, and back again at the next, eight times through
+/// one barrier, 2026-12-29.)
+pub(super) fn on_foot(player: &mut Player, host: &str, target: &str) -> Result<bool, BridgeError> {
+    if let Some((_, walked, _)) = player.story.waypoints.on_foot.as_ref().filter(|(of, _, since)| of == target && since.elapsed() < ON_FOOT_HOLDS) {
+        return Ok(*walked);
+    }
+    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(false) };
+    // (By the way the step is walked, past the traps it disarms: one that keeps off them ended before the first.)
+    let way = chart::as_walked(player, host, from, to, target)?;
+    let walked = way.is_some_and(|(short, long)| short <= NEAR_ENOUGH && long <= LONG_WALK);
+    crate::log_info!(super::LOG, "no journey from here: {target} is {} on foot ({way:.0?}: how far short the way ends, and how long it is)", if walked { "gone to" } else { "not come to" });
+    player.story.waypoints.on_foot = Some((target.to_string(), walked, Instant::now()));
+    Ok(walked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,7 +281,8 @@ mod tests {
     fn a_journey_right_after_another_has_to_save_far_more() {
         assert!(saves_enough(706.0, 179.0, false), "a first one to ground that much nearer");
         assert!(saves_enough(739.0, 380.0, false), "half the way to the Cloister");
-        assert!(!saves_enough(779.0, 312.0, true) && !saves_enough(700.0, 179.0, true), "and not on from there for what is walked in a minute");
+        assert!(!saves_enough(700.0, 312.0, true) && !saves_enough(550.0, 179.0, true), "and not on from there for what is walked in a minute");
+        assert!(saves_enough(714.0, 179.0, true), "but not two minutes on foot either");
         assert!(saves_enough(1800.0, 40.0, true), "over the whole city and back it is");
     }
 

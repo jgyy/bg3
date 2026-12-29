@@ -6,7 +6,7 @@
 //! throws it over to him (a Strength check of 10). His wife Derryth, at the myconids', is told of it.
 
 use super::super::act1::side::underdark::{BAELEN, DERRYTH};
-use super::super::act2::IN_THE_SHADOWFELL;
+use super::super::act2::{CAPTIVES_OUT, IN_THE_SHADOWFELL};
 use super::super::*;
 use crate::play::Player;
 
@@ -32,11 +32,15 @@ const SETTLED: Done = Done::Either(&SAVED, &Done::Dead(BAELEN));
 const INTO_THE_CLEARING: Gap =
     Gap { shrine: PACK, waypoint: "", from: [-22.3, 25.1, -79.0], stone: None, spots: &[[-27.0, 24.5, -66.4], [-26.0, 24.5, -66.9], [-28.0, 25.1, -65.0], [-25.0, 24.5, -66.4]] };
 
+/// When it is made: by a party that can stand the fumes, once Moonrise's captives are out of their cells or past help, and only where a quest of the wild country is still open with a step to be
+/// taken there. (With nothing owed it went from Moonrise's docks to the Underdark, on to the Mountain Pass and back, two and a half minutes for nothing, the captives still in their cells, 2026-12-29.)
+const WORTH_IT: Done = Done::Both(&Done::PartyLevel(8), &Done::Both(&CAPTIVES_OUT, &Done::Owed("WLD_Main_A")));
+
 /// The journey, by the map.
 pub(crate) const JOURNEY: &[Objective] = &[Objective {
     once: true,
     optional: true,
-    needs: Some(&Done::PartyLevel(8)),
+    needs: Some(&WORTH_IT),
     ..plain(BACK_FOR_QUESTS, "SCL_Main_A", Goal::Travel("Underdark - Sussur Tree"), Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Flag(IN_THE_SHADOWFELL)))
 }];
 

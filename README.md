@@ -622,6 +622,8 @@ Until the hammer is taken an alarm loads the save. The pool in the boudoir, bath
 every fight on the way fought, the nearest first in the wild country, and no land is walked over for the sake of having seen it. The sweep a land ends with is walked only by a party short of the level
 the next land asks; areas not set foot in hold up no point of no return; nobody camps or finds a waypoint for its own sake. The prologue's ship is still walked to its last corner,
 its chests, corpses and fights had and its furniture let be (`loot/touch.rs`). Whether a campaign is played so is kept in its own memory (`quests`).
+With `--everywhere` beside it every part of every land is walked over as well: the sweep a land ends with goes to every patch of bare ground a walk leads to, the areas not set foot in are asked for
+before each point of no return, and all of it comes after the land's quests, in one round (`everywhere` in the campaign's memory).
 
 **The Dark Urge's run.** `bg3bot run --new-game --origin durge` begins it (`--difficulty tactician` as well where that is wanted; the bot never changes it). What it does otherwise than any other lead is told by the game's own tag of the character
 (`src/play/story/walkthrough/city/urge.rs`, `src/play/dialog/urge.rs`):

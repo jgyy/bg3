@@ -210,6 +210,9 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     if on_its_way_over(player, host)? {
         return Ok(None);
     }
+    if loot::loose::taking(player, host)? {
+        return Ok(Some(Step::Waited("something is being picked up".into())));
+    }
     // (Whoever of the party wears the "!" is heard before anything else, where the objective under way can wait for it.)
     let free = o.unseen.is_empty() && !o.unsaved && o.wards.is_empty();
     if free {
@@ -276,6 +279,12 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
         }
     }
     if let Some(step) = guarded(player, host, "foraging", |p| loot::keep(p, host, o))? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = guarded(player, host, "a fight by the way", |p| super::hunt::aside::step(p, host, o))? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = guarded(player, host, "a look aside", |p| super::explore::areas::aside::step(p, host, o))? {
         return Ok(Some(step));
     }
     // (The bard hired for it plays to the next group: the achievement "Busker".)

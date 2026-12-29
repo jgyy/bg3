@@ -47,10 +47,22 @@ pub(super) fn sealed(player: &Player, what: &str) -> bool {
 /// all the same (nothing to stand on lies beside it).
 const ON_THIS_FLOOR: (f64, Duration) = (2.0, Duration::from_millis(1000));
 
+/// What a hoard heaped up on the floor is called, and from how far it is opened, in metres: its middle lies that far from the last ground beside it.
+const HEAPED: (&str, f64) = ("TreasurePile", 7.5);
+
+/// From how far `what` is opened, in metres. (The goblins' hoard was stood before for eight seconds, six metres from its middle, and left, 2026-12-29.)
+pub(super) fn opened_from(what: &str) -> f64 {
+    if what.contains(HEAPED.0) {
+        HEAPED.1
+    } else {
+        super::OPEN_REACH
+    }
+}
+
 /// Whether the container `cache`, `d` metres from the `host`, is opened from where the host stands. Not one on another floor: told to open it, the game walks its user there on a way of its own,
 /// however long. (Up a ladder, the party was told to open a basket at its foot, and went back down, 2026-12-27.) The walk there goes by the map, where it is worth it.
 pub(super) fn in_reach(player: &Player, host: &str, cache: &str, d: f64) -> Result<bool, BridgeError> {
-    if d > super::OPEN_REACH || super::travel::behind_a_door(player, host, cache)? {
+    if d > opened_from(cache) || super::travel::behind_a_door(player, host, cache)? {
         return Ok(false);
     }
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(cache)?) else { return Ok(true) };
@@ -254,6 +266,7 @@ pub(super) fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry:
             let food = hungry && loot.food.holds(n);
             // (Nor a trapped one while its trap is armed: spotted, it is made safe first; not spotted, it would go off.)
             !loot.emptied.contains(n)
+                && !loot.finds.stays_shut(n)
                 && !loot.traps.bites(n)
                 && !loot.round.contains(n)
                 && (picks || !loot.locked.contains(n))
@@ -336,7 +349,7 @@ pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, Str
     let lying = loose::things(player)?;
     let well_off = well_off(player, host)?;
     let loot = &player.story.loot;
-    let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
+    let open = |n: &String| !loot.emptied.contains(n) && !loot.finds.stays_shut(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
     let containers = containers.into_iter().filter(|(n, _)| open(n)).map(|(n, at)| (Had::Cache, n, at));
     let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n) && !loot.is_put_off(n)).map(|(n, at, _)| (Had::Loose, n, at));
     // (All of it on the ship, which nothing leads back to.)

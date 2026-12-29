@@ -19,6 +19,7 @@ pub(crate) mod areas;
 mod extras;
 pub(super) mod focus;
 pub(crate) mod limits;
+mod regions;
 mod report;
 pub(crate) mod rooms;
 pub(crate) mod tinker;
@@ -95,6 +96,8 @@ const NEIGHBOUR_HEIGHT: f64 = 12.0;
 /// How near a guide's place the party has been to it, in metres, and how far apart in height: what is done in passing
 /// (loot, a talk, a trap, a lever) is done from there.
 const GUIDE_SEEN: (f64, f64) = (8.0, 4.0);
+/// How near a guide's secret or lever the party has been to have looked for it: everybody notices what is hidden about them from there.
+const HIDDEN_SEEN: (f64, f64) = (12.0, 5.0);
 /// The same as [`NEIGHBOURS`] for a guide's places (the chests of one hidden room, a walk to each in vain, lie within it).
 const GUIDE_NEIGHBOURS: f64 = 30.0;
 /// The longest walk made for unseen ground, in metres: what is farther is come to by the map, or another time.
@@ -113,6 +116,11 @@ const NO_TRIP: f64 = 60.0;
 /// Where a guide tells what a level holds, how far at most the walk is to a lone patch of bare ground: it is swept in
 /// passing. Rafters, pit floors and ledges walked to one by one, up to 190 m off, was roaming about doing nothing.
 const GROUND_TRIP: f64 = 40.0;
+/// How far the walk is to a lone patch of it where all of a land is to be seen. (With 150 patches left, scattered over the land, the party walked 559 m to one in the swamp, was brought back by the
+/// map for another on the Risen Road, and set off on 448 m for the next: "try to reduce all the wasted walking around", the user, 2026-12-29.)
+const STRAY_TRIP: f64 = 60.0;
+/// The longest walk made from a waypoint to the place the journey there was made for, in metres.
+const BOUND_WALK: f64 = 450.0;
 /// How many places of bare ground are worth a journey what one of a guide's places is.
 const GROUND_PER_PLACE: usize = 4;
 /// The fewest places of a guide a stretch must bring (they stand farther apart than tiles of ground): under one a minute,
@@ -167,8 +175,12 @@ pub struct Explorer {
     pub(crate) visits: areas::Visits,
     /// the guarded ground the party was warned off (kept through a load)
     pub(crate) warned: limits::Warned,
+    /// how far along the walkthrough's own line the party has come in each level (see [`limits::come_to`])
+    come: std::collections::BTreeMap<&'static str, usize>,
     /// when it was last looked whether the ground of `limits::RUINS` is gone, and whether it was
     ruined: Option<(Instant, bool)>,
+    /// when it was last looked whether Moonrise's hall is taken, and whether it was
+    stormed: Option<(Instant, bool)>,
     /// the tiles no walk led to in this pass, and the objective of the pass
     unreached: (String, BTreeSet<[i32; 3]>),
     /// how many times no walk led to each tile, by level (kept across runs: a tile that was left [`FAILED_TIMES`] times is
@@ -204,6 +216,8 @@ pub struct Explorer {
     pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
     /// whether every pass walks to all the ground left of its land, the bare ground of long-visited areas too (the party short of a gate's level)
     pub(crate) thorough: bool,
+    /// whether every part of every land is walked over in this campaign (see `walkthrough::questing`): bare ground is worth a walk there as a guide's places are
+    everywhere: bool,
     /// which quest steps lie near the party's way (see `walkthrough::act1::nearest`)
     pub(crate) nearness: super::walkthrough::act1::nearest::Nearness,
     /// the walks between the places of the tour (see [`tour`])
@@ -237,8 +251,14 @@ pub struct Explorer {
     marking: Option<((i32, i32), Pos, Instant)>,
     /// when the map's quest markers were last looked at for a short walk
     looked_markers: Option<Instant>,
-    /// the waypoints the exploring brought the party to, and when
-    brought: BTreeMap<String, Instant>,
+    /// the waypoints the exploring brought the party to, for which place, and when
+    brought: BTreeMap<String, ([i32; 3], Instant)>,
+    /// the place a journey by the map was made for, seen to first once the party is there
+    bound: Option<[i32; 3]>,
+    /// the unseen ground looked at beside a quest's way (see [`areas::aside`])
+    aside: areas::aside::Aside,
+    /// the waypoint whose region a pass is finishing (see [`regions`])
+    region: Option<String>,
     /// since when a travel on has not been to be had
     held_up: Option<Instant>,
 }
@@ -246,14 +266,15 @@ pub struct Explorer {
 impl Explorer {
     /// Forgets the walk under way (a game loaded).
     pub fn loaded(&mut self) {
-        (self.going, self.held_up) = (None, None);
+        (self.going, self.held_up, self.region) = (None, None, None);
         self.brought.clear();
         self.visits.loaded();
+        self.aside.loaded();
     }
 
-    /// Whether the exploring brought the party to `place` of late.
-    fn brought_of_late(&self, place: &str) -> bool {
-        self.brought.get(place).is_some_and(|t| t.elapsed() < BROUGHT)
+    /// Whether the exploring brought the party to `place` of late for the tile `key`.
+    fn brought_of_late(&self, place: &str, key: [i32; 3]) -> bool {
+        self.brought.get(place).is_some_and(|(of, t)| *of == key && t.elapsed() < BROUGHT)
     }
 
     /// Takes up what was kept of the tiles no walk led to, and of the spots the pass under way left.
@@ -291,7 +312,7 @@ impl Explorer {
 
     /// How many walks in a row may bring nothing new on the level being explored.
     fn fruitless_most(&self) -> u32 {
-        if self.tiles.as_ref().is_some_and(|(level, _)| super::loot::touch::everything_on(level)) {
+        if self.everywhere || self.tiles.as_ref().is_some_and(|(level, _)| super::loot::touch::everything_on(level)) {
             SHIP_FRUITLESS
         } else {
             FRUITLESS
@@ -386,7 +407,7 @@ impl Explorer {
             }
             self.counts.pop_front();
             let least = if self.tiles.as_ref().is_some_and(|(_, all)| all.first().is_some_and(|t| guide::guided(t.key))) { GUIDE_GAIN } else { LEAST_GAIN };
-            if seen < then + least {
+            if seen < then + if self.everywhere { least / 4 } else { least } {
                 return true;
             }
         }
@@ -461,6 +482,8 @@ impl Explorer {
                 !seen.is_some_and(|s| s.contains(&t.key))
                     && !self.unreached.1.contains(&t.key)
                     && !walls.is_some_and(|w| w.has(&t.key))
+                    // (With every part of the ground a stop, a door, somebody to talk to and a fight are none of their own: 322 m of crypt were walked to its exit hatch, 2026-12-29.)
+                    && !(self.everywhere && guide::nothing_to_see(level, t.key))
                     && !failed.is_some_and(|f| f.get(&t.key).is_some_and(|n| *n >= FAILED_TIMES))
                     && !near(dangers, t, CLEAR)
                     && !near(shunned, t, FALL_CLEAR)
@@ -502,6 +525,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             None => return Ok(Some(Step::Waited(format!("{name}: in no level yet")))),
         },
     };
+    player.story.explore.everywhere = player.story.lead.everywhere;
     if !heed(player, &level, from)? {
         log_warning!(LOG, "{name}: no map of {level}: it cannot be explored");
         return Ok(None);
@@ -616,7 +640,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let open = with_their_chests(player, &level, open)?;
         let (open, focused) = focus::narrow(player, name, &level, open);
         // (Ground, chests, things lying about and levers in one tour; for experience alone the ground that pays, and nothing on the way.)
-        let mut planned = if focus::xp_first(player, name, &level) { None } else { tour::next(player, who, name, &level, from, &open, (&dangers, &closed))? };
+        let mut planned = match arrived_for(player, who, name, &level, from, &open)? {
+            Some(next) => Some(next),
+            None if focus::xp_first(player, name, &level) => None,
+            None => tour::next(player, who, name, &level, from, &open, (&dangers, &closed))?,
+        };
         if let Some(tour::Next::Errand(what)) = planned {
             return Ok(Some(Step::Acted(what)));
         }
@@ -696,7 +724,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             let left: Vec<usize> = (0..open.len()).filter(|&i| !player.story.explore.unreached.1.contains(&open[i].key)).collect();
             let spots: Vec<Pos> = left.iter().map(|&i| open[i].spot).collect();
             let mut by_map = super::waypoint::nearest_to_each(player, who, &spots)?;
-            by_map.iter_mut().for_each(|found| *found = found.take().filter(|(place, _)| !player.story.explore.brought_of_late(place)));
+            by_map.iter_mut().zip(&left).for_each(|(found, &i)| *found = found.take().filter(|(place, _)| !player.story.explore.brought_of_late(place, open[i].key)));
             let walked: Vec<Option<f64>> = left.iter().map(|&i| whole[i]).collect();
             let places: Vec<bool> = left.iter().map(|&i| guide::guided(open[i].key)).collect();
             let (on_foot, mapped) = (walked.iter().flatten().count(), by_map.iter().flatten().count());
@@ -705,7 +733,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             // (On the ship the nearest of what is left is walked to, however it lies: eleven places of it with a walk to each were
             // called scattered, and the ship left for good, 2026-12-17.)
             let nearest = walked.iter().enumerate().filter_map(|(i, w)| w.map(|w| (i, w))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| (i, None));
-            let chosen = if ship { nearest } else { group(&spots, &places, &walked, &by_map, &worth) };
+            let chosen = match () {
+                () if ship => nearest,
+                () if player.story.lead.everywhere => regions::chosen(player, who, name, &open, &whole)?.map(|(i, place)| (left.iter().position(|&l| l == i).unwrap_or(0), place)),
+                () => group(&spots, &places, &walked, &by_map, &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)),
+            };
             let Some((best, place)) = chosen else {
                 if focused {
                     return Ok(Some(Step::Acted(focus::widen(player, name, &open))));
@@ -717,7 +749,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 return Ok(None);
             };
             if let Some(place) = place {
-                if bring(player, who, &place) {
+                if bring(player, who, &place, open[left[best]].key) {
+                    player.story.explore.region = Some(place.clone());
                     log_info!(LOG, "{name}: by the map to {place}, for the unseen ground about [{:.0}, {:.0}, {:.0}]", spots[best][0], spots[best][1], spots[best][2]);
                     return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
                 }
@@ -735,9 +768,16 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (A long way to the route's next place is begun at the waypoint much nearer it.)
         if walk > TRIP {
             if let Some((place, _, then)) = super::waypoint::shortest_from(player, who, &[tile.spot])? {
-                if super::waypoint::worth_it(player, walk, then) && !player.story.explore.brought_of_late(&place) && bring(player, who, &place) {
-                    log_info!(LOG, "{name}: by the map to {place}, {then:.0} m from the next place of the route ({walk:.0} m from here)");
-                    return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
+                if super::waypoint::worth_it(player, walk, then) {
+                    if player.story.explore.brought_of_late(&place, tile.key) {
+                        log_info!(LOG, "{name}: brought to {place} for this place already, and {walk:.0} m from it: left");
+                        player.story.explore.set_aside(&level, tile.key);
+                        return Ok(Some(Step::Acted(format!("{name}: looking for the way on"))));
+                    }
+                    if bring(player, who, &place, tile.key) {
+                        log_info!(LOG, "{name}: by the map to {place}, {then:.0} m from the next place of the route ({walk:.0} m from here)");
+                        return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
+                    }
                 }
             }
         }
@@ -773,6 +813,22 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
 }
 
+/// The place the last journey by the map was made for, of those `open`, where a walk leads to it from `from`: the party goes there first. (It chose anew from the waypoint, went for a mound, a
+/// crypt and a rock at the other end of the land, and came back for the cove it had travelled for by a walk of 880 m: "i still seeing it revisiting back old places", the user, 2026-12-29.)
+fn arrived_for(player: &mut Player, who: &str, name: &str, level: &str, from: Pos, open: &[Tile]) -> Result<Option<tour::Next>, BridgeError> {
+    let Some(key) = player.story.explore.bound.take() else { return Ok(None) };
+    let Some(tile) = open.iter().find(|t| t.key == key).copied() else { return Ok(None) };
+    let walk = super::chart::walks_to(player, who, from, &[tile.spot])?.and_then(|walks| walks.first().copied().flatten());
+    match walk {
+        Some(walk) if walk <= BOUND_WALK => Ok(Some(tour::Next::Ground(tile, walk))),
+        _ => {
+            log_info!(LOG, "{name}: no walk leads from here to the place the journey was made for ([{:.0}, {:.0}, {:.0}]): left", tile.spot[0], tile.spot[1], tile.spot[2]);
+            player.story.explore.set_aside(level, key);
+            Ok(None)
+        }
+    }
+}
+
 /// The tiles of `open` without a guide's chests that are opened already, or stand on another floor than the tile.
 fn with_their_chests(player: &mut Player, level: &str, open: Vec<Tile>) -> Result<Vec<Tile>, BridgeError> {
     let (chests, mut rest): (Vec<Tile>, Vec<Tile>) = open.into_iter().partition(|t| guide::a_chest(level, t.key));
@@ -783,20 +839,27 @@ fn with_their_chests(player: &mut Player, level: &str, open: Vec<Tile>) -> Resul
 
 /// How long a walk each place at its end is worth, in metres: one that brings experience, another of a guide's, and a patch of bare ground or a mere way in.
 const WORTH_WALKING: (f64, f64, f64) = (250.0, 100.0, 25.0);
+/// The same of a patch of bare ground where all of a land is to be seen.
+const PATCH_WORTH: f64 = 40.0;
 
 /// Whether a walk of `walk` metres to a place is worth what of `open` lies together at its end (as each of [`WORTH_WALKING`]): one longer than [`TRIP`] is made for no lone leftover. (The last sixty
 /// spots of Rivington were four and five hundred metres apart, and the party crossed the land and back for each: "still a lot of wasted movements help fix it", the user, 2026-12-27. What lies so
 /// is had when the party comes by.)
-fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64) -> bool {
+fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64, everywhere: bool) -> bool {
     let worth = |t: &Tile| match () {
         () if level.is_some_and(|level| guide::pays(level, t.key)) => WORTH_WALKING.0,
         () if level.is_some_and(|level| guide::a_way_in(level, t.key)) => WORTH_WALKING.2,
         () if guide::guided(t.key) => WORTH_WALKING.1,
+        () if everywhere => PATCH_WORTH,
         () => WORTH_WALKING.2,
     };
     let together = open.iter().filter(|t| flat_distance(t.spot, to.spot) <= GROUP && (t.spot[1] - to.spot[1]).abs() <= NEIGHBOUR_HEIGHT);
     // (A way in is only a way: ninety metres were walked to the foot of a climb, a hundred to a dock's doors, and off again, 2026-12-28.)
-    let trip = if level.is_some_and(|level| guide::a_way_in(level, to.key)) { GROUND_TRIP } else { TRIP };
+    let trip = match () {
+        () if level.is_some_and(|level| guide::a_way_in(level, to.key)) => GROUND_TRIP,
+        () if everywhere && !guide::guided(to.key) => STRAY_TRIP,
+        () => TRIP,
+    };
     // (The floors of one of a guide's places are one place.)
     let mut places = BTreeSet::new();
     walk <= trip || walk <= together.filter(|t| !guide::guided(t.key) || places.insert((t.key[0], t.key[1]))).map(worth).sum()
@@ -805,20 +868,27 @@ fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64) -> bo
 /// Of the unseen `spots`, the one to journey to when none is a short walk off: that of the largest group for the walk to
 /// it, walked from here (`walked`) or from a waypoint (`by_map`: its name and the walk). With it the waypoint to go by,
 /// where that saves much. Only what a walk leads to counts, a guide's place (`places` says which are) for more than bare
-/// ground. None when no group of any size is left within reach.
-fn group(spots: &[Pos], places: &[bool], walked: &[Option<f64>], by_map: &[Option<(String, f64)>], worth_it: &dyn Fn(f64, f64) -> bool) -> Option<(usize, Option<String>)> {
+/// ground: so many patches of that as one place, and so many places are worth a journey (`asks`). None when no group of any size is left within reach.
+fn group(
+    spots: &[Pos],
+    places: &[bool],
+    walked: &[Option<f64>],
+    by_map: &[Option<(String, f64)>],
+    worth_it: &dyn Fn(f64, f64) -> bool,
+    (per_place, least): (usize, usize),
+) -> Option<(usize, Option<String>)> {
     let reached = |i: usize| walked[i].is_some() || by_map[i].is_some();
     let size = |i: usize| {
         let near = (0..spots.len()).filter(|&j| reached(j) && flat_distance(spots[j], spots[i]) <= GROUP);
         let (guided, bare): (Vec<usize>, Vec<usize>) = near.partition(|&j| places[j]);
-        guided.len() + bare.len() / GROUND_PER_PLACE
+        guided.len() + bare.len() / per_place
     };
     let trip = |i: usize| match (walked[i], by_map[i].as_ref().map(|(_, walk)| *walk)) {
         (Some(here), Some(there)) => Some(here.min(there)),
         (here, there) => here.or(there),
     };
     let worth = |i: usize| trip(i).filter(|walk| *walk <= FAR_TRIP.min(WORTH_WALKING.0 * size(i) as f64)).map(|walk| (i, size(i) as f64 / walk.max(NO_TRIP), size(i)));
-    let (best, _, _) = (0..spots.len()).filter_map(worth).filter(|(_, _, size)| *size >= WORTH_A_JOURNEY).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (best, _, _) = (0..spots.len()).filter_map(worth).filter(|(_, _, size)| *size >= least).max_by(|a, b| a.1.total_cmp(&b.1))?;
     let place = by_map[best].as_ref().filter(|(_, walk)| walked[best].is_none_or(|here| worth_it(here, *walk))).map(|(place, _)| place.clone());
     Some((best, place))
 }
@@ -883,7 +953,7 @@ mod tests {
         assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
         assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
         let gauntlet: Vec<_> = limits::OFF_LIMITS.iter().filter(|(of, b, _)| *of == "SCL_Main_A" && b[5] < 1.0e8).map(|(_, b, _)| *b).collect();
-        assert_eq!(gauntlet.len(), 1, "the one box of the lands that holds some heights only");
+        assert_eq!(gauntlet.len(), 2, "the boxes of the lands that hold some heights only");
         assert!(within(&gauntlet, [-766.0, -26.0, -727.0]), "the Faith-Leap's dais");
         assert!(!within(&gauntlet, [-766.0, 25.0, -727.0]), "the lands' surface above the trials");
         assert!(!within_flat(&gauntlet, [-766.0, 0.0, -727.0]), "a marker whose height is not known is not shut out by a box of some heights");
@@ -899,14 +969,14 @@ mod tests {
         let none: Vec<Option<(String, f64)>> = vec![None; spots.len()];
         let places = vec![true; spots.len()];
         let worth = |now: f64, then: f64| then + 150.0 < now;
-        assert_eq!(group(&spots, &places, &walked, &none, &worth).map(|(i, place)| (i < 8, place)), Some((true, None)), "the group, not the lone spot nearer");
+        assert_eq!(group(&spots, &places, &walked, &none, &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)).map(|(i, place)| (i < 8, place)), Some((true, None)), "the group, not the lone spot nearer");
         let by_map: Vec<Option<(String, f64)>> = spots.iter().map(|_| Some(("Cliffs".to_string(), 90.0))).collect();
-        assert_eq!(group(&spots, &places, &walked, &by_map, &worth).and_then(|(_, place)| place), Some("Cliffs".to_string()), "by the map where that saves much");
-        assert_eq!(group(&spots[8..], &places[8..], &walked[8..], &none[8..], &worth), None, "a lone spot is not journeyed for");
+        assert_eq!(group(&spots, &places, &walked, &by_map, &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)).and_then(|(_, place)| place), Some("Cliffs".to_string()), "by the map where that saves much");
+        assert_eq!(group(&spots[8..], &places[8..], &walked[8..], &none[8..], &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)), None, "a lone spot is not journeyed for");
         let bare = vec![false; spots.len()];
-        assert_eq!(group(&spots[..8], &bare[..8], &walked[..8], &none[..8], &worth), None, "nor a few patches of bare ground");
+        assert_eq!(group(&spots[..8], &bare[..8], &walked[..8], &none[..8], &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)), None, "nor a few patches of bare ground");
         let cut_off: Vec<Option<f64>> = walked.iter().enumerate().map(|(i, w)| w.filter(|_| i == 0)).collect();
-        assert_eq!(group(&spots[..8], &places[..8], &cut_off[..8], &none[..8], &worth), None, "what no walk leads to is not counted");
+        assert_eq!(group(&spots[..8], &places[..8], &cut_off[..8], &none[..8], &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)), None, "what no walk leads to is not counted");
     }
 
     #[test]

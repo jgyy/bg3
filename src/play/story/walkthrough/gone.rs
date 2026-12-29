@@ -48,6 +48,9 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
         player.story.reopened = None;
         return Ok(None);
     };
+    // (Nor is anything held for what the step just done has brought forth, a moment late: the mound by the ferry was dug up, the party forty metres on its way to the cable car by the time it
+    // was let turn to the chest that came out of it, 2026-12-29.)
+    let brought_forth = player.story.previous.and_then(super::branches::step_named).is_some_and(|last| o.needs.is_some_and(|need| *need == last.done));
     // (An objective that waits for its journey by the map does nothing while it is kept on: the party stood still for as long as an
     // earlier objective was found not done, 2026-12-19: "characters are not moving". It goes on meanwhile only if it does something.)
     // (Nor does a deed nobody is to see, refused a moment ago for somebody who looks on: the party stood three minutes before Tolna's door after a load,
@@ -56,7 +59,7 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     // (Nor what was pursued before a save was loaded: the save is from before it, and what is found not done is not done. Back before the Wyrmway's last trials the party was off by the map to
     // the city within a second, twice, by the step that closes the Wyrmway for good, 2026-12-26.)
     let loaded = player.loaded_at.is_some_and(|at| at.elapsed() < REOPEN_HOLDS * 2);
-    if watched || loaded || player.story.waypoints.owed.owes(cur.name) {
+    if watched || loaded || brought_forth || player.story.waypoints.owed.owes(cur.name) {
         player.story.reopened = None;
         return Ok(None);
     }

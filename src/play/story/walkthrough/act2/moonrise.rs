@@ -1,14 +1,14 @@
-//! What Moonrise Towers still holds once the roof fight is over: Balthazar's rooms (the heart on the altar that opens his bookcase, his secret book, the
-//! ritual circle Gale may destroy), the Masons' treasure map's hidden wall in the cellar, and the beasts the story left in the towers. All of it is
-//! optional, and done in this one place before the party jumps down the roof's hole after Ketheric (the user, 2026-12-20: "go online search and code
-//! all of it out", `probes/audit/quests_act2_gaps.md`): not before the roof, as the towers' scrying eyes judge a theft or a lock picked a crime while
-//! the party is the guest of Z'rell, and not after, as no way leads back up.
+//! What Moonrise Towers holds besides its master, once its hall is taken and before its roof is gone up to: the Masons' treasure map's hidden wall in the cellar, Balthazar's rooms (the heart on
+//! the altar that opens his bookcase, his secret book, the ritual circle Gale may destroy), all its floors walked, and the beasts the story left in it. All of it is optional (the user,
+//! 2026-12-20: "go online search and code all of it out", `probes/audit/quests_act2_gaps.md`). Not before the hall is taken, as the towers' scrying eyes judge a theft or a lock picked a crime
+//! while the party is the guest of Z'rell; and no longer after the roof, which had the party walk all the way up, down to the cellar and up again ("no wasted movements", the user, 2026-12-29).
 //!
 //! Evidence (`Act2_MOO_BalthazarsSecrets.txt`, `Act2_MOO_HiddenTreasure.txt`, `Act2_MOO_BalthazarLab.txt`, bg3.wiki "Balthazar's Secrets"): the necromancer's
 //! rooms are behind two doors off the upper floor (the outer one is Z'rell's, the key to it given in the audience before the assault, and is a lock
 //! otherwise); the one safe one of the four trapped books on the shelf pulls the heart box's lever; a body part (the script takes any item: its list of valid
 //! ones is commented out) set on the box's altar opens the bookcase; the secret room holds the book that tells the Nightsong's secret and a chest.
 
+use super::prison::HALL_TAKEN;
 use super::*;
 
 /// The outer door of Balthazar's rooms (Z'rell's key opens it; else its lock is picked).
@@ -40,14 +40,29 @@ const HIDDEN_BOX: &str = "S_MOO_HiddenTreasureBox_1ec4fdb0-6913-453a-a87f-ec271e
 /// The wall that hides the treasure, once known.
 const HIDDEN_WALL: &str = "S_MOO_HiddenTreasureWall_46216bdb-1fee-491c-9405-2679f0e44099";
 
+/// The Masons' map is in a pack and the party about the towers, before Ketheric's end or after it: they are open again then. (With the map come by after the colony the wall was held for past, and
+/// Act 2 left with its chest unopened, 2026-12-29.)
+const MAP_AT_HAND: Done = Done::Both(&HALL_TAKEN, &Done::Both(&Done::Held(MASONS_MAP), &Done::Near(HIDDEN_BOX, 250.0)));
+
 /// The party jumped down after Ketheric, or he is dead: no way leads back up to the towers.
 const PAST: Done = Done::Either(&Done::Flag(IN_COLONY), &Done::Flag(KETHERIC_DEAD));
 
-/// The towers after the roof fight, up to the jump.
-pub(in crate::play::story::walkthrough) const AFTER: &[Objective] = &[
+/// The pass over the towers' own floors, to the ground of which it keeps: `explore::focus`.
+pub(crate) const TOWERS_WALK: &str = "explore all of Moonrise Towers";
+
+/// The towers between their hall taken and the door to their roof: from the cellar up.
+pub(in crate::play::story::walkthrough) const TOWERS: &[Objective] = &[
+    // (The Masons' treasure map, read, marks the hidden wall of the towers' cellar (`Act2_MOO_HiddenTreasure.txt`): setting foot on the marked spot is a Perception
+    // roll, repeated by every later visit, and the wall that is found is broken with a blow.)
+    Objective {
+        optional: true,
+        needs: Some(&MAP_AT_HAND),
+        ..plain("go to the spot the Masons' map marks in Moonrise's cellar", "SCL_Main_A", Goal::Reach(HIDDEN_BOX, 2.5), Done::Either(&Done::Near(HIDDEN_BOX, 3.0), &Done::Destroyed(HIDDEN_WALL)))
+    },
+    Objective { optional: true, needs: Some(&MAP_AT_HAND), ..plain("break the hidden wall in Moonrise's cellar", "SCL_Main_A", Goal::Attack(HIDDEN_WALL), Done::Destroyed(HIDDEN_WALL)) },
     // (Balthazar's rooms: the outer door's key is Z'rell's, given in the audience; a party without it picks the lock, the towers' guards being dead or hostile now.)
-    Objective { optional: true, ..plain("open the door to Balthazar's rooms", "SCL_Main_A", Goal::Use(LAB_OUTER), Done::Either(&Done::Opened(LAB_OUTER), &PAST)) },
-    Objective { optional: true, ..plain("open the inner door of Balthazar's rooms", "SCL_Main_A", Goal::Use(LAB_INNER), Done::Either(&Done::Opened(LAB_INNER), &PAST)) },
+    Objective { optional: true, needs: Some(&HALL_TAKEN), ..plain("open the door to Balthazar's rooms", "SCL_Main_A", Goal::Use(LAB_OUTER), Done::Either(&Done::Opened(LAB_OUTER), &PAST)) },
+    Objective { optional: true, needs: Some(&HALL_TAKEN), ..plain("open the inner door of Balthazar's rooms", "SCL_Main_A", Goal::Use(LAB_INNER), Done::Either(&Done::Opened(LAB_INNER), &PAST)) },
     // (Perception hides the book: where the party cannot use it the objective is left after a while, and the altar below works without it.)
     Objective {
         optional: true,
@@ -69,27 +84,13 @@ pub(in crate::play::story::walkthrough) const AFTER: &[Objective] = &[
         needs: Some(&Done::Flag(BOOKCASE_OPENED)),
         ..plain("read Balthazar's secret book behind the bookcase", "SCL_Main_A", Goal::Use(SECRET_BOOK), Done::Either(&Done::Flag(SECRET_KNOWN), &PAST))
     },
-    // (The Masons' treasure map, read, marks the hidden wall of the towers' cellar (`Act2_MOO_HiddenTreasure.txt`): setting foot on the marked spot is a Perception
-    // roll, repeated by every later visit, and the wall that is found is broken with a blow.)
-    Objective {
-        optional: true,
-        needs: Some(&Done::Held(MASONS_MAP)),
-        ..plain(
-            "go to the spot the Masons' map marks in Moonrise's cellar",
-            "SCL_Main_A",
-            Goal::Reach(HIDDEN_BOX, 2.5),
-            Done::Either(&Done::Near(HIDDEN_BOX, 3.0), &Done::Either(&Done::Destroyed(HIDDEN_WALL), &PAST)),
-        )
-    },
-    Objective {
-        optional: true,
-        needs: Some(&Done::Held(MASONS_MAP)),
-        ..plain("break the hidden wall in Moonrise's cellar", "SCL_Main_A", Goal::Attack(HIDDEN_WALL), Done::Either(&Done::Destroyed(HIDDEN_WALL), &PAST))
-    },
+    // (All its floors: no pass went over them before the sixth run, a hundred places of the land.)
+    Objective { optional: true, needs: Some(&HALL_TAKEN), ..plain(TOWERS_WALK, "SCL_Main_A", Goal::Explore, Done::Either(&Done::GivenUp(TOWERS_WALK), &PAST)) },
     // (What the towers still hold that lives, taken on where it lies: the flying ghouls on their perch, the tentacled ogress in the wall, the kitchen's gnolls. The
     // hunt takes only those the game itself counts the party's enemies, and the fair ones among them, as every hunt does.)
     Objective {
         optional: true,
+        needs: Some(&HALL_TAKEN),
         ground: Ground::Lair(ROOF_DOOR, LAIR_REACH),
         ..plain("clear Moonrise Towers of what is left", "SCL_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp("clear Moonrise Towers of what is left"), &PAST))
     },

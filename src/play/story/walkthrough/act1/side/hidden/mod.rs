@@ -4,7 +4,7 @@
 //! given for a roll won in a talk, a thing read near a chest, or a hidden object noticed by a passing eye is given for those, not for a walk by.
 //!
 //! [`forest::LINE`] is the wild country's (the tree-trunk burrow's backpack, the ogre's dagger in its meat, the Zhentarim's cache under its cover, the
-//! Selûnite stash), [`deep::LINE`] Grymforge's (the Merregon masks, the Harper spy's stash, the corpse disposers' trinket).
+//! Selûnite stash), [`vault::LINE`] the vault under the druids' library, [`deep::LINE`] Grymforge's (the Merregon masks, the Harper spy's stash, the corpse disposers' trinket).
 //!
 //! Every objective here is `once`: it is tried one time, and what came of it (a roll won, a roll lost, nothing to be seen) is final. A trip back to the first act
 //! does not walk to it again, and a position it was done by (the burrow's party all by it) is not asked of the party again once the line has gone on.
@@ -23,6 +23,7 @@
 
 pub(crate) mod deep;
 pub(crate) mod forest;
+pub(crate) mod vault;
 
 /// The quest the boosters are steps of.
 pub(super) const BOOSTERS: &str = "HIDDEN_WLD_Boosters";
@@ -34,14 +35,14 @@ mod tests {
 
     /// Every objective of the module.
     fn all() -> impl Iterator<Item = &'static Objective> {
-        forest::LINE.iter().chain(deep::LINE).chain(deep::REPORT)
+        forest::LINE.iter().chain(deep::LINE).chain(deep::REPORT).chain(vault::LINE)
     }
 
     /// Whether a condition holds on a step of the boosters' quest or on something the story sets for itself, never on a bare wait.
     fn real(done: &Done) -> bool {
         match done {
             Done::Step(quest, _) => *quest == BOOSTERS,
-            Done::Flag(_) | Done::Held(_) | Done::Opened(_) | Done::There(_) | Done::AllNear(..) => true,
+            Done::Flag(_) | Done::Held(_) | Done::Lacks(_) | Done::Opened(_) | Done::There(_) | Done::AllNear(..) => true,
             Done::Either(a, b) => real(a) || real(b),
             Done::Both(a, b) => real(a) && real(b),
             _ => false,

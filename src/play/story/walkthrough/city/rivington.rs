@@ -23,6 +23,14 @@ const CLOWN_LEG: &str = "S_WYR_Circus_ClownLeg_4cf94219-541b-4fd7-95b4-7e2a0dad4
 const CLOWN_HEAD: &str = "S_WYR_Circus_ClownHead_3f6d0022-b6ea-4867-8b17-e02994c779b6";
 /// His torso, on a body in the caves under the Open Hand.
 const CLOWN_TORSO: &str = "S_WYR_Circus_DribblesBodyPart_Torso_ffb44db4-4573-4ddd-89f9-24b790e0c838";
+/// Father Lorgan's chest in his cell at the Open Hand; whoever opens it looks for its false bottom (Investigation, Act3_WYR_SerialKiller_OpenHand.txt).
+const LORGANS_CHEST: &str = "S_WYR_OpenHand_LorgansChest_fa41b720-f976-41ab-81bb-5d2b70b9136e";
+/// Set when the false bottom is found: the diary under it is laid into the chest that moment, after it was emptied.
+const DIARY_FOUND: Done = Done::Flag("WYR_OpenHand_State_LorgansDiaryDiscovered_24e7c296-dc27-49b1-8afb-c6ac87702728");
+/// The diary, which tells how the tunnels under the temple are opened.
+const LORGANS_DIARY: &str = "S_WYR_OpenHand_LorgansDiary_eb5a34ae-57a6-4071-952e-723f8e8e60e6";
+/// Set when it was read.
+const DIARY_READ: Done = Done::Flag("WYR_OpenHand_Knows_HowToOpenSecretTunnels_74184bb0-edd1-73a0-3d63-fe07b78c9e4b");
 /// The plaque on the tomb of Shirra Clarwen, the mad monk's daughter, in the crypt under the Open Hand.
 const SHIRRAS_PLAQUE: &str = "S_WYR_SentientAmulet_Tomb_Plaque_641ec497-4208-4f57-a01b-40c9997edfae";
 /// The lid of her tomb.
@@ -326,6 +334,14 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     // --- The circus ---
     Objective { optional: true, ..plain("take Dribbles' torso from under the Open Hand", "BGO_Main_A", Goal::Take(CLOWN_TORSO), Done::Either(&Done::Held(CLOWN_TORSO), &CLOWN_PAID)) },
+    // --- Father Lorgan's diary, under the false bottom of his chest ---
+    Objective { optional: true, ..plain("open Father Lorgan's chest", "BGO_Main_A", Goal::Empty(LORGANS_CHEST), Done::Either(&Done::Opened(LORGANS_CHEST), &DIARY_FOUND)) },
+    Objective {
+        optional: true,
+        needs: Some(&DIARY_FOUND),
+        ..plain("take Father Lorgan's diary from under the false bottom", "BGO_Main_A", Goal::Take(LORGANS_DIARY), Done::Either(&Done::Held(LORGANS_DIARY), &DIARY_READ))
+    },
+    Objective { optional: true, needs: Some(&Done::Held(LORGANS_DIARY)), ..plain("read Father Lorgan's diary", "BGO_Main_A", Goal::UseOnce(LORGANS_DIARY), DIARY_READ) },
     // --- Help the Cursed Monk (Act3_WYR_SentientAmulet.txt), for a party that brought the amulet from Grymforge: his daughter lies in the crypt under the Open Hand. Her plaque read and
     // her lid pushed off, he goes into her body and speaks (`dialog::scenes` has the answers). (Written from the game's scripts, 2026-12-28, and not yet seen in the game.) ---
     Objective { optional: true, needs: Some(&BRINGS_THE_MONK), ..plain("read the plaque on Shirra's tomb", "BGO_Main_A", Goal::UseOnce(SHIRRAS_PLAQUE), MONK_WOKE) },
@@ -440,7 +456,12 @@ pub(crate) const QUESTS: &[Quest] = &[
     },
     Quest { id: "UND_MonkAmulet", title: "Help the Cursed Monk", before: THE_BOAT, by: &["read the plaque on Shirra's tomb", SHIRRAS_TOMB, HEARS_THE_MONK] },
     // (Who killed the priest is long known; Valeria told of it, or sent on to Devella, closes it.)
-    Quest { id: "WYR_OpenHandMurder", title: "Solve the Open Hand Temple Murders", before: THE_BOAT, by: &["break Valeria's chain", "send Valeria on her way"] },
+    Quest {
+        id: "WYR_OpenHandMurder",
+        title: "Solve the Open Hand Temple Murders",
+        before: THE_BOAT,
+        by: &["open Father Lorgan's chest", "take Father Lorgan's diary from under the false bottom", "read Father Lorgan's diary", "break Valeria's chain", "send Valeria on her way"],
+    },
     // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts. It closes as the newborn falls, before its brain is eaten: held to the eating,
     // it was taken for a quest lost, and the save from before the fight was loaded, 2026-12-25. The step that ends a quest stands last.)
     Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["eat the newborn's brain for a tadpole point", "kill the newborn mind flayer in the windmill"] },

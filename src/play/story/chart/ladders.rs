@@ -6,6 +6,7 @@ use crate::bridge::BridgeError;
 use crate::map::falls;
 use crate::map::grid::{place_of, Grid, Node, CELL, STEP};
 use crate::map::route::{route_for, Avoid, Link, Route, FALL, LINK_REACH};
+use crate::play::story::travel::harm::lava::NARROWS;
 use crate::play::Player;
 
 /// How far from a ladder the floor it leads to is looked for.
@@ -190,9 +191,34 @@ pub(super) const LIPS: [(&str, Pos); 4] = [
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 21] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 37] = [
+    // (Five places of the first act no walk had come to in any run, each a short jump off the ground that is walked, found by looking for where the two lie nearest, 2026-12-29. The Selûnite
+    // stash of the owlbear's cave: from beside its chest up to the ledge with the prayer sheet.)
+    ("WLD_Main_A", [-327.75, -7.79, -137.25], [-327.75, -6.43, -139.75]),
+    // (Grymforge's broken platforms, over to the hall the Harper spy's Inquisitor lies in: three gaps over the drop, wider than is planned for a party that follows by itself.)
+    // (Before the first of them lies a pool of lava, five metres across: over its corner, to the ledge behind it.)
+    ("WLD_Main_A", [-622.75, 14.8, 342.75], [-619.25, 15.2, 345.25]),
+    ("WLD_Main_A", [-619.25, 15.16, 346.75], [-615.75, 15.99, 349.25]),
+    ("WLD_Main_A", [-599.75, 18.6, 368.25], [-602.75, 18.95, 371.25]),
+    ("WLD_Main_A", [-603.75, 18.98, 389.25], [-599.75, 18.9, 389.25]),
+    // (The harpies' nest above the grove's beach: over to the ledge under it, and up from that.)
+    ("WLD_Main_A", [328.25, 7.72, 503.25], [325.25, 8.96, 499.75]),
+    ("WLD_Main_A", [325.25, 9.4, 497.25], [325.25, 12.1, 495.25]),
+    // (The hall behind the rubble the rothe were whipped to clear, past what is left of it.)
+    ("WLD_Main_A", [-678.25, 13.61, 450.25], [-675.75, 13.11, 453.25]),
+    // (The forgotten hunter's hideout over the shadow-cursed lands' ruins: off the ladder's head, over a gap in its floor. And two of the crèche's: down to the chest by its hidden passage, and up
+    // the ledge with the chest by its cliffside entrance.)
+    ("SCL_Main_A", [25.75, 57.97, 57.25], [27.25, 58.38, 58.75]),
+    ("CRE_Main_A", [67.75, -6.08, -8.25], [69.25, -7.82, -8.25]),
+    ("CRE_Main_A", [1406.75, 4.62, -843.75], [1407.25, 6.76, -844.25]),
     // (The Sussur tree: from the hook horrors' perch over a crack of a metre to the ledge the bark grows on. Read off the game's ground, 2026-12-28.)
     ("WLD_Main_A", [-21.75, 35.76, -142.25], [-20.25, 36.32, -141.75]),
+    // (The temple's ruins under the Lower City: over to its heavy chest, the chest over the ambush, the one on its rock and the gilded one in its niche. And onto the ship held in quarantine.)
+    ("CTY_Main_A", [-65.25, -44.03, 983.25], [-64.25, -44.05, 981.75]),
+    ("CTY_Main_A", [-138.25, 17.63, 942.25], [-136.25, 16.89, 944.25]),
+    ("CTY_Main_A", [-110.75, 5.04, 967.25], [-107.75, 3.67, 967.25]),
+    ("CTY_Main_A", [49.75, -46.52, 978.75], [54.25, -46.72, 980.25]),
+    ("CTY_Main_A", [-203.25, 0.79, -219.75], [-201.75, 0.33, -219.75]),
     // (The Blushing Mermaid's cellar: over its crates.)
     ("CTY_Main_A", MERMAID[0].0, MERMAID[0].1),
     ("CTY_Main_A", MERMAID[1].0, MERMAID[1].1),
@@ -242,13 +268,19 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 21] = [
     ("BGO_Main_A", [-863.25, 23.43, -990.75], [-860.75, 22.91, -990.75]),
 ];
 
+/// The broken end of the orthon's far stair, over the alcove before the Chamber of Command.
+pub(crate) const CHAMBER_LIP: Pos = [-665.75, -7.1, -723.75];
+
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
 /// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
 /// who follow jump from wherever they stand). Nothing leads back up.
-pub(super) const DROPS: [(&str, Pos, Pos); 11] = [
+pub(super) const DROPS: [(&str, Pos, Pos); 12] = [
     // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
     // chasm and 2.6 m down. The party leaves it by the map.)
     ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
+    // (And on down from the broken end of his lair's far stair to the alcove before the Chamber of Command's stone door: three metres across and sixteen down, by a scroll of Feather Fall
+    // (`upkeep::raising`). The game refused every jump from the ledge farther west, and one nine metres across: this is the way players take, bg3.wiki Gauntlet of Shar, "X: -665 Y: -726". Left by the map as well.)
+    ("SCL_Main_A", CHAMBER_LIP, [-668.75, -23.5, -723.75]),
     // (The Arcane Tower's way down to its garden and generator room, outside, from the railing's breach on the east side of the entrance
     // terrace over the fungus platforms: five drops of 2.8 to 5.0 m, none of them deep enough to hurt much, across stretches of ground the map
     // does not join and the router plans no drop that deep for. Found by joining the engine's ground by jumps of 5 m across and 8 m down,
@@ -293,7 +325,7 @@ pub(super) fn or_a_short_drop(player: &Player, grid: &Grid, (from, to): (Pos, Po
 
 /// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and
 /// the two sides (see `jumps::jump`).
-pub(super) const CROSSINGS: [(&str, Pos, Pos); 3] = [
+pub(super) const CROSSINGS: [(&str, Pos, Pos); 6] = [
     // (The broken road north of the Blighted Village, to the Risen Road and its inn: 4.5 m.)
     ("WLD_Main_A", [-9.25, 33.53, 492.75], [-9.25, 33.52, 497.25]),
     // (The railing's breach on the Arcane Tower's east side, from the entrance terrace to the ledge the fungus platforms start from: 4.5 m.)
@@ -301,6 +333,13 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 3] = [
     // (The broken path north-east of Moonrise's docks, over the lake to the shore: 4.2 m aslant, which the router, jumping along the grid's lines, never found.
     // The wiki's way out for Minthara; with none, they were led up through the prison into the towers' hall and its guards, 2026-12-23.)
     ("SCL_Main_A", [-103.25, 5.32, -152.75], [-100.25, 5.07, -149.75]),
+    // (The orthon's lair, from its main ledge west to the one whose broken stair goes on down to the Chamber of Command: 4.5 m, a metre more than the weaker of the party are let jump
+    // over a drop, linked. The party left the lair by the map for want of it, 2026-12-29. Straight across: aslant it was three centimetres more than Gale jumps.)
+    ("SCL_Main_A", [-666.25, -7.08, -722.75], [-670.75, -8.08, -722.75]),
+    // (The lava cave west of the Adamantine Forge, on the way to the island with the monk's amulet: down off its eastern ledge and over a tongue of the lava, 3.6 m each. The level's map has
+    // ground all along, under the lava too; what the game calls dangerous of it was asked spot by spot, 2026-12-29.)
+    ("WLD_Main_A", NARROWS[0], NARROWS[1]),
+    ("WLD_Main_A", NARROWS[2], NARROWS[3]),
 ];
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
@@ -455,9 +494,34 @@ fn stepped(grid: &Grid, a: Node, b: Node, at: Pos) -> bool {
     false
 }
 
+/// What the level's secret doors and walls have in their names.
+const SECRET: &str = "Secret";
+/// Those with it in their names that are no secret once one stands before them: the big door behind the statues of Lathander, a doorway on to the corridor of traps. (Held to be shut, the
+/// party walked out of the crèche to come to the corridor some other way, and back in, for five minutes, 2026-12-29.)
+const NO_SECRET: [&str; 1] = ["S_CRE_SecretSunPassageDoor"];
+
+/// Whether a thing `named` so is a hidden door or wall, that stays shut until it is found: none that `leads` elsewhere, which is used as it stands, and no lever of one.
+pub(super) fn is_secret(named: &str, leads: bool) -> bool {
+    let holds = |words: [&str; 2]| words.iter().any(|w| named.contains(w));
+    named.contains(SECRET) && holds(["Door", "Wall"]) && !holds(["Button", "Lever"]) && !leads && !NO_SECRET.iter().any(|open| named.starts_with(open))
+}
+
+/// Whether `a` and `b` are on the same side of the line `leaf`, as seen from above.
+pub(super) fn same_side(leaf: super::barrier::Line, a: Pos, b: Pos) -> bool {
+    let side = |p: Pos| (leaf[1][0] - leaf[0][0]) * (p[2] - leaf[0][2]) - (leaf[1][2] - leaf[0][2]) * (p[0] - leaf[0][0]);
+    side(a) * side(b) > 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_door_that_leads_on_is_no_secret() {
+        assert!(is_secret("S_SHA_SilentLibrary_SecretDoor", false));
+        assert!(!is_secret("S_TELEPORT_SecretSunDoor", true) && !is_secret("S_CRE_SecretSunPassageDoor", false), "the way behind the statues of Lathander");
+        assert!(!is_secret("S_GOB_SecretDoor_Lever", false));
+    }
 
     #[test]
     fn a_door_without_ground_under_it_is_a_way_between_its_two_sides() {

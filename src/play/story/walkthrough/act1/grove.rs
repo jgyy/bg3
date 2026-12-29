@@ -869,7 +869,7 @@ pub(in crate::play::story::walkthrough) const BACK: &[Objective] = &[
     // Rath, (-460.5, 0.8, -25.9). Dialog DEN_AttackOnDen_DruidOpposed: "You've done it. You brought Halsin back. Thank you.",
     // "I'm just here for the reward." (offered where he promised or Halsin sent the host), "Take this rune - you'll need it.":
     // the Rune of the Wolf, which mends the fourth rune of the library (journal DEN_Conflict/RathRewarded, no experience).
-    // The library's runes and the vault under them are left: the bot cannot set the rune in its socket yet (see grove.md).
+    // What it opens is `side::hidden::vault`.
     Objective {
         optional: true,
         prefer: &["just here for the reward", "think nothing of it"],

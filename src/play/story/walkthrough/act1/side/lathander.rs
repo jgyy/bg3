@@ -93,6 +93,13 @@ const TRAPS_EXIT: &str = "S_CRE_BloodOfLathander_ExitTrapsArea_6754c8a5-88ff-450
 const SUNRISE: &str = "S_CRE_LathanderStatue_Sunrise_9bd2faa5-426c-4250-8f8f-3e60618fe2d5";
 /// The rusted statue of the sunset (Act1b_CRE_StatuePuzzle.txt:10, 99-108): it turns once a blow of ten harm has loosened it; its heading is right between 85 and 95.
 const SUNSET: &str = "S_CRE_LathanderStatue_Sunset_4bb6dfc7-c5ad-474b-b4b6-a265d82c4cba";
+/// The pedestal under it: grease about it takes the rust off as well as a blow does (Act1b_CRE_StatuePuzzle.txt:78-91).
+const SUNSET_BASE: &str = "S_CRE_LathanderStatue_Base_Sunset_aaa3809c-fdb2-4cc3-af99-89488ae544e7";
+/// The name of the greasing of it, which is sure: four of the party struck at the statue for a blow of ten harm and never dealt it, its panel stayed shut, and the way to the Blood with it
+/// (2026-12-29).
+const GREASE: &str = "grease the rusted statue of the sunset";
+/// The statue of the sunset faces the dusk, or its panel is open.
+const DUSK: Done = Done::Either(&Done::Facing(SUNSET, 85, 95), &Done::Opened(STATUE_DOOR));
 /// The name of the blow at the rusted statue (an objective done by its heading or, failing that, by being given up).
 const LOOSEN: &str = "loosen the rusted statue of the sunset with a blow";
 /// The crest is had, or no longer asked for. (Never told by the journal's own flag of its being found: that one is set for as long as a talk or an event asks for it, and the crest was passed
@@ -202,14 +209,17 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         undo: &LOST,
         needs: Some(&Done::Flag(BARRIER_DOWN)),
-        ..plain(LOOSEN, "CRE_Main_A", Goal::Attack(SUNSET), Done::Either(&Done::Facing(SUNSET, 85, 95), &Done::Either(&Done::Opened(STATUE_DOOR), &Done::GivenUp(LOOSEN))))
+        with: &[GALE],
+        ..plain(GREASE, "CRE_Main_A", Goal::Cast(crate::play::story::strikes::GREASE, SUNSET_BASE), Done::Either(&DUSK, &Done::GivenUp(GREASE)))
     },
+    // (With nobody by who has the spell.)
     Objective {
         optional: true,
         undo: &LOST,
-        needs: Some(&Done::Flag(BARRIER_DOWN)),
-        ..plain("turn the statue of the sunset to the dusk", "CRE_Main_A", Goal::Use(SUNSET), Done::Either(&Done::Facing(SUNSET, 85, 95), &Done::Opened(STATUE_DOOR)))
+        needs: Some(&Done::Both(&Done::Flag(BARRIER_DOWN), &Done::Apart(GALE))),
+        ..plain(LOOSEN, "CRE_Main_A", Goal::Attack(SUNSET), Done::Either(&DUSK, &Done::GivenUp(LOOSEN)))
     },
+    Objective { optional: true, undo: &LOST, needs: Some(&Done::Flag(BARRIER_DOWN)), ..plain("turn the statue of the sunset to the dusk", "CRE_Main_A", Goal::Use(SUNSET), DUSK) },
     // The corridor of the pulse traps (Act1b_CRE_CrecheTraps.txt): its two Dawnbreakers are disarmed from beside them (`loot::traps::hurling`), the first and last of its barriers of light fall with
     // their crystals, the second is gone round over the rocks (`chart::ladders`). Its end sets the journal's "GotThroughTraps", which reads as unset again once the crest is in the panel: the
     // party walked back to it, 2026-12-25.

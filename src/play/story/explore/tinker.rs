@@ -255,10 +255,19 @@ pub(super) fn standing(player: &Player, ids: &[String], owned: bool) -> Result<V
     Ok(found)
 }
 
+/// How long after the steps were looked over they are not looked over again before a journey.
+const LOOKED_OVER: Duration = Duration::from_secs(4);
+
 /// Where everything is touched (the prologue's ship), a second look at the end of each pass `name`, about its own ground: the ground and the things no walk led to
 /// are tried again (doors opened and ladders climbed since may lead to them now), once. None where nothing was left out, and the second time, when what was
 /// never reached is told.
 pub(super) fn look_again(player: &mut Player, level: &str, name: &str) -> Option<Step> {
+    // (What came open since the steps were last looked over is asked for before the party goes elsewhere: the wall of the Masons' cellar was opened, the map taken out of it at once, and the
+    // whole way back walked for the treasure map that lay twelve metres off, 2026-12-29.)
+    if player.story.explore.nearness.far_off.is_some_and(|at| at.elapsed() > LOOKED_OVER) {
+        player.story.explore.nearness.far_off = None;
+        return Some(Step::Acted(format!("{name}: what can be done from here is looked over once more")));
+    }
     if !super::super::loot::touch::everything_on(level) {
         return None;
     }

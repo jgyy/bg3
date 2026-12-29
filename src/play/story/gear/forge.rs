@@ -15,7 +15,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::loot::jars;
-use crate::play::story::walkthrough::{Done, Goal, Objective, Smithy};
+use crate::play::story::walkthrough::{Done, Gap, Goal, Objective, Smithy};
 use crate::play::story::{orders, party, travel};
 use crate::play::{Player, Step};
 
@@ -41,6 +41,8 @@ const SOCKETS: [Socket; 2] = [
 ];
 /// The lever of the hammer, on the platform; the forge filled, it lets the platform down first.
 pub(crate) const HAMMER: &str = "S_UND_AdamantineForge_Lever_21e51504-13c0-49c2-93aa-dbc113503297";
+/// The lever that sends the platform up again.
+const RAISER: &str = "S_UND_AdamantineForge_UpLever_557dc463-8f18-40fc-80df-1b35cffbcb33";
 /// The valve that lets the lava in, on the floor below, and wakes Grym at its first turn.
 pub(crate) const VALVE: &str = "S_UND_AdamantineForge_LavaValve_1e41fc87-86c8-415c-8090-2b79230f4ce6";
 /// Grym, the forge's guardian.
@@ -119,6 +121,8 @@ pub(crate) struct Forge {
     worked: Option<(&'static str, Instant)>,
     /// how many times each part was worked
     times: std::collections::HashMap<&'static str, u32>,
+    /// How many times each has been told to jump from the platform's rim to the cave.
+    leaps: std::collections::HashMap<String, u32>,
     /// since when the others are waited for on the platform
     aboard: Option<Instant>,
     /// when the others were last called up to the host (see [`sees_to`])
@@ -133,18 +137,38 @@ pub(crate) struct Forge {
 
 /// The step that takes the party to the cave west of the forge, where the chest with the monk's amulet stands.
 pub(crate) const TO_THE_CAVE: &str = "jump off the forge's platform to the cave of the monk's amulet";
-/// The platform's south-west rim while it is up, and the ledge of the cave across the lava from it, three metres off and a little lower. (The level's map has no ground on the raised
-/// platform, so no way of its own leads over; bg3.wiki, Help the Cursed Monk: "from the forge platform in its upper position, the party can jump to reach the side cave".)
-const LEAP: (Pos, Pos) = ([-571.5, -6.9, 225.2], [-574.25, -7.3, 224.0]);
+/// The platform's western rim while it is up, and the tip of the cave's ledge across the lava from it. (The level's map has no ground on the platform, so no way of its own leads over;
+/// bg3.wiki, Help the Cursed Monk: "from the forge platform in its upper position, the party can jump to reach the side cave". The first rim, two metres farther out, hangs over the ledge
+/// that runs round the pit: sent there, all four were set down on that, fourteen metres below, 2026-12-29.)
+const LEAP: (Pos, Pos) = ([-569.25, -6.8, 226.75], [-574.0, -7.3, 224.75]);
+/// Where on the ledge each lands, one after the other as the game lets it not: seen from the rim, 2026-12-29. (At its very tip, a metre nearer, and at the next spot to that, nobody was let.)
+const LANDINGS: [Pos; 3] = [LEAP.1, [-574.25, -7.3, 224.0], [-574.75, -7.2, 224.75]];
+/// How far everybody gets over there, in metres: Gale and Shadowheart, held to jump 4.5 m, made it as well.
+const OVER: f64 = 6.2;
+/// How near the last of its ground the map is no longer asked for the way to the platform, in metres: it has none of the stair's foot, and the host stood before the "wall" it took that for, a
+/// minute and a half long, five metres short of the platform (2026-12-29).
+const ON_THE_STAIR: f64 = 9.0;
+/// Where on the platform one steps from the shore's stair, with nothing but it above the pit.
+const ABOARD_AT: Pos = [-559.6, -7.4, 231.5];
+/// The height between the last of the shore and the platform's own ground.
+const PLANKS: f64 = -6.4;
+/// How many times the party is fetched out from beneath the platform before the cave is left.
+const FALLEN_MOST: u32 = 2;
+/// The way down to the platform while it is down: from the foot of the shore's stair through the mists onto it, some eight metres out (what lies closer is hidden by the shore's edge, and the
+/// spell goes eighteen).
+const DOWN_TO_IT: Gap =
+    Gap { shrine: RAISER, waypoint: WAYPOINT, from: [-567.5, -5.7, 238.5], stone: None, spots: &[[-560.5, -20.4, 233.3], [-562.0, -20.4, 234.3], [-559.5, -20.4, 234.5], [-563.0, -20.4, 233.0]] };
+/// How far from the platform's middle one below stands on it or by it, in metres.
+const BELOW: f64 = 25.0;
 /// How near the rim one jumps from it, in metres, how long one part of the way is given before it is told again, and how long the whole of it.
-const LEAPING: (f64, Duration, Duration) = (1.5, Duration::from_secs(4), Duration::from_secs(90));
+const LEAPING: (f64, Duration, Duration) = (0.3, Duration::from_secs(4), Duration::from_secs(120));
 
 /// Whether whoever stands at `at` is on the cave's side of the jump.
 fn in_the_cave(at: Pos) -> bool {
-    at[0] <= LEAP.1[0] + 1.0 && at[1] < GROUND.0 && flat_distance(at, LEAP.1) < flat_distance(at, LEAP.0)
+    at[0] <= LEAP.1[0] + 1.0 && at[1] < GROUND.0 && at[1] > DOWN && flat_distance(at, LEAP.1) < flat_distance(at, LEAP.0)
 }
 
-/// Takes the party over the raised platform to its rim, and has each jump to the cave's ledge from there. Given up where the platform is down, or after [`LEAPING`]'s time.
+/// Takes the party over the raised platform to its rim, and has each jump to the cave's ledge from there; the platform is raised first where it is down. Given up after [`LEAPING`]'s time.
 fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     let given_up = |player: &mut Player, why: &str| {
         log_info!(LOG, "{}: {why}: given up", o.name);
@@ -152,12 +176,47 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         player.story.give_up(o.name);
         Step::Acted(format!("gave up on {}", o.name))
     };
-    if player.bridge.position(HAMMER)?.is_none_or(|at| at[1] < RESTS.0 - 0.2) {
-        return Ok(given_up(player, "the platform is not up"));
+    // (Given its whole time to come to rest: with the hammer's lever at its height already and the stair not joined to it yet, no way led onto it, and the engine set all four down on the ledge
+    // beneath, fourteen metres under the rim they were to jump from, 2026-12-29.)
+    if player.story.gear.forge.worked.is_some_and(|(what, at)| what == RAISER && at.elapsed() < TAKES) {
+        return Ok(Step::Waited(format!("{}: the platform comes up", o.name)));
     }
+    // (Down since Grym was called: a lever of its own brings it up again, once he is beaten or was never called.)
+    if player.bridge.position(HAMMER)?.is_none_or(|at| at[1] < RESTS.0 - 0.2) {
+        // (Its lever goes down with it, fifteen metres under the last of the shore: one of the party goes down to it through the mists, which hurts nobody, and comes up on it. The four stood at the
+        // shore a minute, no walk leading down, 2026-12-29.)
+        for member in party(player)? {
+            if player.bridge.position(&member)?.is_some_and(|at| at[1] < DOWN && flat_distance(at, HUB) < BELOW) {
+                return pull(player, &member, o, RAISER);
+            }
+        }
+        if player.bridge.position(who)?.is_some_and(|here| flat_distance(here, SHORE) > CUT_OFF) {
+            come(player, who, o, RAISER)?;
+            return Ok(Step::Acted(format!("{}: on the way to the forge", o.name)));
+        }
+        return crate::play::story::strikes::gap::vanish(player, who, o, &DOWN_TO_IT);
+    }
+    travel::came_back(player);
     let Some(here) = player.bridge.position(who)? else { return Ok(Step::Waited("the host is nowhere".into())) };
+    // (Beneath it with the platform up, no way leads out but the map.)
+    for member in party(player)? {
+        if player.bridge.position(&member)?.is_none_or(|at| at[1] > DOWN || flat_distance(at, HUB) > BELOW) {
+            continue;
+        }
+        player.story.gear.forge.crossing = Default::default();
+        if player.story.gear.forge.times.get("fallen").is_some_and(|times| *times >= FALLEN_MOST) {
+            return Ok(given_up(player, "one of the party is beneath the platform again"));
+        }
+        player.story.waypoints.owed.press(o.name);
+        let off = crate::play::story::waypoint::travel(player, WAYPOINT);
+        if off {
+            *player.story.gear.forge.times.entry("fallen").or_default() += 1;
+            log_info!(LOG, "{}: {member} is beneath the platform: out by the map", o.name);
+        }
+        return Ok(Step::Acted(format!("{}: out from beneath the platform by the map", o.name)));
+    }
     // (By the map to the last of its ground, as to any part of the forge.)
-    if !in_the_cave(here) && flat_distance(here, HUB) > NEAR.0 && flat_distance(here, SHORE) > 2.0 {
+    if !in_the_cave(here) && flat_distance(here, HUB) > NEAR.0 && (flat_distance(here, SHORE) > ON_THE_STAIR || here[1] > GROUND.0) {
         come(player, who, o, HAMMER)?;
         return Ok(Step::Acted(format!("{}: on the way to the platform", o.name)));
     }
@@ -172,14 +231,24 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         if at[1] > GROUND.0 || flat_distance(at, HUB) > travel::MAX_ORDER || player.story.gear.forge.crossing.1.get(&member).is_some_and(|t| t.elapsed() < paced) {
             continue;
         }
-        if flat_distance(at, LEAP.0) > LEAPING.0 {
-            player.bridge.move_to(&member, LEAP.0, "Run", "bg3bot_forge")?;
-        } else if crate::play::story::chart::leap(player, &member)? >= flat_distance(at, LEAP.1) {
-            let Some(spot) = travel::harm::lava::landing(player, &member, LEAP.1, Vec::new())? else { continue };
-            log_info!(LOG, "{}: {member} jumps from the platform's rim to the cave, {:.1} m", o.name, flat_distance(at, spot));
-            player.bridge.jump_to(&member, spot, true)?;
+        if at[1] > PLANKS {
+            log_info!(LOG, "{}: {member} goes onto the platform from {at:.1?}", o.name);
+            player.bridge.move_to(&member, ABOARD_AT, "Run", "bg3bot_forge")?;
         } else {
-            return Ok(given_up(player, "one of the party does not jump that far"));
+            // (Whoever has the ledge within its leap goes; the others come up to the rim, one in another's place as it is left.)
+            let tries = player.story.gear.forge.leaps.get(&member).copied().unwrap_or(0);
+            let spot = LANDINGS[tries as usize % LANDINGS.len()];
+            if flat_distance(at, spot) <= OVER.max(crate::play::story::chart::leap(player, &member)?) {
+                *player.story.gear.forge.leaps.entry(member.clone()).or_default() += 1;
+                log_info!(LOG, "{}: {member} jumps from the platform's rim to {spot:.2?}, {:.1} m", o.name, flat_distance(at, spot));
+                player.bridge.jump_to(&member, spot, true)?;
+            } else if flat_distance(at, LEAP.0) > LEAPING.0 {
+                log_info!(LOG, "{}: {member} walks over the platform to its rim from {at:.1?}", o.name);
+                player.bridge.move_to(&member, LEAP.0, "Run", "bg3bot_forge")?;
+            } else {
+                log_info!(LOG, "{}: {member} at the rim is {:.1} m from the ledge", o.name, flat_distance(at, spot));
+                continue;
+            }
         }
         player.story.gear.forge.crossing.1.insert(member.clone(), Instant::now());
         told = Some(member);
@@ -433,6 +502,8 @@ fn come(player: &mut Player, who: &str, o: &Objective, part: &str) -> Result<boo
                 travel::walk_to(player, who, SHORE, "bg3bot_forge")?;
             } else if flat_distance(here, SHORE) > CUT_OFF {
                 // (No way on from here: by the map, to its own waypoint.)
+                // (With leave to go back to where it left a moment ago for something else.)
+                player.story.waypoints.owed.press(o.name);
                 let off = crate::play::story::waypoint::travel(player, WAYPOINT);
                 log_info!(LOG, "{}: cut off from the forge, {:.0} m from its shore: {}", o.name, flat_distance(here, SHORE), if off { "by the map" } else { "no journey now" });
             }
@@ -557,6 +628,27 @@ pub(crate) fn smith(player: &mut Player, who: &str, o: &Objective, smithy: &'sta
     Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
 }
 
+/// Sets `thing` into the empty holder `of` by whichever of the game's windows opens as it is used; whether it went in. Given up after [`WORKED_MOST`] tries.
+pub(super) fn fill(player: &mut Player, who: &str, name: &'static str, of: &str, thing: &str) -> Result<bool, BridgeError> {
+    let times = player.story.gear.forge.times.entry("holder").or_default();
+    *times += 1;
+    let turn = *times as usize;
+    if *times > WORKED_MOST {
+        log_info!(LOG, "{name}: {thing} does not go into {of}: given up");
+        player.story.give_up(name);
+        return Ok(false);
+    }
+    log_info!(LOG, "{name}: {who} opens {of} for {thing} (time {turn})");
+    player.bridge.use_item(who, of, "bg3bot_forge")?;
+    let window = shown(player, |screen| [&INSERT, &COMBINE].into_iter().find(|window| screen.has_widget(window.name)))?;
+    let Some(window) = window else {
+        crate::play::trade::note_screen(player, "holder");
+        log_info!(LOG, "{name}: no window opened at {of}");
+        return Ok(false);
+    };
+    fit(player, who, name, of, thing, window, turn, &|player| Ok(!carried(player, thing)?))
+}
+
 /// Whether one of the party has `thing` in its packs.
 fn carried(player: &Player, thing: &str) -> Result<bool, BridgeError> {
     for member in player.bridge.players()? {
@@ -591,29 +683,72 @@ fn fit(player: &mut Player, who: &str, name: &str, of: &str, thing: &str, window
         log_info!(LOG, "{name}: no window opened at {of}");
         return Ok(false);
     }
-    if !Screen::new(player.bridge.ui()?).has_widget(super::PANEL.0) {
-        player.bridge.input(&json!([{ "key": super::PANEL.1 }]))?;
-    }
     let held = |player: &Player, screen: &Screen| -> Result<Option<[f64; 2]>, BridgeError> {
         let cells = player.bridge.cells_held()?;
         let guid = thing.rsplit('_').next().unwrap_or(thing).to_string();
-        Ok(screen.walk().into_iter().find(|n| cells.get(&n.id).is_some_and(|h| h.item.contains(&guid))).and_then(Node::centre))
+        let all: Vec<[f64; 2]> = screen.walk().into_iter().filter(|n| cells.get(&n.id).is_some_and(|h| h.item.contains(&guid))).filter_map(Node::centre).collect();
+        Ok(best_shown(&all, &|at| list_over(screen, at)))
     };
     let since = Instant::now();
-    let mut from = None;
+    let (mut from, mut last, mut pressed) = (None, None, false);
     while from.is_none() && since.elapsed() < SHOWN {
-        std::thread::sleep(Duration::from_millis(150));
-        from = held(player, &Screen::new(player.bridge.ui()?))?;
+        std::thread::sleep(Duration::from_millis(250));
+        let screen = Screen::new(player.bridge.ui()?);
+        let at = held(player, &screen)?;
+        // (The game lays the pack open beside the Combine window by itself, a moment after it: the key pressed then shut one panel for another, and the wolf's rune was dragged from where it had
+        // been a moment before, 2026-12-29. Taken for lying there once it is found in one place twice.)
+        // (And one scrolled out of its list only once the pack itself has had time to open: the party's own list beside it shows the same thing, below its edge.)
+        let out = |at: [f64; 2]| list_over(&screen, at).is_some_and(|list| !in_list(list, at));
+        from = at.filter(|&spot| at == last && (since.elapsed() > PACK_OPENS * 2 || !out(spot)));
+        last = at;
+        if !pressed && since.elapsed() > PACK_OPENS && ![super::PANEL.0, "CharacterPanel"].into_iter().any(|panel| screen.has_widget(panel)) {
+            pressed = true;
+            player.bridge.input(&json!([{ "key": super::PANEL.1 }]))?;
+        }
     }
     crate::play::trade::note_screen(player, "insert");
     let mut screen = Screen::new(player.bridge.ui()?);
     let scale = crate::play::trade::screen_scale(player, &screen)?;
-    // (The window comes up in the middle, over a part of the pack: the ore lay under it, each drag took the window along instead, and after six of them the forge was given up, 2026-12-25.)
-    if let Some((from, off)) = from.and_then(|from| Some((from, off_it(covers(&screen, window)?, from)?))) {
-        log_info!(LOG, "{name}: {thing} lies under the window: it is drawn aside");
-        drag(player, from, off, scale)?;
-        std::thread::sleep(Duration::from_millis(250));
+    // (The rest of a full pack lies below its list's edge, and a drag from there takes hold of whatever is on the screen in its stead: the character's sheet came up three times, and the wolf's
+    // rune stayed in the pack, 2026-12-29.)
+    // (One panel gives way to another as the window comes up: the place found was of the party's own lists, gone from the screen by now, and nothing told that the thing was out of view there,
+    // 2026-12-29. Looked for once more on the screen as it is.)
+    let since = Instant::now();
+    from = held(player, &screen)?;
+    while from.is_none() && since.elapsed() < PACK_OPENS {
+        std::thread::sleep(Duration::from_millis(150));
         screen = Screen::new(player.bridge.ui()?);
+        from = held(player, &screen)?;
+    }
+    for _ in 0..SCROLLS {
+        let Some(at) = from else { break };
+        let Some([left, top, wide, high]) = list_over(&screen, at) else { break };
+        if in_list([left, top, wide, high], at) {
+            break;
+        }
+        let over = [left + wide / 2.0, top + high / 2.0].map(|v| (v * scale).round() as i64);
+        player.bridge.input(&json!([{ "move": over }, { "wait": 2 }, { "wheel": if at[1] > top { -SCROLL } else { SCROLL } }]))?;
+        std::thread::sleep(Duration::from_millis(350));
+        screen = Screen::new(player.bridge.ui()?);
+        from = held(player, &screen)?;
+    }
+    // (The window comes up in the middle, over a part of the pack: the ore lay under it, each drag took the window along instead, and after six of them the forge was given up, 2026-12-25.)
+    if let Some((at, off)) = from.and_then(|from| Some((from, off_it(covers(&screen, window)?, from)?))) {
+        log_info!(LOG, "{name}: {thing} lies under the window: it is drawn aside");
+        drag(player, at, off, scale)?;
+        // (The hand's whole way takes the game some thirty frames, and the window was looked at after a quarter of a second: "does not budge", 2026-12-29.)
+        let since = Instant::now();
+        let mut over = true;
+        while over && since.elapsed() < BUDGES {
+            std::thread::sleep(Duration::from_millis(150));
+            screen = Screen::new(player.bridge.ui()?);
+            over = covers(&screen, window).and_then(|over| off_it(over, at)).is_some();
+        }
+        // (The window stays where it is now and then: Gale's column lay under it for six drags, and Grym was never called. Another's is clear of it, 2026-12-29.)
+        if over {
+            log_info!(LOG, "{name}: the window does not budge");
+            from = None;
+        }
     }
     let to = screen.widget(window.name).and_then(|w| w.named(window.place)).and_then(|place| place.named("Presenter").or(Some(place))).and_then(Node::centre);
     log_info!(LOG, "{name}: {thing} is on show at {from:?}, the window's free place at {to:?}");
@@ -621,7 +756,7 @@ fn fit(player: &mut Player, who: &str, name: &str, of: &str, thing: &str, window
     if from.is_none() {
         let others: Vec<String> = party(player)?.into_iter().filter(|member| !same(member, who)).collect();
         if let Some(holder) = others.get(turn % others.len().max(1)) {
-            log_info!(LOG, "{name}: {thing} lies too far down a full pack: {holder} is handed it");
+            log_info!(LOG, "{name}: {thing} lies too far down a full pack, or under the window: {holder} is handed it");
             player.bridge.call("ToInventory", &[json!(thing), json!(holder), json!(1), json!(0), json!(0)])?;
         }
     }
@@ -644,6 +779,33 @@ fn fit(player: &mut Player, who: &str, name: &str, of: &str, thing: &str, window
     Ok(set)
 }
 
+/// How long the game is given to lay a pack open beside the window before it is opened by its key.
+const PACK_OPENS: Duration = Duration::from_millis(900);
+/// How long the window is given to follow the hand that draws it aside.
+const BUDGES: Duration = Duration::from_millis(2000);
+/// How many times a pack is scrolled for what lies beyond its list's edge, and by how many turns of the wheel each time.
+const SCROLLS: usize = 12;
+/// See [`SCROLLS`].
+const SCROLL: i32 = 2;
+
+/// The part of the screen that shows the list the cell at `at` is one of, whether the cell is in view there or scrolled out of it.
+fn list_over(screen: &Screen, at: [f64; 2]) -> Option<[f64; 4]> {
+    let here = |node: &Node| node.centre().is_some_and(|c| (c[0] - at[0]).abs() < 1.0 && (c[1] - at[1]).abs() < 1.0);
+    let lists = screen.walk().into_iter().filter(|n| n.kind == "ScrollContentPresenter" && n.walk().into_iter().any(here));
+    lists.filter_map(|n| n.rect).min_by(|a, b| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))
+}
+
+/// Whether the spot `at` lies in view in the list shown at `[left, top, wide, high]`.
+fn in_list([_, top, _, high]: [f64; 4], at: [f64; 2]) -> bool {
+    at[1] > top && at[1] < top + high
+}
+
+/// Of the places `all` one thing is shown at, the first in view in its list (`list` tells where that is shown), else one of no list, else the first.
+fn best_shown(all: &[[f64; 2]], list: &dyn Fn([f64; 2]) -> Option<[f64; 4]>) -> Option<[f64; 2]> {
+    let seen = |at: &&[f64; 2]| list(**at).is_some_and(|list| in_list(list, **at));
+    all.iter().find(seen).or_else(|| all.iter().find(|at| list(**at).is_none())).or(all.first()).copied()
+}
+
 /// Drags what lies at `from` on the screen to `to`, the screen's own places `scale` times those of its tree.
 fn drag(player: &Player, from: [f64; 2], to: [f64; 2], scale: f64) -> Result<(), BridgeError> {
     let dot = |[x, y]: [f64; 2]| [(x * scale).round() as i64, (y * scale).round() as i64];
@@ -661,6 +823,11 @@ const FRAME: f64 = 30.0;
 /// The ground the forge's window covers: left, top, right and bottom.
 fn covers(screen: &Screen, window: &Window) -> Option<[f64; 4]> {
     let widget = screen.widget(window.name)?;
+    // (Its parts tell less than its frame, which reaches a hundred and eighty points beyond them to the left: the rune's cell lay under it, and the window was dragged along for it, three times,
+    // 2026-12-29.)
+    if let Some([left, top, wide, high]) = widget.named("DragableWidget").and_then(|w| w.rect) {
+        return Some([left, top, left + wide, top + high]);
+    }
     let parts: Vec<[f64; 4]> = ["Title", window.place, window.close, window.button].iter().filter_map(|name| widget.named(name)?.rect).collect();
     let least = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::min);
     let most = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::max);
@@ -696,6 +863,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_thing_is_taken_where_it_is_in_view() {
+        let list = |at: [f64; 2]| (at[0] < 600.0).then_some([199.0, 262.0, 317.0, 650.0]);
+        assert_eq!(best_shown(&[[277.5, 965.5], [1048.5, 523.5]], &list), Some([1048.5, 523.5]), "not below its list's edge");
+        assert_eq!(best_shown(&[[277.5, 965.5]], &list), Some([277.5, 965.5]), "where it is shown nowhere else");
+        assert_eq!(best_shown(&[[1048.5, 523.5], [277.5, 500.0]], &list), Some([277.5, 500.0]));
+        assert_eq!(best_shown(&[], &list), None);
+    }
+
+    #[test]
     fn the_hardiest_draws_grym_on_whoever_leads() {
         let party = |of: &[(i64, &str)]| of.iter().map(|(hp, who)| (*hp, who.to_string())).collect::<Vec<_>>();
         let posts = Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart"), (52, "Laezel"), (43, "Wyll")]), "Karlach").unwrap();
@@ -715,8 +891,8 @@ mod tests {
         assert!(off(LEAP.1) < 54.0 && off(LEAP.0) > 55.5);
         assert!(in_the_cave(LEAP.1) && in_the_cave([-600.0, -7.5, 221.0]) && in_the_cave(chest));
         assert!(!in_the_cave(LEAP.0) && !in_the_cave(HUB) && !in_the_cave(SHORE));
-        // (A jump anybody makes, and from the rim, not from its shore.)
-        assert!(flat_distance(LEAP.0, LEAP.1) < 3.5 && flat_distance(LEAP.0, SHORE) < 17.0);
+        // (A jump all four made on 2026-12-29, and from the rim, not from its shore.)
+        assert!(flat_distance(LEAP.0, LEAP.1) < 5.4 && LANDINGS.iter().all(|at| flat_distance(LEAP.0, *at) < OVER) && flat_distance(LEAP.0, SHORE) < 17.0);
     }
 
     #[test]

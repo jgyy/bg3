@@ -49,6 +49,8 @@ const FALLEN: &str = "CRE_Templar_State_Defeated_72fed344-b60d-44f3-a895-4bfb3fe
 const TURNED: &str = "CRE_General_State_CrecheTurnedHostile_e183e7dc-c07a-4093-91dc-7814375c9582";
 /// The hunt of the crèche that has turned.
 pub(crate) const TURNED_HUNT: &str = "fight down the crèche that has turned on the party";
+/// The walk through the halls of the crèche that has turned, once its warriors have fallen.
+pub(crate) const TURNED_HALLS: &str = "explore the halls of the crèche that has turned";
 /// The Inquisitor has nothing (more) to be shown.
 const INQUISITOR_DONE: Done = Done::Either(&Done::Flag(LIT), &Done::Either(&Done::Flag(ENTERED), &Done::Dead(INQUISITOR)));
 
@@ -212,6 +214,10 @@ pub(crate) const LINE: &[Objective] = &[
     Objective { optional: true, ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), needs: Some(&Done::Flag(TURNED)), ..plain(TURNED_HUNT, "CRE_Main_A", Goal::Hunt, Done::GivenUp(TURNED_HUNT)) },
 ];
 
+/// Its halls, dormitories and stores with nobody left to mind: come back for later they are a land away. (After the infirmary's parasites, where the hunt ends: explored first, the party went out
+/// by the upper floor, by the map to the entrance and 146 m back down for them, 2026-12-29.)
+pub(crate) const HALLS: &[Objective] = &[Objective { optional: true, needs: Some(&Done::Flag(TURNED)), ..plain(TURNED_HALLS, "CRE_Main_A", Goal::Explore, Done::GivenUp(TURNED_HALLS)) }];
+
 /// How far the rocks of the Astral Prism reach from the guardian's cave, in metres (the crèche lies some 1,100 m off).
 const PRISM_WIDE: f64 = 150.0;
 
@@ -262,6 +268,8 @@ mod tests {
     #[test]
     fn the_crèche_is_turned_on_the_party_only_once_its_egg_is_settled() {
         assert!(matches!(LINE[0].needs, Some(Done::Both(_, Done::Both(egg, _))) if **egg == EGG_SETTLED));
+        let at = |name: &str| super::super::super::MAIN_LINE.iter().position(|o| o.name == name);
         assert_eq!(LINE.last().map(|o| o.name), Some(TURNED_HUNT));
+        assert!(at(TURNED_HUNT) < at("take the parasite of the infirmary's office") && at("take the parasite of the infirmary's office") < at(TURNED_HALLS), "where the hunt ends");
     }
 }

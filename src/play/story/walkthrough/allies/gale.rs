@@ -25,6 +25,16 @@ const MYSTRA_HEARD: &str = "ORI_Gale_State_MystraOM_40a7e59c-2473-504b-27ec-b290
 const MYSTRA_REFUSED: &str = "ORI_Gale_MystraOM_State_RefusedOM_617d8194-0aa8-4fd9-9c8c-c6fd545afd64";
 /// The button that slides the brick wall north of the vault's portal room aside.
 const WALL_BUTTON: &str = "PUZ_GEN_CONST_Button_B_000_c1a0e3cd-8e37-48b6-8518-8389668471c3";
+/// The party is in the Sorcerous Vault, with the way out of it near.
+const IN_VAULT: Done = Done::Near(FROM_VAULT, 150.0);
+/// The levers behind the vault's doors of Silver and of Wish.
+const SILVER_LEVER: &str = "S_Lever_PortalActivation_cdd37cac-d2ed-4869-9c9b-277664fb3b09";
+/// (See [`SILVER_LEVER`].)
+const WISH_LEVER: &str = "S_Lever_PortalActivation_000_4bf8c89d-4249-4be0-952f-786aedbe57ad";
+/// The doors they open: no lock-pick does it, only the spell.
+const KARSUS_ROOM: &str = "S_DOOR_Karsus_Locked_fc3cf07f-3c43-4a41-a9e4-75c86fee7669";
+/// (See [`KARSUS_ROOM`].)
+const ELMINSTERS_ROOM: &str = "S_DOOR_Elminster_Locked_caa5ad9a-c348-478b-91b7-4ae972e6c109";
 /// The brick wall.
 const BRICK_WALL: &str = "S_SlideWall_A_0e42521f-3864-4f45-a30e-b3f1b49399c5";
 /// The lamp of the djinni Yafeu.
@@ -113,6 +123,27 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         apart: true,
         needs: Some(&OFFICE_OPEN),
         ..plain("go down into the Sorcerous Vault", "CTY_Main_A", Goal::Use(TO_VAULT), Done::SetFoot("CTY_SorcerousSundriesBasement"))
+    },
+    // The vault's riddle of doors, each of which leads to another room (bg3.wiki "Sorcerous Vault", and the level's own data): Silverhand, Abjuration, and Silver, where a lever opens the
+    // room of Karsus; Silverhand, Evocation, and Wish, where one opens Elminster's. The map knows where each leads, and the plates before them as the traps they are.
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&IN_VAULT),
+        ..plain(
+            "pull the lever behind the vault's door of Silver",
+            "CTY_Main_A",
+            Goal::UseOnce(SILVER_LEVER),
+            Done::Either(&Done::Opened(KARSUS_ROOM), &Done::Either(&Done::Held(ANNALS), &Done::Flag(KARSUS_READ))),
+        )
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&IN_VAULT),
+        ..plain("pull the lever behind the vault's door of Wish", "CTY_Main_A", Goal::UseOnce(WISH_LEVER), Done::Either(&Done::Opened(ELMINSTERS_ROOM), &CODEX_HAD))
     },
     Objective {
         optional: true,

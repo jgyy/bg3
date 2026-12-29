@@ -5,8 +5,12 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{HURT, LOG};
+use crate::bridge::osi::flat_distance;
 use crate::bridge::BridgeError;
 use crate::play::combat::budget::{payable, Cost};
+use crate::play::combat::kit;
+use crate::play::story::chart::CHAMBER_LIP;
+use crate::play::story::walkthrough::CHAMBER_LOOK;
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -96,6 +100,12 @@ pub(super) fn mend(
 
 /// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
 const PATCHED: f64 = 0.7;
+/// How much of its life a member jumps down into the Chamber of Command with at least: the thirteen metres cost nearly half of it.
+const FALLS_WITH: f64 = 0.8;
+/// How near the drop into it everybody stands for a scroll of Feather Fall to be read there, in metres: the spell reaches nine about its reader.
+const FEATHERED: f64 = 8.0;
+/// How long the first by that drop wait for the rest.
+const LIP_WAIT: Duration = Duration::from_secs(10);
 /// How long after a blow struck out of a fight the party is still under fire.
 const UNDER_FIRE: Duration = Duration::from_secs(3);
 /// How long a potion drunk or a healing cast is given to take before the next.
@@ -114,7 +124,8 @@ const PATCH_SPELLS_INN: u32 = 10;
 pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Step>, BridgeError> {
     // (And at the burning inn, where no long rest may be had: the party went in at one hit point, and burnt.)
     let inn = player.story.holding_inn.0;
-    let ahead = inn || player.story.current().is_some_and(|o| o.rested);
+    // (And before the drop into the Chamber of Command, which costs nearly half of one's health.)
+    let ahead = inn || player.story.current().is_some_and(|o| o.rested || o.name == CHAMBER_LOOK);
     if !ahead && breather || player.state.in_combat() || player.state.in_dialog() {
         return Ok(None);
     }
@@ -124,8 +135,16 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
         return Ok(None);
     }
     let (least, spells, why) = if ahead { (PATCHED, PATCH_SPELLS, "before the fight ahead") } else { (HURT, HELPED_MENDS, "before the party goes on") };
-    let least = player.campaign.difficulty.share(least);
+    // (A fall costs the same of whoever falls, however mild the campaign: healed up for it, where no scroll of Feather Fall is to be read at the lip.)
+    let drops = player.story.current().is_some_and(|o| o.name == CHAMBER_LOOK);
     let party = crate::play::story::party(player)?;
+    let falls = drops && !kit::has_feathers(player, &party)?;
+    let least = if falls { FALLS_WITH } else { player.campaign.difficulty.share(least) };
+    if drops && !falls {
+        if let Some(step) = feathered(player, &party)? {
+            return Ok(Some(step));
+        }
+    }
     for member in &party {
         let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
         if hp <= 0 || max <= 0 || hp as f64 >= least * max as f64 {
@@ -140,6 +159,26 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
         }
     }
     Ok(None)
+}
+
+/// Has a scroll of Feather Fall read for the `party` once all of it stands by the drop into the Chamber of Command, the first there waiting [`LIP_WAIT`] for the rest: the step. (The host went over
+/// the lip before the others had come up, the scroll unread: the fall took three quarters of their health, 2026-12-29.)
+fn feathered(player: &mut Player, party: &[String]) -> Result<Option<Step>, BridgeError> {
+    let mut by_it = 0;
+    for member in party {
+        by_it += usize::from(player.bridge.position(member)?.is_some_and(|at| flat_distance(at, CHAMBER_LIP) < FEATHERED && (at[1] - CHAMBER_LIP[1]).abs() < 3.0));
+    }
+    if by_it == 0 {
+        player.story.upkeep.by_the_lip = None;
+        return Ok(None);
+    }
+    if by_it < party.len() && player.story.upkeep.by_the_lip.get_or_insert_with(Instant::now).elapsed() < LIP_WAIT {
+        return Ok(Some(Step::Waited("the party comes up to the drop, for a scroll of Feather Fall".into())));
+    }
+    let Some(done) = kit::feathers(player, party)? else { return Ok(None) };
+    log_info!(LOG, "{done}");
+    player.story.upkeep.patched = Some(Instant::now());
+    Ok(Some(Step::Acted(done)))
 }
 
 /// Says what lies about `down`, found down again within [`DOWN_AGAIN`] of being helped up: the living enemies near, and whether the

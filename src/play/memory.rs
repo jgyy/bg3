@@ -159,6 +159,9 @@ pub struct Memory {
     /// whether the campaign is played for its quests (see `story::walkthrough::questing`)
     #[serde(default)]
     pub quests: bool,
+    /// whether every part of every land is walked over in it (see `story::walkthrough::questing`)
+    #[serde(default)]
+    pub everywhere: bool,
     /// what the campaign has earned of the game's achievements by its own deeds (see `play::steam::earned`)
     #[serde(default)]
     pub earned: super::steam::earned::Earned,
@@ -216,7 +219,7 @@ impl Memory {
 impl Player {
     /// Takes up what was kept of the runs before.
     pub(super) fn take_up(&mut self, kept: &Memory) {
-        (self.cheat.on, self.questing.on) = (kept.cheat, kept.quests);
+        (self.cheat.on, self.questing.on, self.questing.everywhere.0) = (kept.cheat, kept.quests, kept.everywhere);
         self.saved_ledger = kept.saved_spent.clone();
         self.saved_history = kept.earlier_spent.clone();
         self.saved_epochs = kept.saved_epochs.clone();
@@ -260,7 +263,9 @@ impl Player {
         self.travel.chart.restore_jumps(&kept.jumps_failed, &kept.jumps_refused);
         self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
         self.story.loot.finds.seen_to.clone_from(&kept.finds);
-        (self.steam.anew, self.steam.earned) = (kept.quests, kept.earned.clone());
+        // (A campaign that sees everything of its lands makes no way of its own for an achievement the account has: a hireling was hired, brought up five levels and let go again, Lae'zel left
+        // behind meanwhile, with all 54 of them had: "help reduce wasted movements", the user, 2026-12-29.)
+        (self.steam.anew, self.steam.earned) = (kept.quests && !kept.everywhere, kept.earned.clone());
         self.steam.earned.books(&kept.read_at);
         let forgotten = self.story.loot.books.restore(&kept.read, &kept.read_at);
         if forgotten > 0 {
@@ -376,6 +381,7 @@ impl Player {
             made: self.state.made.clone(),
             cheat: self.cheat.on,
             quests: self.questing.on,
+            everywhere: self.questing.everywhere.0,
             earned: self.steam.earned.clone(),
         };
         if now != *kept {

@@ -143,6 +143,8 @@ pub(crate) struct Shot {
     throwing: Option<(String, i64)>,
     /// the bomb laid before rubble to warn off those who stand by it: the rubble, the bomb, and when it was laid
     warned: Option<(String, String, Instant)>,
+    /// the bags of blackpowder laid by rubble, to be set off there
+    bags: Vec<String>,
     /// since when a watcher on its round has been by what is to be blown up, and when it was last seen there
     patrol: Option<(Instant, Instant)>,
     /// the rubble [`BREAKER`] was cast at last, the hit points it had then, and how many casts in a row, of whatever slot, have left it with those
@@ -327,16 +329,6 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     if player.story.shot.bombed.as_ref().is_some_and(|(at, _, when)| same(at, obj) && when.elapsed() < BOMB_LANDS) {
         return Ok(Some(Step::Waited(format!("{}: a bomb is on its way", o.name))));
     }
-    let amount = |player: &Player, item: &str| -> Result<i64, BridgeError> {
-        Ok(player
-            .bridge
-            .query("GetStackAmount", &[serde_json::json!(item), serde_json::Value::Null, serde_json::Value::Null])?
-            // (The game answers with two numbers, the stack's count the second: read by the first alone, three bombs were one, and the party went to the camp for a
-            // second it already had, 2026-12-20.)
-            .map(|a| a.iter().skip(1).filter_map(serde_json::Value::as_i64).max().unwrap_or(1))
-            .unwrap_or(1)
-            .max(1))
-    };
     let mut carried: Vec<(String, String, i64)> = Vec::new();
     for member in &members {
         if let Some(item) = player.bridge.item_in_inventory(BOMB.0, member)? {
@@ -484,6 +476,13 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     player.story.shot.bombed = Some((obj.to_string(), thrown + 1, Instant::now()));
     player.story.used_at = Some(Instant::now());
     Ok(Some(Step::Acted(format!("{}: threw a bomb", o.name))))
+}
+
+/// How many of `item` its stack holds.
+fn amount(player: &Player, item: &str) -> Result<i64, BridgeError> {
+    let answer = player.bridge.query("GetStackAmount", &[serde_json::json!(item), serde_json::Value::Null, serde_json::Value::Null])?;
+    // (The game answers with two numbers, the stack's count the second: read by the first alone, three bombs were one, and the party went to the camp for a second it already had, 2026-12-20.)
+    Ok(answer.and_then(|a| a.iter().skip(1).filter_map(serde_json::Value::as_i64).max()).unwrap_or(1).max(1))
 }
 
 /// The spells of lightning, the cheapest first; the orb last (it leaves lightning on the ground it bursts over) but for the touch (it
@@ -689,6 +688,8 @@ const CAST_REACH: f64 = 15.0;
 const CAST_EVERY: Duration = Duration::from_secs(6);
 /// How many times it is cast before the objective is given up.
 const CASTS: u32 = 3;
+/// The spell that greases the ground about a thing, cast once for it.
+pub(super) const GREASE: &str = "Target_Grease";
 
 /// Has a party member by `obj` who knows `spell` and can pay for it cast it at `obj` for the objective (the host first), one cast at a
 /// time and [`CASTS`] at most; where nobody has a slot left for it the party rests, and where nobody knows it the objective is given up.
@@ -696,6 +697,12 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
     let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
     if times > 0 && player.story.used_at.is_some_and(|t| t.elapsed() < CAST_EVERY.div_f64(player.speed.max(1.0))) {
         return Ok(Step::Waited(format!("{}: {spell} is cast", o.name)));
+    }
+    // (Grease lies for ten turns, and what is to be done with it is the next step's.)
+    if times > 0 && spell == GREASE {
+        log_info!(LOG, "{}: the grease lies about {obj}: on with what it is for", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("{} done", o.name)));
     }
     if times >= CASTS {
         log_info!(LOG, "{}: {spell} was cast at {obj} {times} times and nothing came of it: given up", o.name);

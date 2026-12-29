@@ -59,6 +59,15 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
     }
 }
 
+/// Whether `need` asks for a quest owed somewhere ([`Done::Owed`]), alone or with another.
+pub(super) fn for_quests(need: &Done) -> bool {
+    match need {
+        Done::Owed(_) => true,
+        Done::Both(a, b) | Done::Either(a, b) => for_quests(a) || for_quests(b),
+        _ => false,
+    }
+}
+
 /// Asks in one request what the level's objectives will be told done by: asked one by one at every step, each a tick of
 /// the game, they made each step a large part of a second, the party standing meanwhile.
 pub(super) fn foresee(player: &Player, host: &str, level: &str) -> Result<(), BridgeError> {

@@ -23,8 +23,8 @@ const COMES_UP: Duration = Duration::from_millis(1500);
 /// How long after all carried was read the packs are looked through again.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// What the names of things to be read hold. (A treasure map too: read, the Masons' Guild's shows the hidden wall in Moonrise's cellar and
-/// the mounds of its prison, `Act2_MOO_HiddenTreasure.txt`.)
-const READABLE: [&str; 12] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList", "TreasureMap"];
+/// the mounds of its prison, `Act2_MOO_HiddenTreasure.txt`. And the Arcane Tower's poems, whose lines its automaton answers to.)
+const READABLE: [&str; 13] = ["BOOK_", "Poem", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList", "TreasureMap"];
 /// What the names of things that look it and are not to be used hold (a scroll used is a spell cast).
 /// (The notes of the Nautiloid's laboratory tell of nothing any quest asks for: five seconds each, 2026-12-24.)
 const NOT_READABLE: [&str; 8] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter", "TUT_Lab_Book"];

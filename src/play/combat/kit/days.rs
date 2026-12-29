@@ -51,6 +51,8 @@ const SHOVEL: (&str, &str, &str) = ("QUEST_FOR_SCROLL_SummonQuasit_6b881dce-b87f
 /// The scroll of disguise self, the spell of the choice it gives that makes a gnome of whoever reads it (small enough for a hole in a
 /// wall), the status it leaves, and what it is written down under until the next long rest.
 const GNOME: (&str, &str, &str, &str) = ("LOOT_SCROLL_DisguiseSelf_b3376ca4-393c-4191-aa67-a02c94d6a236", "Shout_DisguiseSelf_Gnome_Female", "DISGUISE_SELF_GNOME_FEMALE", "kit:gnome");
+/// The scroll of Feather Fall, its spell (which holds for those near as well), the status it leaves, and what it is written down under until the next long rest.
+const FEATHERS: (&str, &str, &str, &str) = ("LOOT_SCROLL_FeatherFall_82cbfcd2-cf80-4acd-9f1f-51835693b0e6", "Shout_FeatherFall", "FEATHER_FALL", "kit:feathers");
 /// The cleric's death ward (a spell of the fourth level, a touch, that lasts until the next long rest), the status it leaves, and what it is written
 /// down under until the next long rest.
 const DEATH_WARD: (&str, &str, &str) = ("Target_DeathWard", "DEATH_WARD", "kit:death-ward");
@@ -282,6 +284,24 @@ pub(crate) fn small(player: &mut Player, members: &[String], who: &str) -> Resul
         player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
     }
     Ok(Some(false))
+}
+
+/// Whether the party holds a scroll of Feather Fall.
+pub(crate) fn has_feathers(player: &Player, members: &[String]) -> Result<bool, BridgeError> {
+    Ok(holder(player, members, FEATHERS.0, "")?.is_some())
+}
+
+/// Has whoever holds a scroll of Feather Fall read it for the party about them, before a deep drop: what was done, None once no fall hurts them, or with none to read.
+pub(crate) fn feathers(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    let (template, spell, status, key) = FEATHERS;
+    let Some((reader, _)) = holder(player, members, template, "")? else { return Ok(None) };
+    if player.combat.ledger.spent(reader, key) > 0 || player.bridge.has_status(reader, status)? {
+        return Ok(None);
+    }
+    player.bridge.use_spell(reader, spell, reader)?;
+    spend(player, reader, template)?;
+    player.combat.ledger.spent.entry(guid(reader).to_string()).or_default().insert(key.to_string(), 1);
+    Ok(Some(format!("{reader} reads a scroll of Feather Fall for the party")))
 }
 
 /// Where `item`, out of `reader`'s own pack, is a scroll that calls a helper, has them read it: whether it was one, and was read. (An

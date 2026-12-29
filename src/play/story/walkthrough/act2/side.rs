@@ -265,7 +265,8 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         rested: true,
-        prefer: &["veritable sage", "smirk", "nod", "of course", "i am", "accept"],
+        // (Shadowheart's own answers first, which ask for no roll: a nod to the first statue lost its throw, and the altar gave nothing, 2026-12-29.)
+        prefer: &["bow your head", "with shar's words", "shar's child", "veritable sage", "smirk", "nod", "of course", "i am", "accept"],
         ..plain("honour the sanctuary's three statues", "SCL_Main_A", Goal::UseEach(STATUE_PLAQUES), Done::Either(&Done::Flag(STATUES_HONOURED), &Done::Flag(SANCTUARY_BLESSED)))
     },
     Objective {

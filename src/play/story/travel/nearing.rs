@@ -27,6 +27,45 @@ pub(crate) struct Walks {
     came: Vec<(String, Vec<Instant>, bool)>,
     /// how long the way to each was when it was first gone up to, how long it is now, and since when
     ways: Vec<(String, f64, f64, Instant)>,
+    /// the engine's own walk of whoever was sent to use something
+    using: Option<OwnWay>,
+}
+
+/// How long the engine's own walk to what one is to use is let go on at the most, and how long the walker may stand still in it.
+const OWN_WAY: (Duration, Duration) = (Duration::from_secs(40), Duration::from_secs(1));
+
+/// The engine's own walk of one sent to use something: it knows ways the map does not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OwnWay {
+    /// when the use was ordered
+    ordered: Instant,
+    /// where the walker was last seen to have moved to
+    at: Pos,
+    /// when that was
+    moved: Instant,
+    /// whether it is over: whatever moves the walker from then on is another order
+    over: bool,
+}
+
+impl OwnWay {
+    /// The next look, the walker at `at` for the use ordered at `ordered`, `now`.
+    fn next(before: Option<Self>, ordered: Instant, at: Pos, now: Instant) -> Self {
+        let mut way = before.filter(|w| w.ordered == ordered).unwrap_or(Self { ordered, at, moved: now, over: false });
+        if flat_distance(way.at, at) + (way.at[1] - at[1]).abs() >= STIRRED {
+            (way.at, way.moved) = (at, now);
+        }
+        way.over |= now.duration_since(way.moved) >= OWN_WAY.1 || now.duration_since(ordered) >= OWN_WAY.0;
+        way
+    }
+}
+
+/// Whether `who`, sent at `ordered` to use something, is still walking there by the engine's own way. (The Soft-Step trial's hidden wall has its button on the far side: the engine led Astarion round to
+/// it by the gaps the moving walls had left, and he was called back to the near side after four seconds, time after time, for three minutes and a half, 2026-12-29.)
+pub fn on_its_own_way(player: &mut Player, who: &str, ordered: Instant) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    let way = OwnWay::next(player.travel.nearing.using, ordered, at, Instant::now());
+    player.travel.nearing.using = Some(way);
+    Ok(!way.over)
 }
 
 impl Walks {
@@ -195,9 +234,36 @@ pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
     player.travel.nearing.now.as_ref().is_some_and(|n| n.key == key && n.stalled())
 }
 
+/// How far from its landing one steps aside, in metres: at least, to leave it to the next, and at the most; and how much higher or lower than it stands.
+const OFF_IT: (f64, f64, f64) = (1.2, 3.0, 1.0);
+
+/// The ground about a `landing` to step aside to for one who stands at `from`: the farthest of it with a clear line there.
+pub(super) fn off_the_landing(player: &Player, landing: Pos, from: Pos) -> Option<Pos> {
+    let level = |p: &Pos| (p[1] - from[1]).abs() <= OFF_IT.2 && flat_distance(*p, landing) >= OFF_IT.0;
+    let mut near: Vec<Pos> = chart::ground_about(player, landing, OFF_IT.1, 0.5).into_iter().filter(level).collect();
+    near.sort_by(|a, b| flat_distance(*b, landing).total_cmp(&flat_distance(*a, landing)));
+    near.into_iter().find(|p| chart::clear(player, from, *p) == Some(true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engines_own_way_to_a_use_is_let_go_on_while_the_walker_moves() {
+        let begun = Instant::now();
+        let after = |ms: u64| begun + Duration::from_millis(ms);
+        let mut way = OwnWay::next(None, begun, [0.0; 3], begun);
+        for k in 1..60 {
+            way = OwnWay::next(Some(way), begun, [f64::from(k), 0.0, 0.0], after(200 * k as u64));
+            assert!(!way.over, "twelve seconds round about, on the move all the time");
+        }
+        let still = OwnWay::next(Some(way), begun, way.at, after(13_000));
+        assert!(still.over, "a second on one spot");
+        assert!(OwnWay::next(Some(still), begun, [70.0, 0.0, 0.0], after(13_200)).over, "another order moves it now");
+        assert!(!OwnWay::next(Some(still), after(14_000), still.at, after(14_000)).over, "sent anew");
+        assert!(OwnWay::next(Some(way), begun, [90.0, 0.0, 0.0], after(41_000)).over, "forty seconds at the most");
+    }
 
     #[test]
     fn a_way_round_something_is_not_held_against_the_walker() {

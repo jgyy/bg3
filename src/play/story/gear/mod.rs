@@ -877,7 +877,7 @@ const SOCKET_PACE: Duration = Duration::from_secs(6);
 /// them in. (The game's window for it takes the gems by a drag; what the drag ends in is what is done here: the
 /// story is told the gems were set in the altar, as the game tells it, and the gems are gone from the pack.) The
 /// step, or None when the party has too few gems.
-pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&str], count: usize) -> Result<Option<Step>, BridgeError> {
+pub fn socket(player: &mut Player, who: &str, name: &'static str, altar: &str, gems: &[&str], count: usize) -> Result<Option<Step>, BridgeError> {
     if player.story.gear.socketed.is_some_and(|t| t.elapsed() < SOCKET_PACE) {
         return Ok(Some(Step::Waited(format!("{name}: the gems are set in"))));
     }
@@ -894,11 +894,17 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
         log_info!(LOG, "{name}: the party has {} of the {count} gems {altar} takes", held.len());
         return Ok(None);
     }
-    let generator = altar.contains("ArcaneTower_Generator");
+    let generator = altar.contains("ArcaneTower_Generator") || altar.contains("BrainReadingDevice");
     if !travel::walk_up(player, who, altar, SOCKET_NEAR, if generator { GENERATOR_FAR } else { SOCKET_FAR }, name)? {
         return Ok(Some(Step::Acted(format!("{name}: walking up to the altar"))));
     }
     held.truncate(count);
+    // (The library's holder becomes another thing with the rune in it, which only the game's own window makes of it.)
+    if altar.contains("WolfRuneSocket") {
+        forge::fill(player, who, name, altar, held[0].0)?;
+        player.story.gear.socketed = Some(Instant::now());
+        return Ok(Some(Step::Acted(format!("{name}: at the holder"))));
+    }
     for (gem, owner) in &held {
         if !same(owner, who) {
             log_info!(LOG, "{name}: {owner} hands {gem} to {who}");
@@ -908,7 +914,7 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
     let null = "NULL_00000000-0000-0000-0000-000000000000";
     let gem = |i: usize| held.get(i).map_or(null, |(g, _)| *g);
     log_info!(LOG, "{name}: {who} sets {} in {altar}", held.iter().map(|(g, _)| *g).collect::<Vec<_>>().join(", "));
-    // (The tower's generator is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
+    // (The tower's generator, and the colony's reader of minds, is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
     player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(if generator { altar } else { gem(0) })])?;
     // (The story takes the first gem out of the world itself; the others went into the altar with it. Not the skeleton's script: the forsaken skull stayed in the
     // pack, and the sewers' headless ghost followed whoever carried it, 2026-12-21. Nor

@@ -296,6 +296,11 @@ pub(crate) const TOWER_BELOW: &str = "S_Ramazith_LeverTrap_Beyond_f5824998-4a17-
 /// (See [`TOWER_BELOW`].)
 pub(crate) const TOWER_ABOVE: &str = "S_Ramazith_LeverTrap_Beyond_002_c93dd308-94ce-4d39-afc8-e05423442690";
 
+/// Whether the game's `answer` to `GetCanInteract` is that nobody may use the thing (one it does not know tells nothing).
+fn nobody_may(answer: &Value) -> bool {
+    answer.get("ok").and_then(Value::as_bool) == Some(true) && answer.pointer("/args/1").and_then(Value::as_i64) == Some(0)
+}
+
 /// Whether `item` is one of the story's own ways (see [`STORY_WAYS`]): a passage, never a door to open on a walk past it.
 pub(super) fn story_way(item: &str) -> bool {
     STORY_WAYS.iter().any(|(way, ..)| *way == item)
@@ -407,8 +412,15 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         // for a way, it led the party over the roofs after it, to and fro, 2026-12-17.)
         let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "IsOnStage", "args": [d, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
-        let away = doors.iter().zip(&answers).filter(|(d, a)| !story_way(d) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0)).map(|(d, _)| d.clone());
+        let ringed = super::climbing::ring_had(player)?;
+        let hidden = |d: &str| !story_way(d) && !(ringed && super::climbing::shown_by_the_ring(d));
+        let away = doors.iter().zip(&answers).filter(|(d, a)| hidden(d) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0)).map(|(d, _)| d.clone());
         player.travel.chart.fixtures.gone.extend(away);
+        // (Nor what the game lets nobody use as yet: the stair under the wolf's statue in the druids' library, its four runes unlit, was gone down for the spear in the vault, 2026-12-29. No player can.)
+        let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "GetCanInteract", "args": [d, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        let kept = doors.iter().zip(&answers).filter(|(d, a)| hidden(d) && nobody_may(a)).map(|(d, _)| d.clone());
+        player.travel.chart.fixtures.gone.extend(kept);
         // (The Arcane Tower's lifts are dead until its generator has power: a button of one only waited for a platform that never came, under the hall's
         // turrets, 2026-12-19.)
         if !player.bridge.flag(TOWER_POWER, crate::play::story::NULL_GUID)? {
@@ -452,7 +464,8 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let dropped = |l: &Link| player.travel.chart.tired.get(&l.item).is_some_and(|at| at.elapsed() < LADDER_TIRED);
     let worn = |l: &Link| dropped(l) || l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item) && !(picks && locks.may_pick(item));
-    let fighting = player.state.in_combat();
+    // (What is chosen for after the fight is measured as after it: the morgue, 52 m off by its door, was told as no walk leads to with the last enemy still up, and the vines 583 m off chosen, 2026-12-29.)
+    let fighting = player.state.in_combat() && !player.story.explore.nearness.choosing;
     let away = |l: &Link| fighting && l.one_way && flat_distance(l.low, l.high) > FIGHT_PASSAGE;
     let with_her = leads_her_out(player);
     let shut = |l: &Link| {
@@ -869,6 +882,13 @@ pub(super) fn out_of_sight(player: &mut Player, who: &str, door: &str, why: &str
 mod tests {
     use super::*;
     use crate::play::story::walkthrough::Done;
+
+    #[test]
+    fn what_the_game_lets_nobody_use_is_no_passage() {
+        assert!(nobody_may(&json!({ "ok": true, "args": ["S_Stair", 0] })));
+        assert!(!nobody_may(&json!({ "ok": true, "args": ["S_Door", 1] })));
+        assert!(!nobody_may(&json!({ "ok": false, "args": ["S_OfAnotherLand", 0] })), "a thing the game does not know now");
+    }
 
     #[test]
     fn a_door_is_to_be_opened_where_the_objective_is_done_by_it() {

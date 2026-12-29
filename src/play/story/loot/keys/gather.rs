@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{lies, Errand, LOG};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::objects::Object;
 use crate::play::story::loot::lock;
+use crate::play::story::walkthrough::{Goal, MAIN_LINE};
 use crate::play::story::{chart, party};
 use crate::play::Player;
 
@@ -71,6 +72,12 @@ pub(super) fn open_next(player: &mut Player, host: &str, lock: &str) -> Result<(
     Ok(())
 }
 
+/// Whether a step of the line that goes unseen takes `key` itself: its ground is that step's, walls and all. (The Soft-Step trial's, taken by the way before its trial was begun: the walls about it
+/// had slid for nobody, the party stood shut in between them for a minute and a save was loaded, 2026-12-29.)
+fn lines_own(key: &str) -> bool {
+    MAIN_LINE.iter().any(|o| !o.unseen.is_empty() && matches!(o.goal, Goal::Take(what) if same(what, key)))
+}
+
 /// Sets out for a key that lies near the host and opens something shut still, where a short walk leads to one.
 pub(super) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if player.story.loot.keys.ring.looked.is_some_and(|at| at.elapsed() < EVERY) {
@@ -87,7 +94,7 @@ pub(super) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     }
     let Some(from) = player.bridge.position(host)? else { return Ok(()) };
     let left = &player.story.loot.keys.left;
-    let all: Vec<(String, Vec<String>)> = player.story.loot.keys.ring.keys.iter().filter(|(key, _)| !left.contains(key)).cloned().collect();
+    let all: Vec<(String, Vec<String>)> = player.story.loot.keys.ring.keys.iter().filter(|(key, _)| !left.contains(key) && !lines_own(key)).cloned().collect();
     if all.is_empty() {
         return Ok(());
     }
@@ -154,5 +161,11 @@ mod tests {
             object("S_PLA_Mug", None, false),
         ];
         assert_eq!(ring(&objects), vec![("S_PLA_RoomKey_g".to_string(), vec!["S_PLA_RoomDoor_g".to_string(), "S_PLA_RoomChest_g".to_string()])]);
+    }
+
+    #[test]
+    fn a_key_a_trial_hides_is_the_trials_own() {
+        assert!(lines_own("S_SHA_LightTrialGoalKey_c3daa5ff-0f98-4cff-adcf-cb9cf9d8f993"));
+        assert!(!lines_own("S_SCL_Chest_Key_010_0cf86a83-6b66-4371-84a3-334269921dc8"));
     }
 }

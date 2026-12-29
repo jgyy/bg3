@@ -82,7 +82,7 @@ fn shaped(name: &str) -> bool {
 #[test]
 fn the_flags_guards_and_undos_of_the_new_steps_are_the_games_names() {
     let own = [side::ZEVLOR_POD, side::ZEVLOR_TALK];
-    for o in side::LINE.iter().chain(prison::LINE).chain(moonrise::AFTER).chain(descent::LAB).chain(side::FORGE).chain(own.iter()) {
+    for o in side::LINE.iter().chain(prison::LINE).chain(moonrise::TOWERS).chain(descent::LAB).chain(side::FORGE).chain(own.iter()) {
         let mut seen = Vec::new();
         flags(&o.done, &mut seen);
         if let Some(need) = o.needs {
@@ -179,18 +179,22 @@ fn the_second_acts_quests_name_steps_of_the_line() {
 }
 
 #[test]
-fn balthazars_rooms_the_hidden_wall_and_the_towers_beasts_are_gone_over_between_the_roof_and_the_jump() {
+fn the_hidden_wall_balthazars_rooms_and_the_towers_beasts_are_gone_over_between_the_hall_and_the_roof() {
     let order = [
-        "fight Ketheric on the roof of Moonrise",
+        "strike down the last necromites in Moonrise's prison",
+        "hunt down the last of the shadow-cursed lands",
+        "go to the spot the Masons' map marks in Moonrise's cellar",
+        "break the hidden wall in Moonrise's cellar",
         "open the door to Balthazar's rooms",
         "open the inner door of Balthazar's rooms",
         "pull the safe book on Balthazar's shelf",
         "take the heart from Balthazar's rooms",
         "set the heart on Balthazar's altar",
         "read Balthazar's secret book behind the bookcase",
-        "go to the spot the Masons' map marks in Moonrise's cellar",
-        "break the hidden wall in Moonrise's cellar",
+        moonrise::TOWERS_WALK,
         "clear Moonrise Towers of what is left",
+        "storm Moonrise Towers up to the door of its roof",
+        "fight Ketheric on the roof of Moonrise",
         "grow to level 8 before the colony",
         "jump down after Ketheric into the colony",
     ];
@@ -198,8 +202,8 @@ fn balthazars_rooms_the_hidden_wall_and_the_towers_beasts_are_gone_over_between_
     // (The map is taken in the town long before: its cellar is what the wall waits on.)
     assert!(at("take the Masons' treasure map") < at("fight Ketheric on the roof of Moonrise"));
     assert!(at("read the masons' log in their hidden cellar") < at("take the Masons' treasure map"));
-    for o in moonrise::AFTER {
-        assert!(o.optional, "{} is a side matter", o.name);
+    for o in moonrise::TOWERS {
+        assert!(o.optional && o.needs.is_some(), "{} is a side matter, and waits for the hall", o.name);
     }
     // (Never the trapped books: the safe one only, and the circle's answers never craft the lantern.)
     assert!(MAIN_LINE.iter().all(|o| !matches!(o.goal, Goal::Use(item) | Goal::UseOnce(item) if item.contains("TrapBook_002") || item.contains("TrapBook_003") || item.contains("TrapBook_004"))));

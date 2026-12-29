@@ -12,6 +12,7 @@
 //!
 //! The scroll is spent with the reading (the story's call that casts it takes nothing out of the pack).
 
+use super::super::blasts::Packed;
 use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
 use crate::bridge::osi::{flat_distance, guid, Pos};
@@ -225,24 +226,21 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
     Ok(None)
 }
 
-/// The scroll of a burst `who` reads now where it catches `least` of `foes` or more and none of the party: the scroll, its spell, its
-/// cost and the enemy it is read at, if its pack holds one (the best first; one its reader keeps its mind on only with its mind free).
-pub(super) fn burst(player: &mut Player, who: &str, foes: &[Foe], least: usize) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
-    let bursts: Vec<(&Scroll, f64)> = SCROLLS.iter().filter_map(|s| if let Shape::Burst(radius) = s.shape { Some((s, radius)) } else { None }).collect();
-    let carried = player.bridge.items_in_inventories(&bursts.iter().map(|(s, _)| (s.template, who)).collect::<Vec<_>>())?;
+/// The scrolls of an area in `who`'s pack it may read now at `foes` (one its reader keeps its mind on only with its mind free), for the one that does the most to be read (see `blasts::packed`).
+pub(super) fn bursts(player: &Player, who: &str, foes: &[Foe]) -> Result<Vec<Packed>, BridgeError> {
+    let areas: Vec<&Scroll> = SCROLLS.iter().filter(|s| !matches!(s.shape, Shape::One | Shape::Splash(_))).collect();
+    let carried = player.bridge.items_in_inventories(&areas.iter().map(|s| (s.template, who)).collect::<Vec<_>>())?;
     let minded = player.combat.concentrating.contains(guid(who));
-    for ((scroll, radius), item) in bursts.into_iter().zip(carried) {
-        if item.is_none() || (scroll.concentration && minded) {
-            continue;
-        }
-        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
-        let Some(enemy) = tactics::blast_at(player, who, &fit, radius, scroll.range, None)? else { continue };
-        if fit.iter().find(|e| e.name == enemy).is_some_and(|at| super::crowd(&fit, at.at, radius).0 >= least) {
-            let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
-            return Ok(Some((scroll.template, scroll.spell, cost, enemy)));
-        }
-    }
-    Ok(None)
+    let may = areas.into_iter().zip(carried).filter(|(scroll, item)| item.is_some() && !(scroll.concentration && minded));
+    Ok(may
+        .map(|(scroll, _)| Packed {
+            template: scroll.template,
+            spell: scroll.spell,
+            cost: Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() },
+            crowd: 2,
+            fit: foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name)).cloned().collect(),
+        })
+        .collect())
 }
 
 /// Whether `scroll` does anything to the enemy called `name`: a humanoid for a hold, none of the undead for poison.

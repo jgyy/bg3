@@ -310,7 +310,8 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
                 (player.trade.held.choose(&open).filter(|(i, worth)| kit::raises(&open[*i]) && *worth <= purse), 0)
             }
             Want::Kit if purse > kit::reserve(level) => {
-                kit::count(player, true)?;
+                let have = kit::count(player, true)?;
+                kit::set_dearest(player, have, purse);
                 (player.trade.held.choose(&open).filter(|(_, worth)| kit::affordable(*worth, purse, kit::reserve(level))), kit::reserve(level))
             }
             Want::Supplies if purse > kept && supplies(player)? < if purse >= RICH { FILL } else { SHORT } => (choose(&open), kept),
@@ -363,16 +364,19 @@ pub(super) fn holds_picked(player: &mut Player) -> Result<i64, BridgeError> {
 }
 
 /// Something to wear or to fight with was bought: it is handed to the one it was bought for (a bow bought for one was taken up by
-/// another, who looked at the host's pack first), the place it is for is seen to, and the party's gear is looked at again.
-pub(super) fn bought(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+/// another, who looked at the host's pack first) out of the pack of its `buyer`, the place it is for is seen to, and the party's gear is looked at again.
+pub(super) fn bought(player: &mut Player, buyer: &str) -> Result<(), BridgeError> {
     if player.trade.want != Want::Gear {
         return Ok(());
     }
     let Some((fits, picked)) = player.trade.tour.as_mut().map(|tour| (tour.fits.take(), tour.picked.clone())) else { return Ok(()) };
-    if let Some((member, _)) = fits.as_ref().filter(|(member, _)| !same(member, host)) {
-        let carried = player.bridge.inventory(host)?;
+    if let Some((member, _)) = fits.as_ref() {
+        let carried = player.bridge.inventory(buyer)?;
         if let Some(item) = carried.iter().find(|item| picked.as_deref() == Some(guid(item))) {
-            player.bridge.call("ToInventory", &[json!(item), json!(member), json!(1), json!(0), json!(0)])?;
+            super::haggle::keeps(player, item);
+            if !same(member, buyer) {
+                player.bridge.call("ToInventory", &[json!(item), json!(member), json!(1), json!(0), json!(0)])?;
+            }
         }
     }
     if let Some(tour) = player.trade.tour.as_mut() {

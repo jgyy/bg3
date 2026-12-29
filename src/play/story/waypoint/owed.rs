@@ -54,6 +54,8 @@ pub(crate) struct Owed {
     marks: BTreeMap<&'static str, (String, Instant, Pos)>,
     /// the side matter whose journey is made now, nothing near being left
     released: Option<&'static str>,
+    /// the well paid step whose journey has leave whatever other is made before it
+    pressing: Option<&'static str>,
     /// when each side matter was first put off, kept over journeys until its journey is given leave
     first: BTreeMap<&'static str, Instant>,
     /// the waypoints left by the journeys of late (the one nearest where each began, and the one the journey before had set the
@@ -81,13 +83,20 @@ impl Owed {
 
     /// Whether the side matter `name` has had its journey given leave: nothing near is left, or the main story goes on next.
     pub(super) fn released(&self, name: &str) -> bool {
-        self.released == Some(name)
+        self.released == Some(name) || self.pressing == Some(name)
     }
 
     /// Gives the side matter `name` leave to have its journey made; whether that is new.
     pub(crate) fn release(&mut self, name: &'static str) -> bool {
         self.first.remove(name);
         self.released.replace(name) != Some(name)
+    }
+
+    /// Gives the well paid step `name` leave for its journey, until another is given it. (The leave alone was gone with the journey that brought the party together again after Lae'zel's leap over the
+    /// lava, and the forge she had leapt to was left for a flower a land away, 2026-12-29.)
+    pub(crate) fn press(&mut self, name: &'static str) {
+        self.pressing = Some(name);
+        self.release(name);
     }
 
     /// Owes `name` a journey to `place`, weighed from `here`; whether it was not owed one before.
@@ -134,7 +143,7 @@ impl Owed {
     /// Forgets it (a game loaded: the party stands where the save has it), but for the side matter whose journey had leave: what sent the party there does so still. (Forgotten, the way to
     /// the kuo-toa's cove was put off after each fall on it, and the party went to the goblins' camp by the map for a hunt and straight back, 2026-12-27.)
     pub(super) fn loaded(&mut self) {
-        *self = Self { released: self.released, ..Self::default() };
+        *self = Self { released: self.released, pressing: self.pressing, ..Self::default() };
     }
 }
 
@@ -212,6 +221,16 @@ mod tests {
 
     /// Where the party stands in these tests as it puts something off.
     const HERE: Pos = [100.0, 0.0, 100.0];
+
+    #[test]
+    fn a_well_paid_step_keeps_its_leave_over_a_journey_for_something_else() {
+        let mut owed = Owed::default();
+        owed.press("the mould");
+        owed.journeyed(None, "Grymforge");
+        assert!(owed.released("the mould") && !owed.released("a flower"));
+        owed.press("the ore");
+        assert!(!owed.released("the mould"), "until another has it");
+    }
 
     #[test]
     fn what_was_put_off_elsewhere_is_weighed_afresh() {

@@ -104,6 +104,9 @@ pub(crate) fn jump_share(player: &Player, who: &str) -> Result<f64, BridgeError>
 
 /// The least a stack weighs to change hands for its weight alone, in kilograms.
 const LENT_FROM: f64 = 1.5;
+/// The same of the camp's food. (Thirty-six kilograms of it in the host's sack kept Shadowheart at her limit: each thing picked up opened the packs to send one other to the camp's chest, seven
+/// times in forty seconds after one fight, two companions beside her with 60 kg to spare, 2026-12-29.)
+const FOOD_FROM: f64 = 0.8;
 /// How often the loads are looked at in a fight.
 const FIGHT_EVERY: Duration = Duration::from_secs(4);
 
@@ -112,7 +115,8 @@ impl Thing {
     /// gold, scrolls). In a fight (`pressed`) whatever nobody drinks nor wears; else only what may not go to the camp's chest, where the rest goes.
     fn lendable(&self, pressed: bool) -> bool {
         let at_hand = NEVER.iter().any(|w| self.item.contains(w));
-        !self.worn && !at_hand && self.load() >= LENT_FROM && if pressed { !self.used_up } else { self.kept() }
+        let from = if self.supply > 0 { FOOD_FROM } else { LENT_FROM };
+        !self.worn && !at_hand && self.load() >= from && if pressed { !self.used_up } else { self.kept() || self.supply > 0 }
     }
 }
 
@@ -182,13 +186,13 @@ pub(crate) fn in_battle(player: &mut Player) -> Result<Option<Step>, BridgeError
     lend(player, &members, true)
 }
 
-/// Before `who` is left in camp, what it carries of the story's goes back to `host`: held out of the party, a thing is not the party's.
+/// Before `who` is left in camp, what it carries of the story's and the food goes back to `host`: held out of the party, a thing is not the party's.
 pub(crate) fn take_back(player: &mut Player, who: &str, host: &str) -> Result<(), BridgeError> {
     if same(who, host) {
         return Ok(());
     }
     let weights = weights(player);
-    for thing in things(player, &weights, who)?.into_iter().filter(|t| !t.worn && (t.story || story::walkthrough::needed(&t.item))) {
+    for thing in things(player, &weights, who)?.into_iter().filter(|t| !t.worn && (t.story || t.supply > 0 || story::walkthrough::needed(&t.item))) {
         log_info!(LOG, "{who} hands {host} back {}", thing.item);
         player.bridge.call("ToInventory", &[json!(thing.item), json!(host), json!(thing.amount.max(1)), json!(0), json!(0)])?;
     }
@@ -198,6 +202,14 @@ pub(crate) fn take_back(player: &mut Player, who: &str, host: &str) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_food_is_shared_out_too() {
+        let food = Thing { item: "CONS_FOOD_Apple".into(), amount: 12, weight: 0.09, used_up: true, supply: 1, ..Thing::default() };
+        assert!(food.lendable(false));
+        assert!(!food.lendable(true), "nobody opens a sack in a fight");
+        assert!(!Thing { amount: 2, ..food }.lendable(false), "a bite or two stay where they are");
+    }
 
     #[test]
     fn the_strong_carry_for_the_weak() {

@@ -6,14 +6,13 @@
 //! before the main story's next step the nearest is done first; what the line names later in the same place still waits for what it names before, and so does a step that
 //! builds on one done elsewhere ([`AFTER`]). And while the land is explored or hunted over, a step of any quest a short walk off is done as the party comes by.
 
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::super::progress::{done, farming, flag_set, legs, open, rounds};
 use super::super::{gone, urge, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
-use super::{after, kids, side, LEADERS_DEAD};
+use super::{after, fights::unfought, kids, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -198,13 +197,13 @@ pub(crate) struct Nearness {
     /// the steps no way led to that were looked at for a jump held against the ways (see [`unbarred`])
     unbarred: std::collections::BTreeSet<&'static str>,
     /// when all the steps that came open were last found too far off to leave the exploring for
-    far_off: Option<Instant>,
+    pub(crate) far_off: Option<Instant>,
     /// when no walk was last found to lead to any step, where the host stood, and the step taken up for want of one
     none_led: Option<(Instant, Pos, Option<&'static str>)>,
     /// whether the walks asked for now are those to steps yet to be chosen (the story's steps go into ground no roaming leads to)
     pub(crate) choosing: bool,
     /// the walks between the steps, as far as they are known
-    pub(in crate::play::story::walkthrough) legs: legs::Legs,
+    pub(in crate::play::story) legs: legs::Legs,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
@@ -497,6 +496,9 @@ pub(in crate::play::story::walkthrough) fn nearest(
     if !out_of_reach.is_empty() {
         log_info!(LOG, "no walk leads now to: {}", out_of_reach.join(", "));
     }
+    if after::waits_in_vain(player, here, &out_of_reach)? {
+        return nearest(player, host, candidates, then, anyhow);
+    }
     let mut reached: Vec<(&'static Objective, f64, Pos)> = placed.iter().zip(walks).filter_map(|((o, at), walk)| walk.map(|walk| (*o, walk, *at))).collect();
     reached.sort_by(|a, b| a.1.total_cmp(&b.1));
     if player.story.lead.quests && player.state.level.as_deref() == Some(LAND) {
@@ -511,7 +513,8 @@ pub(in crate::play::story::walkthrough) fn nearest(
             return Ok(None);
         }
     }
-    if let Some(paid) = well_paid(player, &free) {
+    let walks = |name: &str| reached.iter().find(|(o, ..)| o.name == name).map(|(_, walk, _)| *walk);
+    if let Some(paid) = well_paid(player, &free, &walks, reached.first().map(|(_, walk, _)| *walk)) {
         return Ok(Some((paid, 0.0)));
     }
     // (The lake is crossed once, with this shore done: fifty metres off, the raft was the second stop of a round whose others all lay behind it, 2026-12-25.)
@@ -524,6 +527,7 @@ pub(in crate::play::story::walkthrough) fn nearest(
     reached.truncate(STOPS);
     let stops: Vec<(f64, Pos)> = reached.iter().map(|(_, walk, at)| (*walk, *at)).collect();
     let planned = round(&stops, onward, &|a, b| player.story.explore.nearness.legs.between(a, b));
+    player.story.explore.nearness.legs.round = planned.iter().map(|&k| reached[k].2).collect();
     if planned.len() > 1 {
         let told: Vec<String> = planned.iter().map(|&k| format!("{} ({:.0} m)", reached[k].0.name, reached[k].1)).collect();
         log_info!(LOG, "the round ahead: {}", told.join(", "));
@@ -600,7 +604,7 @@ const PAY_DOUBLE: (i64, [&str; 7]) = (
         "go down the stairs behind the wardrobe to the Zhentarim's hideout",
         "report to Zarys in the Zhentarim's hideout",
         "read the Necromancy of Thay to its last page",
-        super::fights::unfought::TRUE_SOULS,
+        unfought::TRUE_SOULS,
     ],
 );
 
@@ -609,22 +613,44 @@ fn waits_to_pay_more(name: &str, level: i64) -> bool {
     level < PAY_DOUBLE.0 && PAY_DOUBLE.1.contains(&name)
 }
 
-/// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth the seven hundred and fifty points the
-/// party lacked for the sixth level while it went the round of the Underdark's errands. ("so close to level 6 fast earn exp", the user, 2026-12-25.)
-/// (And the gnolls at the Risen Road's edge: a level 3 party 87 points short of the fourth was sent after a dead man's pockets with those four 130 m off, "so close to level 4 faster level up",
-/// the user, 2026-12-26.)
-/// (And the goblins' camp with its leaders dead, then their temple's last guards: seven hundred points that lay about for the taking, 2026-12-28.)
-const WELL_PAID: [(&str, i64); 4] = [(side::forge::CASTS, 5), (super::fights::unfought::CAMP_LEFT, 4), (super::fights::unfought::TEMPLE_LEFT, 4), (after::GNOLLS, 3)];
+/// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth seven hundred and fifty points ("so close to
+/// level 6 fast earn exp", the user, 2026-12-25), the goblins' camp with its leaders dead and their temple's last guards seven hundred, and the gnolls the last of the third level. The toll collector of Reithwin pays 1,160.
+const WELL_PAID: [(&str, i64); 5] = [("face the toll collector of Reithwin", 7), (side::forge::CASTS, 5), (unfought::CAMP_LEFT, 4), (unfought::TEMPLE_LEFT, 4), (after::GNOLLS, 3)];
 
-/// The best paid fight that can be had now among the steps `free` to be taken up; it has leave for its journey by the map.
-fn well_paid(player: &mut Player, free: &[&'static Objective]) -> Option<&'static Objective> {
+/// The steps on the way to the best paid fights of the depths, Nere's and Grym's, the farthest along first, for a party of the fifth level that wants the sixth: gone to before what lies as near or
+/// farther, once nothing is left at the party's feet (see [`AT_ITS_FEET`]). ("getting close to level 6 faster level up", the user, 2026-12-29: a round of errands lay before both.)
+const TO_THE_PAID: (i64, [&str; 6]) = (
+    5,
+    [
+        "break the mithral vein by the Ancient Forge",
+        "take the mace's mould by the Ancient Forge",
+        "step over the lava to the Ancient Forge's waypoint",
+        "break the cave-in over Nere",
+        "take up the duergar elder's offer",
+        "talk the runaway gnome Philomeen out of her runepowder",
+    ],
+);
+/// How long a walk what lies at the party's feet is at the most, in metres: that is not left behind, to be come back for.
+const AT_ITS_FEET: f64 = 150.0;
+
+/// Whether a step that leads to a well paid fight, a walk of `to_it` metres off (None: only the map leads there), is taken up with the `nearest` of all steps so far off.
+fn pays_first(to_it: Option<f64>, nearest: Option<f64>) -> bool {
+    to_it.is_some_and(|walk| walk <= AT_ITS_FEET) || nearest.is_none_or(|walk| walk > AT_ITS_FEET)
+}
+
+/// The best paid fight that can be had now among the steps `free` to be taken up, or what leads to it (by the `walks` to them, and that to the `nearest` of all); it has leave for its journey by
+/// the map.
+fn well_paid(player: &mut Player, free: &[&'static Objective], walks: &dyn Fn(&str) -> Option<f64>, nearest: Option<f64>) -> Option<&'static Objective> {
     let lead = player.story.lead;
     if !lead.quests {
         return None;
     }
-    let paid = WELL_PAID.iter().filter(|(_, level)| lead.level >= *level).find_map(|(name, _)| free.iter().find(|o| o.name == *name))?;
+    let among = |name: &str| free.iter().find(|o| o.name == name);
+    let fight = WELL_PAID.iter().filter(|(_, level)| lead.level >= *level).find_map(|(name, _)| among(name));
+    let leading = || TO_THE_PAID.1.iter().filter(|_| lead.level == TO_THE_PAID.0).find_map(|name| among(name).filter(|_| pays_first(walks(name), nearest)));
+    let paid = fight.or_else(leading)?;
     log_info!(LOG, "{}: the best paid of the {} steps that can be done now, gone to before the nearest", paid.name, free.len());
-    player.story.waypoints.owed.release(paid.name);
+    player.story.waypoints.owed.press(paid.name);
     player.story.explore.nearness.chosen = Some((paid.name, Instant::now()));
     Some(paid)
 }
@@ -841,6 +867,11 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_pays_goes_before_errands_but_not_before_what_is_at_hand() {
+        assert!(pays_first(Some(90.0), Some(20.0)) && pays_first(None, Some(400.0)) && !pays_first(None, Some(60.0)));
+    }
 
     #[test]
     fn a_journey_is_made_where_the_most_is_done_on_this_side_first() {

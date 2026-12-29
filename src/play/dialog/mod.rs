@@ -421,6 +421,11 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
     // (The newest conversation that is no banter: those the events tell of may linger.)
     let Some((id, talk)) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, d)| (*id, d.clone())) else { return Ok(()) };
     log_debug!(LOG, "left {talk}");
+    // (Nor is one who walks with the party in its way: Minthara, freed, asked at each door of the docks what the matter was, and left twice she had the quay shut before them: the party stood
+    // there for a minute, 38 m from the way out, 2026-12-29.)
+    if talk.contains("Following") {
+        return Ok(());
+    }
     // (Once for each conversation: the toll of Grymforge's landing was paid between two such answers of one, and the landing, the only way in, was kept clear of; the party
     // left by the map the way it had come, 2026-12-23.)
     let times = match &player.story.left {

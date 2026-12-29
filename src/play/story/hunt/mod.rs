@@ -10,6 +10,7 @@
 //! too strong (across loads) and not sought again, and prey the map shows no way to, or the walk finds none to, is
 //! left at once (down a well, behind a locked door). With no such prey left, the hunt is over.
 
+pub(crate) mod aside;
 mod reach;
 
 use std::collections::BTreeSet;
@@ -177,6 +178,8 @@ pub struct Hunt {
     pub(crate) short_at: std::collections::BTreeMap<String, Instant>,
     /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
     unreachable_streak: u32,
+    /// the enemies gone at by the way of a quest (see [`aside`])
+    beside: aside::Beside,
     /// whether the hunt under way goes among the dens too ([`Ground::Dens`])
     dens: bool,
     /// whether the hunt under way goes among the lairs too ([`Ground::Lair`])
@@ -541,7 +544,7 @@ fn strength(player: &mut Player) -> Result<(i64, i64), BridgeError> {
 /// Where the enemies about `who` (at `from`) stand whose group is more than the party can be expected to beat, even
 /// boldly: what a walk keeps clear of until the party is stronger.
 pub fn beyond(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, BridgeError> {
-    survey(player, who, from, "what is beyond the party", Ground::Anywhere)?;
+    survey(player, who, from, aside::ALL_ABOUT, Ground::Anywhere)?;
     let party = strength(player)?;
     let hunt = &player.story.hunt;
     // (Every enemy about, the dens' too that are never hunted: left out of what the hunt goes after, the phase spiders'

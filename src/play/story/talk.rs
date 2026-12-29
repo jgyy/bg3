@@ -151,6 +151,7 @@ pub(super) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, B
     }
     log_info!(LOG, "{}: talking to {target} in camp", o.name);
     player.story.camp_talks.push(o.name);
+    player.story.own_words();
     player.bridge.talk(target, host)?;
     Ok(Some(Step::Acted(format!("{}: talked to {target} in camp", o.name))))
 }
@@ -201,6 +202,14 @@ impl Story {
         };
         prefer.extend_from_slice(ALWAYS_PREFER);
         (prefer, avoid)
+    }
+
+    /// A talk of the objective's own is asked for: what is said to whoever had a word to say of their own accord holds no more. (Astarion spoke up as he came along, and for half a minute after it
+    /// the talks begun with him for the Emperor's gift were answered as that one was: "Leave.", six times, 2026-12-29.)
+    pub(super) fn own_words(&mut self) {
+        if self.errand == Some(crate::play::talkers::WISHES) {
+            self.errand = None;
+        }
     }
 
     /// Whether the conversations met now are the objective's own (a companion to recruit, someone to talk to, an

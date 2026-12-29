@@ -107,11 +107,20 @@ fn rejoined(player: &mut Player) -> Result<(), BridgeError> {
         if player.bridge.position(member)?.is_some_and(|at| back_by(at, &others)) {
             log_info!(LOG, "{member} is back by the others: they go on together");
             came_back(player);
-            break;
+            return Ok(());
         }
+    }
+    // (And one who is not, once the party has something else in hand, is called as anybody else who fell behind: Baelen had his pack and the party went on 200 m to the Arcane Tower, Lae'zel left
+    // in the field where it had lain for the two and a half minutes nobody asked after her: "characters not following each other fix it", the user, 2026-12-29.)
+    if player.travel.seen.over.iter().all(|(_, since)| since.elapsed() > SET_DOWN) && !player.state.in_combat() {
+        log_info!(LOG, "what {} went over the gap for is done: called back to the party", away.join(" and "));
+        came_back(player);
     }
     Ok(())
 }
+
+/// How long one is over a gap at least before it is called back for what comes next: the others may be on their way to it by the map.
+const SET_DOWN: Duration = Duration::from_secs(8);
 
 /// What the watch remembers: where each member was last seen, and when.
 #[derive(Debug, Clone, Default)]

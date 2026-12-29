@@ -53,12 +53,29 @@ const PORTAL_HELD: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_Ch
 /// Halsin's portal opened.
 const PORTAL_OPEN: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_ReachedPortal_9deedd00-3ffc-4b91-98ff-56aa4873c850"), &PORTAL_HELD);
 /// Halsin on his way to the lake, or there.
+/// (Or he heard it from Art himself, woken by his lute with Halsin at his bedside, and has gone ahead: `Act2_SCL_Journal.txt`, `HalsinRitualReady`.)
 const HALSIN_TOLD: Done = Done::Either(
-    &Done::Flag("GLO_LiftingTheCurse_Event_TravelToLakeside_e06813a1-899a-498e-bd18-d22bee7d30e6"),
+    &Done::Either(
+        &Done::Flag("GLO_LiftingTheCurse_Event_TravelToLakeside_e06813a1-899a-498e-bd18-d22bee7d30e6"),
+        &Done::Flag("HAV_LiftingTheCurse_State_HalsinGoToLake_bc4cd1f7-5e60-40e1-a583-aa886fe5b682"),
+    ),
     &Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_HalsinAtLakeside_0bb942dc-420d-45f9-9594-83805760fd29"), &PORTAL_OPEN),
 );
 /// Art's body told where the breath of the land is.
 const KNOWS_BREATH: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_KnowsBreathLocation_cb21724a-b0ee-4aea-a866-2d5f6b55423c"), &HALSIN_TOLD);
+
+/// One of the seven meenlocks in the lair behind the wall of the Last Light Inn's cellar (Act2_HAV_Misc.txt, `Meenlock`).
+const MEENLOCK: &str = "S_HAV_Meenlock_01_e988cfda-0890-4488-9778-0d207050abf9";
+/// All of them are dead.
+const MEENLOCKS_DEAD: Done = Done::Flag("HAV_Misc_State_MeenlocksPermaDefeated_056f0eff-93f2-468a-94e6-fd8aacb54ce7");
+
+/// The party is about the inn, whose cellar their lair opens off, or down in that cellar, which the level's data lays out 800 m away from it. (Named by the inn alone, the step was let go of the
+/// moment the party had come down the cellar's stairs for it, 2026-12-29.)
+const BY_THE_INN: Done = Done::Either(&Done::Near("S_Door_HavenCellarEntry_0ab0a1e5-9a71-4038-94f9-6ad3f990a534", 160.0), &Done::Near(MEENLOCK, 140.0));
+/// One of the nine blights that lie in wait on the rise west of Oliver's house (Act2_SCL_Misc.txt, "Blight Combat 2"): at peace, for the game, until the party walks in among them.
+const BLIGHT: &str = "S_SCL_BlightCombat2_Needle_01_9e6c42bf-4ef4-4f27-ab4a-6ba7c52fa97a";
+/// All of them have fallen.
+const BLIGHTS_FALLEN: Done = Done::Flag("SCL_CombatGroups_State_BlightCombat2_AllPermadefeated_85ebf0da-6918-44bb-853e-ecca27a33db7");
 
 /// Answers that set Oliver's family on the party.
 const OLIVER_AVOID: &[&str] = &["changed my mind", "i'm finished", "we're done", "lunge", "leave"];
@@ -95,6 +112,9 @@ pub(super) const LINE: &[Objective] = &[
     Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], stalls: true, unsaved: true, ..plain("hold Halsin's portal against the shadows", "SCL_Main_A", Goal::Reach(TETHER, 2.0), PORTAL_HELD) },
     Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], stalls: true, unsaved: true, ..plain("see Halsin back through his portal", "SCL_Main_A", Goal::Reach(TETHER, 2.0), HALSIN_BACK) },
     Objective { prefer: &["tell me how i can help", "shadow child", "leave it to me"], ..plain("ask Halsin about Thaniel's other half", "SCL_Main_A", Goal::Talk(HALSIN), KNOWS_OLIVER) },
+    // (A hundred metres from the shore, and left for the hunt over the land, which came back for them from Reithwin, 440 m; their lair and the cellar are the inn's last unseen ground too.)
+    // (Only while the party is there: gone by, they wait for the land's last exploring.)
+    Objective { optional: true, needs: Some(&BY_THE_INN), ..plain("strike down the meenlocks under the Last Light Inn", "SCL_Main_A", Goal::Attack(MEENLOCK), MEENLOCKS_DEAD) },
     // (Neither of the talks with Oliver before Halsin has told who he is: he has nothing to say to a party that does not know.)
     Objective { needs: Some(&KNOWS_OLIVER), avoid: OLIVER_AVOID, ..plain("let Oliver have his prize", "SCL_Main_A", Goal::Talk(OLIVER), LAID_TO_REST) },
     Objective {
@@ -103,6 +123,8 @@ pub(super) const LINE: &[Objective] = &[
         avoid: OLIVER_AVOID,
         ..plain("tell Oliver who he really is", "SCL_Main_A", Goal::Talk(OLIVER), OLIVER_FLED)
     },
+    // (Fifty metres from his door, and nobody's way anywhere else; from the inn's yard, 130 m off, it is worth the walk too: nine of them, a shambling mound of level 9 for one.)
+    Objective { optional: true, needs: Some(&Done::Near(BLIGHT, 180.0)), ..plain("spring the blights' ambush by Oliver's house", "SCL_Main_A", Goal::Reach(BLIGHT, 3.0), BLIGHTS_FALLEN) },
     // (On the way from Oliver's house to the square.)
     TORCHES[0],
     TORCHES[1],

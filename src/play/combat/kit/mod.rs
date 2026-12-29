@@ -34,6 +34,7 @@ mod wards;
 
 use serde_json::json;
 
+use super::blasts::Packed;
 use super::budget::{Cooldown, Cost};
 use super::tactics::{self, Bonus, Foe};
 use super::LOG;
@@ -44,14 +45,14 @@ use crate::play::Player;
 pub(crate) use arrows::arrows;
 pub(super) use arrows::nock;
 pub(super) use bide::{bide, LIGHTNING_WARD};
-pub(crate) use days::{days, read_out, small};
+pub(crate) use days::{days, feathers, has_feathers, read_out, small};
 pub(super) use draughts::draught;
 pub(crate) use elixirs::elixirs;
 pub(super) use feats::{armed_again, fists, spare_bonus};
 pub(super) use hurl::{flask, hurl};
 pub(super) use scrolls::pick;
 pub(crate) use volley::TWO_BIRDS;
-pub(super) use volley::{mend, open, MEND};
+pub(super) use volley::{burst, mend, open, MEND};
 pub(super) use wards::read as ward;
 
 /// The last land of the game: nothing is worth keeping once the party is in it.
@@ -230,6 +231,22 @@ pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe], least: usize
         }
     }
     Ok(None)
+}
+
+/// The grenades in `who`'s pack it may throw now at `foes`, for the one that does the most to be thrown (see `blasts::packed`).
+pub(super) fn flasks(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Vec<Packed>, BridgeError> {
+    let carried = player.bridge.items_in_inventories(&GRENADES.iter().map(|g| (g.template, who)).collect::<Vec<_>>())?;
+    let mut out = Vec::new();
+    for (grenade, _) in GRENADES.iter().zip(carried).filter(|(_, item)| item.is_some()) {
+        // (The smokepowder bombs are kept for the cave-in over Nere while it stands: nothing else the party has breaks it.)
+        if grenade.template.starts_with(crate::play::story::BOMB_KIND) && !spends(player, foes) && crate::play::story::bombs_owed(player)? {
+            continue;
+        }
+        let fit = foes.iter().filter(|e| !e.asleep && (!grenade.undead || tactics::undead(&e.name))).cloned().collect();
+        let cost = Cost { action: true, range: Some(THROW), cooldown: Cooldown::None, ..Cost::default() };
+        out.push(Packed { template: grenade.template, spell: grenade.spell, cost, crowd: grenade.crowd, fit });
+    }
+    Ok(out)
 }
 
 /// How many of `foes` a burst of `radius` metres over `at` catches, and their life together (as `tactics::blast_at` counts them:

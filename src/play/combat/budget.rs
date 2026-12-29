@@ -108,6 +108,8 @@ pub struct Cost {
     /// whether the game itself takes what it costs beside the turn's time, as the blow lands (a manoeuvre's die, a smite's slot): it is not
     /// written down here then
     pub on_hit: bool,
+    /// the list of choices it is one of, where they are one use between them (a sword's song and its shriek)
+    pub one_of: Option<String>,
 }
 
 impl Cost {
@@ -156,6 +158,13 @@ impl Cost {
         };
         cost.range = stats.field(spell, "TargetRadius").and_then(|r| r.parse().ok());
         let flagged = |flag: &str| stats.field(spell, "SpellFlags").is_some_and(|flags| flags.split(';').any(|f| f.trim() == flag));
+        // (The song and the shriek of one sword were both sung in Lae'zel's first turn, the second ending the first: two actions for one, and no player has both between two rests, 2026-12-29.)
+        let list = stats.field(spell, "SpellContainerID").filter(|list| !list.is_empty() && *list != spell);
+        if let Some(list) = list.filter(|list| stats.field(list, "SpellFlags").is_some_and(|flags| flags.split(';').any(|f| f.trim() == LINKED))) {
+            if matches!(cost.cooldown, Cooldown::ShortRest | Cooldown::LongRest) {
+                cost.one_of = Some(list.to_string());
+            }
+        }
         cost.concentration = flagged("IsConcentration");
         cost.verbal = flagged("HasVerbalComponent");
         cost
@@ -167,15 +176,23 @@ impl Cost {
         let of = if self.pact { PACT_SLOTS } else { SLOTS };
         let paid = self.slot.map(|level| format!("{of}{level}")).into_iter().chain(self.other.iter().cloned());
         let mut keys: Vec<String> = paid.filter(|_| !self.on_hit).collect();
-        match self.cooldown {
-            Cooldown::ShortRest => keys.push(format!("{ONCE_SHORT}{spell}")),
-            Cooldown::LongRest => keys.push(format!("{ONCE_LONG}{spell}")),
-            _ => {}
-        }
+        keys.extend(self.once(spell));
         keys
+    }
+
+    /// What its one use between two rests is written down under, where it has no more: its own name, or that of the list it is one of.
+    fn once(&self, spell: &str) -> Option<String> {
+        let name = self.one_of.as_deref().unwrap_or(spell);
+        match self.cooldown {
+            Cooldown::ShortRest => Some(format!("{ONCE_SHORT}{name}")),
+            Cooldown::LongRest => Some(format!("{ONCE_LONG}{name}")),
+            _ => None,
+        }
     }
 }
 
+/// The mark of a list whose choices are one use between them.
+const LINKED: &str = "IsLinkedSpellContainer";
 /// Of a spell that opens a choice, the one taken: thunder is resisted least, and leaves no surface behind.
 const PREFERRED: &str = "_Thunder";
 
@@ -356,11 +373,7 @@ pub fn payable(player: &Player, who: &str, spell: &str, cost: &Cost, keep: f64) 
             return Ok(None);
         }
     }
-    let free = match cost.cooldown {
-        Cooldown::ShortRest => ledger.spent(who, &format!("{ONCE_SHORT}{spell}")) == 0,
-        Cooldown::LongRest => ledger.spent(who, &format!("{ONCE_LONG}{spell}")) == 0,
-        _ => true,
-    };
+    let free = cost.once(spell).is_none_or(|once| ledger.spent(who, &once) == 0);
     Ok(free.then_some(cost))
 }
 
@@ -802,6 +815,23 @@ data "UseCosts" "ActionPoint:1	"
         assert_eq!(Cost::read(&stats, "Shout_ActionSurge"), Cost { cooldown: Cooldown::ShortRest, ..Cost::default() }, "free, once a short rest");
         assert_eq!(Cost::read(&stats, "Shout_Dash"), Cost::action());
         assert_eq!(Cost::read(&stats, "Target_Unheard_Of"), Cost::action(), "what the data do not know is an action");
+    }
+
+    #[test]
+    fn the_choices_of_one_thing_are_one_use_between_them() {
+        let mut stats = stats();
+        stats.parse(
+            "new entry \"Shout_Sword\"\ndata \"ContainerSpells\" \"Shout_Sing;Shout_Shriek\"\ndata \"SpellFlags\" \"HasVerbalComponent;IsLinkedSpellContainer\"\n\nnew entry \"Shout_Sing\"\ndata \"SpellContainerID\" \"Shout_Sword\"\ndata \"Cooldown\" \"OncePerShortRestPerItem\"\ndata \"UseCosts\" \"ActionPoint:1\"\n\nnew entry \"Shout_Shriek\"\nusing \"Shout_Sing\"\n",
+        );
+        let (sing, shriek) = (Cost::read(&stats, "Shout_Sing"), Cost::read(&stats, "Shout_Shriek"));
+        assert_eq!(sing.once("Shout_Sing"), shriek.once("Shout_Shriek"));
+        let mut ledger = Ledger::default();
+        ledger.charge("a", &sing, "Shout_Sing");
+        assert_eq!(shriek.once("Shout_Shriek").map(|once| ledger.spent("a", &once)), Some(1), "the other is spent with the one");
+        ledger.short_rest();
+        assert_eq!(sing.once("Shout_Sing").map(|once| ledger.spent("a", &once)), Some(0));
+        assert_eq!(Cost::read(&stats, "Shout_ActionSurge").once("Shout_ActionSurge").as_deref(), Some("short:Shout_ActionSurge"));
+        assert_eq!(Cost::read(&stats, "Shout_Dash").once("Shout_Dash"), None);
     }
 
     #[test]

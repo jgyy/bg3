@@ -45,3 +45,49 @@ pub(super) const FREE_MIZORA: Objective = Objective {
     undo: &[MIZORA_KILLED],
     ..plain("free Mizora from her pod for Wyll", "SCL_Main_A", Goal::Use(MIZORA_POD), Done::Either(&MIZORA_SETTLED, &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD))))
 };
+
+/// The door of the vault behind the colony's great brain. (Two ways open it: the four parts of the brain's mind linked each to its like (`Act2_COL_Vault.txt`), or its lock picked, difficulty 18.
+/// The brain's nodes are touched with the mouse from a circle on the ground: a use ordered of the game walks up to them, out of the circle, and the mind goes dull again, seen twice 2026-12-29.
+/// The lock took two tries.)
+const VAULT_DOOR: &str = "S_COL_Vault_Door_79a34731-3a47-4a1a-83ef-d6ccb46e9590";
+/// The vault stands open, or the hall of the three chosen is entered.
+const VAULT_OPEN: Done = Done::Either(&Done::Opened(VAULT_DOOR), &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)));
+/// The jar of the vault behind the brain, with a mind in it that remembers.
+const VAULT_JAR: &str = "S_COL_Vault_MemoryJar_193f87db-6a26-4f00-a289-63e247740176";
+
+/// The vault opened: the longsword Blade of Oppressed Souls and the Braindrain Gloves lie in it, and the jar.
+pub(super) const OPEN_VAULT: Objective = Objective { optional: true, ..plain("open the colony's vault", "SCL_Main_A", Goal::Use(VAULT_DOOR), VAULT_OPEN) };
+
+/// The reader of minds in the colony's archive, and what is seen of the jar set in it.
+const READER: &str = "S_COL_BrainReadingDevice_Input_4ebddd96-48b3-4707-8560-d973777a59fe";
+/// (See [`READER`].)
+const JAR_IN_IT: &str = "S_COL_BrainReader_Jar_Dummy_f1adcfc6-7657-48a7-b89a-c0e347327719";
+/// The head the reader speaks by.
+const READER_HEAD: &str = "S_COL_BrainReader_Head_Item_27d9da55-c1e8-484e-9710-81e3d88e2f90";
+/// The mind in the vault's jar is purged, and what it knew is had.
+const MIND_FREED: &str = "COL_BrainReader_Memory_Vault_MindWiped_76e8d105-ef7d-4cf8-6f18-74af7a343fd0";
+/// The mind in the jar is done with: freed, or the hall of the three chosen entered.
+const MIND_SETTLED: Done = Done::Either(&Done::Flag(MIND_FREED), &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)));
+
+/// What the vault behind the brain holds: a githzerai's mind in a jar, taken along.
+pub(super) const TAKE_MIND: Objective = Objective {
+    optional: true,
+    needs: Some(&Done::Opened(VAULT_DOOR)),
+    ..plain("take the jar out of the colony's vault", "SCL_Main_A", Goal::Take(VAULT_JAR), Done::Either(&Done::Held(VAULT_JAR), &Done::Either(&Done::There(JAR_IN_IT), &MIND_SETTLED)))
+};
+
+/// The jar set in the reader of minds.
+pub(super) const SET_MIND: Objective = Objective {
+    optional: true,
+    needs: Some(&Done::Held(VAULT_JAR)),
+    ..plain("set the vault's jar in the reader of minds", "SCL_Main_A", Goal::Socket(READER, &[VAULT_JAR], 1), Done::Either(&Done::There(JAR_IN_IT), &MIND_SETTLED))
+};
+
+/// The mind heard, and purged as it asks: its technique stays with whoever freed it.
+pub(super) const FREE_MIND: Objective = Objective {
+    optional: true,
+    needs: Some(&Done::There(JAR_IN_IT)),
+    prefer: &["tell me the truth", "i'll do it", "purge her mind", "erase her mind", "remarkably sane"],
+    avoid: &["leave", "consume", "no psionic power", "smash your brain"],
+    ..plain("free the githzerai's mind in the vault's jar", "SCL_Main_A", Goal::Use(READER_HEAD), MIND_SETTLED)
+};

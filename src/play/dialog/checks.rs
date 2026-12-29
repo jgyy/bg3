@@ -343,11 +343,14 @@ enum Spend {
 
 /// The bonuses the roll's deck offers, as it names them, what each costs, and whether its giver holds it in mind (bg3.wiki
 /// "Persuasion": Guidance, Bardic Inspiration and Improved Bardic Inspiration, Dark One's Own Luck, Cosmic Omen, Bend Luck, Bolstering
-/// Magic; "Friends"; "Resistance"; the Lucky feat's luck points).
-const BONUSES: [(&str, Spend, bool); 10] = [
+/// Magic; "Friends"; "Resistance"; the Lucky feat's luck points; Bless on a saving throw; Charm Person, an advantage on a check of Charisma as those held in mind are: both were left on
+/// eighteen rolls as names not known, 2026-12-29).
+const BONUSES: [(&str, Spend, bool); 12] = [
     ("Guidance", Spend::Free, true),
     ("Friends", Spend::Free, true),
     ("Resistance", Spend::Free, true),
+    ("Bless", Spend::Rest, true),
+    ("Charm Person", Spend::Rest, true),
     ("Bardic Inspiration", Spend::Rest, false),
     ("Improved Bardic Inspiration", Spend::Rest, false),
     ("Dark One's Own Luck", Spend::Rest, false),
@@ -434,7 +437,8 @@ pub(crate) fn offered(w: &Node) -> Vec<(String, Option<[f64; 2]>)> {
         let items: Vec<&Node> = list.walk().into_iter().filter(|n| n.kind.contains("ListBoxItem")).collect();
         if items.is_empty() {
             // (Its items not told apart: each name where it is written, the list itself where that is not told.)
-            for n in list.walk().into_iter().filter(|n| n.text.as_deref().is_some_and(|t| !t.trim().is_empty() && !t.starts_with('+'))) {
+            // (What a bonus adds stands beside its name: "+1d4", "Advantage".)
+            for n in list.walk().into_iter().filter(|n| n.text.as_deref().is_some_and(|t| !t.trim().is_empty() && !t.starts_with('+') && t.trim() != "Advantage")) {
                 out.push((n.text.clone().unwrap_or_default(), n.centre().or_else(|| list.centre())));
             }
             continue;

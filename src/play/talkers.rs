@@ -157,6 +157,11 @@ impl Talkers {
         }
     }
 
+    /// Whether somebody, or a body with something to tell, is being walked up to.
+    pub(crate) fn walks_up(&self) -> bool {
+        self.going.is_some() || self.dead.walks_up()
+    }
+
     /// Whether the bot has asked somebody to talk since `when`: a conversation of its own, not one that stopped it.
     pub(crate) fn spoke_since(&self, when: Instant) -> bool {
         self.spoke.is_some_and(|t| t > when)

@@ -28,12 +28,15 @@ pub(crate) struct Questing {
     pub(crate) on: bool,
     /// whether the next one begun is to be
     pub(crate) wished: bool,
+    /// whether every part of every land is walked over as well in the campaign under way, once its quests are done, and in the next one begun ("every part of the map must be explored and no
+    /// wasted moevements must be made", the user, 2026-12-29)
+    pub(crate) everywhere: (bool, bool),
 }
 
 impl Questing {
     /// Those of a campaign begun now: played for its quests where that was wished for.
     pub(crate) fn begun(self) -> Questing {
-        Questing { on: self.wished, wished: self.wished }
+        Questing { on: self.wished, everywhere: (self.everywhere.1, self.everywhere.1), ..self }
     }
 }
 
@@ -48,8 +51,9 @@ const FIRST_LOOKS: [&str; 2] = ["explore the wild country", "explore the shadow-
 const LAST_LOOKS: (i64, [&str; 3]) = (12, ["explore the Lower City", "look into the Lower City's depths", "look into the cellars by Gortash's people"]);
 
 /// The journeys back from the cursed lands into the first act's for what was left there: such a campaign goes down with those lands' quests done, and what it gave up there was tried as often as
-/// it is worth. (The journeys for the prison's level stay, for a party that is short of it.)
-const TRIPS_BACK: [&str; 2] = [act2::QUESTS_TRIP, act2::TRIP];
+/// it is worth. (The journeys for the prison's level stay, for a party that is short of it. So does the last one, before the Shadowfell shuts those lands for good: "it went back to act 1 take
+/// all needed", the user, 2026-12-29, when the best of the wild country's equipment had been left lying.)
+const TRIPS_BACK: [&str; 1] = [act2::QUESTS_TRIP];
 
 /// Whether the party of `lead`, in a campaign played for its quests, goes by the step `o` at the level it has.
 pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
@@ -59,6 +63,11 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
     }
     if !lead.quests || o.level == SHIP || o.level == INTERLUDE {
         return false;
+    }
+    // (Nor the hunt over the cursed lands before the Gauntlet, by a party of the prison's level that is to walk every part of them afterwards: all it found was the meenlocks under the inn, 440 m
+    // back from Reithwin, where the last exploring leads anyway, 2026-12-29.)
+    if lead.everywhere && lead.level >= act2::PRISON_LEVEL && o.name == HUNT_BEFORE {
+        return true;
     }
     // (Withers' bard was fetched for a hundred coins in the street, one of the four sent to the camp for it, and taken through ten levels first, a night's fight away from Orin, 2026-12-25: it is
     // neither a quest nor a fight.)
@@ -73,6 +82,9 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
 
 /// The walk out of the crèche's halls before the road down: the map takes the party from inside them to the road as well.
 const OUT_ON_FOOT: &str = "come out of the githyanki crèche before the road down";
+
+/// The hunt over the cursed lands that comes before their last exploring, which has one of its own after it.
+const HUNT_BEFORE: &str = "hunt down what is left in the shadow-cursed lands";
 
 /// The hunt the wild country's line ends with, before the road out of it.
 const GROWN: &str = "grow strong enough to leave the wild country";
@@ -210,13 +222,14 @@ mod tests {
     fn no_other_campaign_goes_by_anything() {
         let forge = |o: &Objective| forge::WORKED.iter().any(|m| m.name == o.name);
         assert!(MAIN_LINE.iter().all(|o| goes_by(Lead::default(), o) == forge(o)), "but the forge, which it has a branch for");
-        assert!(TRIPS_BACK.iter().all(|name| passes(8, name)) && !passes(6, act2::FARM_TRIP));
+        assert!(TRIPS_BACK.iter().all(|name| passes(8, name)) && !passes(6, act2::FARM_TRIP) && !passes(9, act2::TRIP));
     }
 
     #[test]
     fn a_campaign_is_played_for_its_quests_where_that_was_wished_for() {
-        assert!(Questing { on: false, wished: true }.begun().on);
-        assert!(!Questing { on: true, wished: false }.begun().on, "the one before was: this one is not");
+        assert!(Questing { wished: true, ..Questing::default() }.begun().on);
+        assert!(Questing { everywhere: (false, true), ..Questing::default() }.begun().everywhere.0);
+        assert!(!Questing { on: true, ..Questing::default() }.begun().on, "the one before was: this one is not");
     }
 
     #[test]

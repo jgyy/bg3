@@ -231,7 +231,12 @@ pub(crate) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&Done::There(DOWRY_CHEST)),
-        ..plain("take the dowry ring out of the barn's chest", "WLD_Main_A", Goal::Take(DOWRY_RING), Done::Either(&Done::Held(DOWRY_RING), &Done::Flag(HAS_DOWRY)))
+        ..plain(
+            "take the dowry ring out of the barn's chest",
+            "WLD_Main_A",
+            Goal::Take(DOWRY_RING),
+            Done::Either(&Done::Held(DOWRY_RING), &Done::Either(&Done::Flag(HAS_DOWRY), &Done::Step(HALF_ELF, "ReturnedGold"))),
+        )
     },
     Objective {
         optional: true,

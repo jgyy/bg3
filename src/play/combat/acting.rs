@@ -418,6 +418,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
     }
+    // (At a hard fight a burst out of the pack before any spell or blow of one's own that does less (see `kit::burst`), but for a cleric's guardians, and for what keeps somebody alive.)
+    let packs = whole && !only_spared && afar.len() == foes.len() && objective.is_none_or(|o| o.knock_out.is_empty());
+    let early = packs && player.combat.guarded.is_empty() && tactics::guardians_first(player, who, t, &afar, false)?.is_none();
     if whole && !mind::inside(foes) {
         if let Some((ally, d)) = tactics::downed_ally(player, who, foes)? {
             if d <= HELP_REACH {
@@ -479,6 +482,17 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if arts::strip(player, who, t, &afar)? {
             return Ok(Some(Step::Acted("threw magic missiles at a shield".into())));
         }
+        if early {
+            if let Some(step) = kit::burst(player, who, t, &afar)? {
+                return Ok(Some(step));
+            }
+        }
+        // (The double before a command or a flask of one's own: called after them, it waited for a round in which there was nothing to command, and a fight of two rounds had none, 2026-12-29.)
+        if arts::double_first(player, who, t, &afar)? {
+            if let Some(step) = arts::double(player, who, t, foes)? {
+                return Ok(Some(step));
+            }
+        }
         // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
         if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
             // (Not into the way of one of the others who is on the walk: a moment later, once they stand.)
@@ -495,10 +509,15 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if let Some(step) = arts::double(player, who, t, foes)? {
             return Ok(Some(step));
         }
+        if let Some(step) = arts::cloak(player, who, t, foes)? {
+            return Ok(Some(step));
+        }
     }
-    // (At a hard fight a burst out of the pack where it catches three or more, before any blow or spell of one's own: see `kit::open`.)
-    if whole && !only_spared && afar.len() == foes.len() && objective.is_none_or(|o| o.knock_out.is_empty()) {
+    if packs {
         if let Some(step) = kit::open(player, who, t, &afar)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = if early { None } else { kit::burst(player, who, t, &afar)? } {
             return Ok(Some(step));
         }
         if let Some(step) = moves::open(player, who, t, &afar, focus, movement)? {
@@ -570,7 +589,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             let hurt = tactics::health(player, who)?.is_some_and(|share| share < player.campaign.difficulty.share(HURT_CASTER));
             // (One beyond what this turn's walk brings into range is not gone after while another is in range as it stands.)
             let another = afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range).min_by_key(|e| e.hp);
-            let in_time = enemy.distance - range <= movement || another.is_none();
+            // (Nor one out of sight: Gale walked nine metres for the raiser of a room of the dead, had it no more in sight there than before and the six others no longer either, and
+            // read a scroll of protection instead, 2026-12-29.)
+            let in_time = enemy.seen && enemy.distance - range <= movement || another.is_none();
             if !hurt && in_time && !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
                 return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
             }

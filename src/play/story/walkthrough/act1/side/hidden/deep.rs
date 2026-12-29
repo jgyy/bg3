@@ -46,6 +46,10 @@ const MASKS_STEP: Done = Done::Step(BOOSTERS, "UND_MerregonMask_FoundAll");
 const DIARY: &str = "S_UND_HarperSpy_InquisitorDiary_d28ea463-d12a-4474-aea9-ee923382af83";
 /// Set once the diary was read (what then shows the chest's rune without a roll to lose).
 const DIARY_READ: &str = "UND_HarperSpy_State_PlayerReadDiary_69c8f7e3-d1ca-4b59-89f3-0d7f68fd9fa7";
+/// The diary is had, or was read.
+const DIARY_HAD: Done = Done::Either(&Done::Held(DIARY), &Done::Flag(DIARY_READ));
+/// The spot on the walkway of Grymforge's hall from which the broken platforms towards the diary are come to, by a pool of lava.
+const BY_THE_LAVA: &str = "S_PartyBanterTrigger_UND_DuergarInCleared_b5dbac59-3f23-4ed2-b448-83014d61f5ef";
 /// The secret chest that hides the stash, about (-700, 371) (the guide's "Harper cache").
 const SECRET_CHEST: &str = "S_UND_HarperSpy_SecretChest_aa7de76b-23da-4928-85d6-71d4adcc10d5";
 /// The Harper spy's stash itself: not on the stage until the secret chest was touched.
@@ -101,7 +105,14 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("take the officer mask of the Lost Merregon", "WLD_Main_A", Goal::Take(WORN_MASKS[1]), Done::Either(&Done::Held(WORN_MASKS[1]), &MASKS_STEP))
     },
     // The stash: the diary taken (it is read by the book pass once carried: `loot::books`), the secret chest used, the stash opened.
-    Objective { optional: true, once: true, ..plain("take the Harper spy's Inquisitor diary", "WLD_Main_A", Goal::Take(DIARY), Done::Either(&Done::Held(DIARY), &Done::Flag(DIARY_READ))) },
+    // (It lies five jumps off over the broken platforms, the first past a pool of lava: Astarion did not come to that one's edge, and the whole party went by the map to look for him, twice,
+    // 2026-12-29. The others stay on the walkway, and the host goes for it alone.)
+    Objective {
+        optional: true,
+        once: true,
+        ..plain("gather before the broken platforms of Grymforge", "WLD_Main_A", Goal::Reach(BY_THE_LAVA, 5.0), Done::Either(&Done::Near(BY_THE_LAVA, 6.0), &DIARY_HAD))
+    },
+    Objective { optional: true, once: true, alone: true, apart: true, unsaved: true, ..plain("take the Harper spy's Inquisitor diary", "WLD_Main_A", Goal::Take(DIARY), DIARY_HAD) },
     Objective {
         optional: true,
         once: true,

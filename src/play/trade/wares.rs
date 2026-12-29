@@ -54,7 +54,7 @@ pub(super) fn choose_for(want: Want, wares: &[Ware], held: &kit::Held) -> Option
 
 /// Whether a price is one a ware of this worth may cost, with up to `stack` pieces of it in the offer.
 pub(super) fn fair(price: i64, worth: i64, stack: i64) -> bool {
-    price >= worth && price <= DEAREST * worth * stack.max(1)
+    10 * price >= 9 * worth && price <= DEAREST * worth * stack.max(1)
 }
 
 /// A sum of gold the trade's window shows under the name of a widget (the thousands set off by a comma: "1,065").

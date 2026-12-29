@@ -116,6 +116,8 @@ const PRICE: f64 = 0.5;
 const WALK: f64 = 9.0;
 /// What the blows of one who fights with a weapon are worth a turn, in hit points: a blast it throws in their place does more.
 const BLOWS: f64 = 45.0;
+/// What a cantrip or a shot is worth, in hit points, and one more with every level.
+const CANTRIP: f64 = 5.0;
 /// How much more than the plain blow one of the weapon's own that strikes several does at least.
 const BLOW: f64 = 1.0;
 /// How many hit points one enemy alone has at least to be worth a blast.
@@ -207,37 +209,65 @@ fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64, share: &Share)
         .collect()
 }
 
-/// The blast `who` does the most with now, if one is worth its slot: the spell, whom it is aimed at, and what it costs. None is
-/// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
-pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
-    // (In the Iron Throne a blast shuts the doors of the tunnel it is in, and its captives run about among the guards.)
-    if player.state.level.as_deref() == Some(super::arts::THRONE) {
-        return Ok(None);
-    }
+/// One way to throw one: what it comes to, whom it is aimed at, which it is and what it costs.
+type Throw<'a> = (f64, &'a Foe, Blast, Cost);
+
+/// Something out of a pack that bursts over an area: a scroll, a grenade.
+#[derive(Debug, Clone)]
+pub(super) struct Packed {
+    /// what it is made from
+    pub(super) template: &'static str,
+    /// the spell it bursts into
+    pub(super) spell: &'static str,
+    /// what it costs, with how far off it is thrown at most
+    pub(super) cost: Cost,
+    /// how many enemies it catches at least
+    pub(super) crowd: usize,
+    /// those of the enemies it does anything to
+    pub(super) fit: Vec<Foe>,
+}
+
+/// What `foe` takes of `blast`'s hurt from `who`, and how often what else it does stays on it: nothing where the ground it lays lies there already.
+fn taken(player: &Player, who: &str, blast: &Blast, foe: &Foe) -> (f64, f64) {
+    let (hurt, lands) = super::moves::share(player, who, blast.spell, foe).unwrap_or(DONE);
+    (hurt, if blast.apart && player.combat.laid.covers(foe.at) { 0.0 } else { lands })
+}
+
+/// What the blows of `who`'s action are worth beside a blast thrown in their place, in hit points.
+fn blows(player: &Player, who: &str) -> Result<f64, BridgeError> {
+    Ok(BLOWS * (player.bridge.level(who)?.unwrap_or(1) as f64 / BLOWS_AT).min(1.0))
+}
+
+/// Whether `who` fights with a weapon and has an enemy within its reach this turn.
+fn at_blows(who: &str, foes: &[Foe]) -> bool {
+    !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH)
+}
+
+/// What `who`'s action comes to without its pack: the best blast it can pay for, or its blows, or a cantrip.
+pub(super) fn own(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<f64, BridgeError> {
+    let plain = if at_blows(who, foes) { blows(player, who)? } else { CANTRIP + player.bridge.level(who)?.unwrap_or(1) as f64 };
+    Ok(best(player, who, t, foes)?.map_or(plain, |(worth, ..)| worth.max(plain)))
+}
+
+/// The burst out of `who`'s pack, of those `held`, that does the most now: what it comes to, which of them it is and whom it is aimed at. None where it would catch one of the party's own or
+/// somebody who stands by.
+pub(super) fn packed(player: &Player, who: &str, foes: &[Foe], held: &[Packed]) -> Result<Option<(f64, usize, String)>, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let mut found: Vec<(f64, &Foe, Blast, Cost)> = Vec::new();
-    for blast in &BLASTS {
-        let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
-        let slot = cost.slot.unwrap_or(blast.level);
-        found.extend(aims(blast, from, foes, slot, &|f| super::moves::share(player, who, blast.spell, f).unwrap_or(DONE)).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
+    let mut found: Vec<Throw> = Vec::new();
+    for thing in held {
+        let Some(blast) = super::moves::area(player, who, thing.spell) else { continue };
+        let far = thing.cost.range.unwrap_or(SPELL_RANGE);
+        let thrown = aims(&blast, from, &thing.fit, 0, &|f| taken(player, who, &blast, f)).into_iter();
+        let thrown = thrown.filter(|(worth, aim)| *worth > 0.0 && aim.distance <= far && blast.catches(from, aim, &thing.fit).len() >= thing.crowd);
+        found.extend(thrown.map(|(worth, aim)| (worth, aim, blast, thing.cost.clone())));
     }
-    // (And whatever else the caster knows that falls on more than one.)
-    for (blast, cost) in super::moves::areas(player, who, t)? {
-        found.extend(
-            aims(&blast, from, foes, cost.slot.unwrap_or(0), &|f| super::moves::share(player, who, blast.spell, f).unwrap_or(DONE)).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())),
-        );
-    }
-    // (One that all it catches are proof against is thrown at nobody.)
-    found.retain(|(worth, ..)| *worth > 0.0);
-    // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
-    if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
-        // (One of the weapon's own, a cleave, is a blow itself: it has only to do more than the plain one.)
-        let level = player.bridge.level(who)?.unwrap_or(1) as f64;
-        let plain = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= WALK).map(|e| super::moves::plainly(player, who, e, false)).fold(0.0, f64::max);
-        found.retain(|(worth, _, blast, cost)| {
-            *worth > if cost.slot.is_none() && blast.level == 0 && cost.cooldown == Cooldown::ShortRest { plain + BLOW } else { BLOWS * (level / BLOWS_AT).min(1.0) }
-        });
-    }
+    let thrown = clearest(player, who, from, foes, found)?;
+    Ok(thrown.and_then(|(worth, aim, blast, _)| Some((worth, held.iter().position(|thing| thing.spell == blast.spell)?, aim.name.clone()))))
+}
+
+/// Of the throws `found` from `from`, the one that comes to the most and catches nobody it is not to: neither one of the party's own nor somebody who stands by, but for what an evoker's art
+/// leaves whole.
+fn clearest<'a>(player: &Player, who: &str, from: Pos, foes: &[Foe], mut found: Vec<Throw<'a>>) -> Result<Option<Throw<'a>>, BridgeError> {
     if found.is_empty() {
         return Ok(None);
     }
@@ -255,10 +285,38 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         let kept = if art && blast.sculpted { &others } else { &everybody };
         !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, if blast.apart { APART } else { tactics::CLEAR_OF_BLAST }))
     };
-    Ok(found
-        .into_iter()
-        .find(|(_, aim, blast, _)| clear(aim, blast))
-        .map(|(_, aim, blast, cost)| (blast.spell, if matches!(blast.shape, Shape::Around(_)) { who.to_string() } else { aim.name.clone() }, cost)))
+    Ok(found.into_iter().find(|(_, aim, blast, _)| clear(aim, blast)))
+}
+
+/// The blast `who` does the most with now, if one is worth its slot: what it comes to, the spell, whom it is aimed at, and what it costs. None is
+/// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
+pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(f64, &'static str, String, Cost)>, BridgeError> {
+    // (In the Iron Throne a blast shuts the doors of the tunnel it is in, and its captives run about among the guards.)
+    if player.state.level.as_deref() == Some(super::arts::THRONE) {
+        return Ok(None);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let mut found: Vec<Throw> = Vec::new();
+    for blast in &BLASTS {
+        let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
+        let slot = cost.slot.unwrap_or(blast.level);
+        found.extend(aims(blast, from, foes, slot, &|f| taken(player, who, blast, f)).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
+    }
+    // (And whatever else the caster knows that falls on more than one.)
+    for (blast, cost) in super::moves::areas(player, who, t)? {
+        found.extend(aims(&blast, from, foes, cost.slot.unwrap_or(0), &|f| taken(player, who, &blast, f)).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+    }
+    // (One that all it catches are proof against is thrown at nobody.)
+    found.retain(|(worth, ..)| *worth > 0.0);
+    // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
+    if at_blows(who, foes) {
+        // (One of the weapon's own, a cleave, is a blow itself: it has only to do more than the plain one.)
+        let whole = blows(player, who)?;
+        let plain = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= WALK).map(|e| super::moves::plainly(player, who, e, false)).fold(0.0, f64::max);
+        found.retain(|(worth, _, blast, cost)| *worth > if cost.slot.is_none() && blast.level == 0 && cost.cooldown == Cooldown::ShortRest { plain + BLOW } else { whole });
+    }
+    let thrown = clearest(player, who, from, foes, found)?;
+    Ok(thrown.map(|(worth, aim, blast, cost)| (worth, blast.spell, if matches!(blast.shape, Shape::Around(_)) { who.to_string() } else { aim.name.clone() }, cost)))
 }
 
 /// How long after it is ordered a burst that has not been seen to land is waited for, in the game's time.

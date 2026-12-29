@@ -57,6 +57,25 @@ pub(super) fn lift(player: &mut Player, who: &str, holder: &str) -> Result<bool,
 /// How near a body its friends stand for what is taken off it to be stolen before their eyes, in metres.
 const MOURNED: f64 = 18.0;
 
+/// Those cast out by their own people, who mind what is taken off them all the same, each with those people's side by the game's name. (Glut's body, opened before the myconids of the circle he
+/// had wanted dead: a theft to them, and the whole colony turned on the party, its sovereign with it, 2026-12-29.)
+const OUTCASTS: [(&str, &str); 1] = [("S_UND_Myconid_BroodingSovereign_82af0858-d739-4c9d-84c8-5e6760e22e46", "ACT1_UND_Myconids_5a3114c3-1a49-4cd8-2b4e-92f536913e30")];
+
+/// Those of the dead `found` (each with how far off it is) that may be searched: one whose own people stand by is left to them unopened, unless a parasite is on it, which alone is taken then.
+pub(super) fn unmourned(player: &mut Player, host: &str, found: Vec<(f64, String)>) -> Result<Vec<(f64, String)>, BridgeError> {
+    let mut out = Vec::new();
+    for (d, body) in found {
+        let open = player.story.loot.opened.as_ref().is_some_and(|(what, _)| *what == body);
+        if open || !mourned(player, host, &body)? || held(player, &body)? > 0 {
+            out.push((d, body));
+            continue;
+        }
+        log_info!(LOG, "{body}: its own people stand by: it is left to them unopened");
+        player.story.loot.done(&body);
+    }
+    Ok(out)
+}
+
 /// What is done in the window of what was opened before all is taken out of it: the parasites first, and where all the rest would be stolen (see [`mourned`]) it is closed with `close`, the
 /// rest left in it. None where all of it may be taken.
 pub(super) fn before_all(player: &mut Player, close: Option<i64>) -> Result<Option<Step>, BridgeError> {
@@ -86,10 +105,12 @@ fn mourned(player: &Player, host: &str, body: &str) -> Result<bool, BridgeError>
     asks.extend(around.iter().flat_map(|c| [json!({ "query": "IsDead", "args": [c, null] }), json!({ "query": "GetFaction", "args": [c, null] })]));
     let answers = player.bridge.batch(&asks)?;
     let told = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).cloned();
-    let side = told(1, "/args/1").and_then(|f| f.as_str().map(str::to_string));
+    let outcast = OUTCASTS.iter().find(|(who, _)| same(who, body)).map(|(_, side)| side.to_string());
+    let turned = outcast.is_none() && told(0, "/args/2").and_then(|e| e.as_i64()) == Some(1);
+    let side = outcast.or_else(|| told(1, "/args/1").and_then(|f| f.as_str().map(str::to_string)));
     let living = (0..around.len()).filter(|i| told(2 + 2 * i, "/args/1").and_then(|d| d.as_i64()) == Some(0));
     let sides: Vec<String> = living.filter_map(|i| told(3 + 2 * i, "/args/1").and_then(|f| f.as_str().map(str::to_string))).collect();
-    Ok(told(0, "/args/2").and_then(|e| e.as_i64()) != Some(1) && among_its_own(side.as_deref(), &sides))
+    Ok(!turned && among_its_own(side.as_deref(), &sides))
 }
 
 /// Whether one of `sides`, those of the living about a body, is the `side` it was of.
@@ -218,8 +239,9 @@ fn led(player: &mut Player, who: &str, item: &str) -> Result<bool, BridgeError> 
     Ok(on)
 }
 
-/// Has `who` walk up to `item` and pick it up: one of the parasites that belongs to somebody only while nobody looks (the step while
-/// that is waited for; None while it is walked to and once it is picked up). Everything else is picked up as it lies.
+/// Has `who` walk up to `item` and pick it up: what belongs to somebody only while nobody looks, a parasite always and anything else for a side matter (the step while that is waited for; None
+/// while it is walked to and once it is picked up). Everything else is picked up as it lies. (A Merregon mask taken before the duergar's eyes at Grymforge was a theft of 530 gold the party had
+/// not got: the whole camp turned on it, the elder's own men too, whose offer it had taken up half a minute before, 2026-12-29.)
 pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     if led(player, who, item)? {
         return Ok(Some(Step::Waited(format!("{name}: on the way the engine leads to {item}"))));
@@ -227,7 +249,8 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
     if !travel::walk_up(player, who, item, super::super::USE_NEAR, super::super::TAKE_RANGE, name)? {
         return Ok(None);
     }
-    if item.contains("Tadpole") && lock::owned(player, item)? {
+    let aside = player.story.current().is_some_and(|o| o.optional);
+    if (aside || item.contains("Tadpole")) && lock::owned(player, item)? {
         if let Some(step) = lock::unseen(player, who, item, name)? {
             return Ok(Some(step));
         }

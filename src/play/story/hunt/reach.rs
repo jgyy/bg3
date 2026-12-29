@@ -53,18 +53,24 @@ impl Hunt {
     }
 }
 
+/// How few prey left on a whole land make no hunt over it. (One lava elemental and a lost merregon, each at another end of the Underdark, had two hunts over the first act's land taken up again as
+/// the party of the seventh level came back to the grove with a rune, 2026-12-29: "be even more efficient in walking around", the user.)
+const STRAGGLERS: usize = 4;
+
 /// Whether the hunt `name` has a ground of its own with no prey left on it that the party would take on, `who` looking from wherever it stands: nothing is there to walk to. (The Blighted Village, cleared, was a stop
 /// of the round once more with each level gained, 435 m off: "try to be more efficient in roaming around", the user, 2026-12-26.)
 pub(crate) fn empty(player: &mut Player, who: &str, name: &str) -> Result<bool, BridgeError> {
     let ground = super::super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
-    if !matches!(ground, Ground::Around(..)) {
+    let around = matches!(ground, Ground::Around(..));
+    if !around && !player.story.lead.quests {
         return Ok(false);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
     super::survey(player, who, from, name, ground)?;
     let (level, party) = (player.bridge.level(who)?.unwrap_or(1), super::strength(player)?);
     let hunt = &player.story.hunt;
-    Ok(hunt.fair_ones(level, party, &player.state.dead, hunt.bold()).is_empty())
+    let left = hunt.fair_ones(level, party, &player.state.dead, hunt.bold()).len();
+    Ok(if around { left == 0 } else { left < STRAGGLERS })
 }
 
 /// Sets out by the map for the prey `target` where the walk to it is long and one from a waypoint far shorter; whether it does. (Nine hundred metres were set out on through the goblins' camp

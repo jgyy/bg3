@@ -21,7 +21,7 @@ mod bridges;
 mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH};
 use climbing::jump_led;
-pub(crate) use climbing::{climb, mid_jump, stalled as climb_stalled};
+pub(crate) use climbing::{climb, look_for_the_landing, mid_jump, stalled as climb_stalled, LIFT_RING};
 mod diag;
 mod doors;
 mod jumps;
@@ -47,9 +47,11 @@ use doors::{closed, farthest_clear, in_height, led_spot, open_for, shut_bars, tr
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
 pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
+pub(crate) use ladders::CHAMBER_LIP;
 use ladders::{doorways, foot, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub(crate) use measure::{afoot, approach_anyhow, approach_within, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
+pub(crate) use measure::{ahead, as_walked, gets_there, walk_there};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use passages::{a_hole, doors_into, keys_to, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew, TOWER_ABOVE};
 use passages::{party_at, passages, usable};
@@ -78,8 +80,6 @@ const LED_SHORT: f64 = 3.0;
 const LED_STRAIGHT: f64 = 8.0;
 /// How near its end one who is led stands when the map's way is used up.
 const WAY_USED_UP: f64 = 2.5;
-/// What the level's secret doors and walls have in their names.
-const SECRET: &str = "Secret";
 /// The longest step past watchers, in metres.
 const STALK: f64 = 8.0;
 /// How near a lit spot a cell is lit itself (the spots are a metre apart).
@@ -232,8 +232,8 @@ pub struct Chart {
     jumping: Option<jumps::Jumping>,
     /// the ladders taken of late: who took which, and when
     climbs: Vec<(String, String, Instant)>,
-    /// where each walker stood as it was last ordered over a climb or gap without an item (by its guid)
-    climbed_from: HashMap<String, Pos>,
+    /// where each walker stood as it was last ordered over a climb or gap without an item, and that one's other end (by its guid)
+    climbed_from: HashMap<String, (Pos, Pos)>,
     /// who must not see the host on the walk under way (none: nobody)
     pub watchers: Vec<Watcher>,
     /// whether the walk past them no longer waits for a watcher to look away (where being seen costs a point of damage and the
@@ -445,12 +445,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     // (The tentacles on the brain's back rise under whoever walks across it: the Emperor went for the crown that way, alone, and was
     // down in his first turn, the party after him, 2026-12-17. The ridges about it lead there as near.)
     out.traps = measure::plates(player, map)?.into_iter().map(|at| (at, crate::play::story::loot::traps::PLATE)).chain(map.lurks.iter().copied()).collect();
-    out.secrets = map
-        .objects
-        .iter()
-        .filter(|o| o.name.contains(SECRET) && ["Door", "Wall"].iter().any(|w| o.name.contains(w)) && !["Button", "Lever"].iter().any(|w| o.name.contains(w)))
-        .map(|o| o.id())
-        .collect();
+    out.secrets = map.objects.iter().filter(|o| ladders::is_secret(&o.name, o.teleport.is_some())).map(|o| o.id()).collect();
     log_info!(LOG, "{level}: {} ladders and {} doors on the map", out.links.len(), out.doors.len());
     Ok(out)
 }
@@ -574,9 +569,9 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
     }
     // (Drops the weakest of those who follow can make too, where there are such: the host over one they cannot is alone beyond it.)
     let follow = avoid.drop_leap.map_or(reach, |most| reach.min(most + jumps::FOLLOWER_SPARE));
-    let mut jumps = falls::falls(&map.grid, from, to, follow);
+    let mut jumps = falls::falls(&map.grid, from, to, follow, &no_jump);
     if jumps.is_empty() && follow < reach {
-        jumps = falls::falls(&map.grid, from, to, reach);
+        jumps = falls::falls(&map.grid, from, to, reach, &no_jump);
     }
     if jumps.is_empty() {
         return Ok(walked);
@@ -598,7 +593,7 @@ const ROUND_THE_GAP: f64 = 60.0;
 pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    if mid_jump(player, who) || super::travel::ladder::climbing(player, who, from)? {
+    if mid_jump(player, who) || super::travel::ladder::climbing(player, who, from)? || climbing::on_its_way_up(player, who, from)? {
         return Ok(Some(true));
     }
     let Some(here) = crate::map::route::start_near(&map.grid, from) else { return Ok(None) };
@@ -698,7 +693,7 @@ fn left_it(start: Pos, legs: &[Leg], at: Pos) -> bool {
 pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, name: &str) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let to = passages::aimed_through(player, target, from, to);
-    if jumps::in_flight(player, who, from, name) {
+    if super::travel::ladder::climbing(player, who, from)? || jumps::in_flight(player, who, from, name) {
         return Ok(Some(true));
     }
     let Some(here) = crate::map::route::start_near(&map.grid, from) else {
@@ -825,7 +820,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             return Ok(Some(false));
         };
         log_info!(LOG, "{name}: {who} jumps the gap to {spot:?} ({:.1} m, {:.1} m down; {} spots kept from jumps)", flat_distance(from, spot), from[1] - spot[1], player.travel.chart.no_jumps().len());
-        player.travel.chart.jumping = Some(jumps::Jumping { landing: spot, from, since: Instant::now(), seq: player.state.cursor });
+        player.travel.chart.jumping = Some(jumps::Jumping { landing: spot, from, since: Instant::now(), seq: player.state.cursor, moved: (from, Instant::now()) });
         player.travel.walk = Some(Walk { to: spot, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
         return Ok(Some(true));
     }

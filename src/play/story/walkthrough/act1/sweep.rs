@@ -112,6 +112,10 @@ pub(crate) fn prey_at_peace(player: &mut Player, hunt: &str) -> Result<&'static 
     if hunt == super::after::BLIGHTED_HUNT {
         return Ok(&VILLAGE_AT_PEACE);
     }
+    // (A crèche at war with the party has no ground left to warn it off: two bands of warriors were left standing for the warning of a guard who was dead by then, 2026-12-29.)
+    if hunt == super::side::inquisitor::TURNED_HUNT {
+        player.story.explore.warned.lift("CRE_Main_A");
+    }
     // (Only by the party that is back there from the second act: on its first visit the crèche is gone through in peace.)
     if !PASS_HUNTS.contains(&hunt) || !super::super::progress::revisiting(player, "CRE_Main_A") {
         return Ok(&[]);

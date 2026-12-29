@@ -196,12 +196,16 @@ pub struct Upkeep {
     nights: std::collections::HashMap<&'static str, u32>,
     /// when the party last healed itself before a hard fight
     patched: Option<Instant>,
+    /// since when the first of the party waits for the rest by the drop into the Chamber of Command
+    by_the_lip: Option<Instant>,
     /// the objective whose hard fight healing spells were cast before, and how many
     patch_casts: Option<(&'static str, u32)>,
     /// when the party last left camp (the game is saved once it stands in the world again)
     left_camp: Option<Instant>,
     /// when the party was last looked at for the day's spells
     day_spells: Option<Instant>,
+    /// when somebody last drew breath before a rest
+    breathed: Option<Instant>,
     /// the day's spell just cast, until it is seen to have taken hold
     day_cast: Option<DayCast>,
     /// the day's spells that did not take hold (who, which): not cast again in this run
@@ -759,7 +763,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // once it has woken there, the game takes the asking for a leave of the camp.)
     let u = &player.story.upkeep;
     let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
-    let needed = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
+    // (Nor before what the last one gave back is told: both short rests of the day went within 0.2 s, 2026-12-29.)
+    let asked = u.last_rest.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    let needed = if asked || soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
     // (A visit to camp for a companion is no night: the party slept through each one, supplies and Florrick and all.)
@@ -817,6 +823,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
         // (A night for what the story brings in it is slept hungry then: it takes nothing of the larder, and the scene comes all the same.
         // Left for later instead, it was taken up and left forty times in two minutes, the party standing there, 2026-12-17.)
+    }
+    if let Some(step) = if rest.is_some() && !in_camp { day::before_a_rest(player, rest == Some(Rest::Long))? } else { None } {
+        return Ok(Some(step));
     }
     if let Some(rest) = rest {
         // In camp, a long rest whatever the need (the camp is where the day ends); but a short rest on offer is a short rest: a night

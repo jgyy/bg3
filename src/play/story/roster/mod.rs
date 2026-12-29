@@ -189,11 +189,13 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     };
     let trained: Vec<&str> = trained.iter().map(String::as_str).collect();
     let courted = player.story.lead.urge && super::company::of_the_team(player, KARLACH)?;
+    let back = if o.with.is_empty() && trained.is_empty() && !camped { left_in_camp(player, host, o, &usual)? } else { Vec::new() };
     let wanted: &[&str] = match o.with {
         [] if !trained.is_empty() => &trained,
         // (In the camp the party rests in before the boat, never a journey of its own.)
         [] if camped && o.name == THE_BOAT && super::company::of_the_team(player, KARLACH)? => &brain,
         [] if camped && HAD_BACK_IN.contains(&o.level) => &usual,
+        [] if !back.is_empty() => &back,
         // (The one the Dark Urge courts walks with it from the day she joins, see `party::walking_with`: she is fetched from camp, not met there by chance.)
         [] if courted && (camped || fetches_her(player, host, o)?) => &[KARLACH],
         [] => return fill(player, screen, host, o),
@@ -236,8 +238,9 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
             }
         }
     }
-    // (Of those along nobody makes room; a party short of four asks for its fourth all the same.)
-    if matches!(next, Change::Out(_)) && o.with.is_empty() && trained.is_empty() && !courted && wanted_soon(player, host, &party, o)? {
+    // (Who is needed by one of the next steps makes no room; a party short of four asks for its fourth all the same. Astarion was left in camp for Gale between two locks of his, and fetched
+    // again for the second, a journey to camp and back each time, 2026-12-17.)
+    if matches!(&next, Change::Out(who) if soon.iter().any(|s| same(s, who))) && o.with.is_empty() && trained.is_empty() && !courted {
         return Ok(None);
     }
     let arrived = *player.story.roster_of.arrived.get_or_insert_with(Instant::now);
@@ -403,16 +406,30 @@ pub(crate) fn fetched_for_a_step(player: &Player, who: &str) -> bool {
     !same(host, who) && !walking_with(host, player.story.lead).iter().any(|usual| same(usual, who)) && MAIN_LINE.iter().any(|o| asked_for(&o))
 }
 
-/// Whether somebody of `party` who does not walk with `host` otherwise is needed by one of the next few objectives after `o` that ask
-/// for anybody: they stay till then. (Astarion was left in camp for Gale between two locks of his, and fetched again for the second, a
-/// journey to camp and back each time, 2026-12-17.)
-fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective) -> Result<bool, BridgeError> {
-    let usual = walking_with(host, player.story.lead);
-    let guests: Vec<&String> = party.iter().filter(|m| !same(m, host) && !usual.iter().any(|u| same(u, m))).collect();
-    if guests.is_empty() {
-        return Ok(false);
+/// Those of the `usual` three to be fetched from camp for `o`, which asks for nobody, two of them or more being left there: all of them, but for as many places as those take who came along for a step
+/// of their own that is still ahead. None where that is one alone, or it was tried a while ago. (The Emperor's gift was taken round the camp, and the party went on into the third act with the
+/// last three it was offered to in place of its best, 2026-12-29.)
+fn left_in_camp(player: &mut Player, host: &str, o: &Objective, usual: &[&'static str]) -> Result<Vec<&'static str>, BridgeError> {
+    let visiting = player.story.roster_of.visit.is_some_and(|t| t.elapsed() < VISIT_EVERY);
+    let tried = !visiting && player.story.roster_of.fetched.is_some_and(|t| t.elapsed() < FETCH_EVERY);
+    if tried || !HAD_BACK_IN.contains(&o.level) || !may_leave(player, o) || upkeep::lingering(player, host)? {
+        return Ok(Vec::new());
     }
-    Ok(needed_soon(player, host, o)?.iter().any(|w| guests.iter().any(|g| same(g, w))))
+    let party = super::party(player)?;
+    let mut waiting = 0;
+    for who in usual {
+        waiting += usize::from(!party.iter().any(|m| same(m, who)) && !player.bridge.in_party(who)? && !player.bridge.is("IsDead", who)?);
+    }
+    if waiting < 2 {
+        return Ok(Vec::new());
+    }
+    let needed = needed_soon(player, host, o)?;
+    Ok(but_for(usual, party.iter().filter(|m| !same(m, host) && !usual.iter().any(|u| same(u, m)) && needed.iter().any(|n| same(n, m))).count()))
+}
+
+/// The first of the `usual` three, `guests` places being taken by others.
+fn but_for(usual: &[&'static str], guests: usize) -> Vec<&'static str> {
+    usual[..usual.len().saturating_sub(guests)].to_vec()
 }
 
 /// Whom the next few objectives after `o` that ask for anybody need, those neither done nor given up.
@@ -492,6 +509,16 @@ mod tests {
     /// A party of the host and these.
     fn of(members: &[&str]) -> Vec<String> {
         std::iter::once(TAV).chain(members.iter().copied()).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn who_is_needed_for_the_next_steps_keeps_a_place_of_the_usual_three() {
+        let usual = [LAEZEL, GALE, KARLACH];
+        assert_eq!(but_for(&usual, 1), vec![LAEZEL, GALE]);
+        assert_eq!(but_for(&usual, 0), usual.to_vec());
+        assert!(but_for(&usual, 4).is_empty());
+        let party = of(&[ASTARION, JAHEIRA, LAEZEL]);
+        assert_eq!(change(&party, TAV, &but_for(&usual, 1), None, &[ASTARION]), Some(Change::Out(JAHEIRA.to_string())), "Astarion stays for his locks");
     }
 
     #[test]

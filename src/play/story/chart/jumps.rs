@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+pub(super) use super::climbing::Jumping;
 use super::climbing::Ordered;
 use super::ladders::{CROSSINGS, DROPS};
 use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
@@ -319,19 +320,6 @@ fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f
     Ok(None)
 }
 
-/// A jump of the host's under way.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Jumping {
-    /// where it lands
-    pub(super) landing: Pos,
-    /// where it was made from
-    pub(super) from: Pos,
-    /// when it was ordered
-    pub(super) since: Instant,
-    /// the newest event then
-    pub(super) seq: i64,
-}
-
 /// Whether the game has refused the jump ordered of the host, `who` (known at once: the jump's whole time was waited out for
 /// each of a dozen refused from one spot, half a minute on a roof in Rivington).
 pub(crate) fn refused(player: &Player, who: &str) -> bool {
@@ -354,7 +342,7 @@ const STILL_WALKING: f64 = 0.3;
 
 /// Whether a jump of the host's is under way (it stands still while it gathers itself for one).
 pub(crate) fn jumping(player: &Player) -> bool {
-    player.travel.chart.jumping.is_some_and(|j| j.since.elapsed() < jump_time(player))
+    player.travel.chart.jumping.is_some_and(|j| j.under_way(jump_time(player)))
 }
 
 /// How near the end of a jump from `from` to `landing` a jumper counts as having made it: [`LANDED`], and for a short
@@ -366,7 +354,11 @@ pub(super) fn made(from: Pos, landing: Pos) -> f64 {
 /// Whether `who` (at `at`) is still in the middle of the jump ordered. One refused, or not landed in time (too far for
 /// the jumper, or something the map does not know is in the way), is kept off: its landing and where it was made from.
 pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> bool {
-    let Some(jump) = player.travel.chart.jumping else { return false };
+    let Some(jump) = player.travel.chart.jumping.as_mut() else { return false };
+    if super::apart(at, jump.moved.0) > STILL_WALKING {
+        jump.moved = (at, Instant::now());
+    }
+    let jump = *jump;
     let still_walking = super::apart(at, jump.from) > STILL_WALKING;
     let unheard = !still_walking && unheard(player, who, &jump);
     let word = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump");
@@ -409,7 +401,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.across = (together && parted).then(|| travel::Across { from: jump.from, landing: jump.landing, since: Instant::now(), cleared: false });
         return false;
     }
-    if !refused && jump.since.elapsed() < jump_time(player) {
+    if !refused && jump.under_way(jump_time(player)) {
         return true;
     }
     // (Moved elsewhere meanwhile, by the map or a scene: nothing against the spot.)
@@ -496,6 +488,9 @@ const JUMP_BASE: f64 = 4.5;
 const LEAP_AGE: Duration = Duration::from_secs(5);
 /// How much farther than its reach a jump may be measured (the jumper takes off a step from where it was measured).
 pub(super) const LEAP_SLACK: f64 = 0.6;
+
+/// The same for one led, which takes off where it stands: as much as it stops short of the lip by.
+const LED_SLACK: f64 = 0.15;
 
 /// How far `who` can jump now, as the game lets a player's character jump: [`JUMP_BASE`] and its strength's modifier, half of that under a heavy pack and nothing under a heavier
 /// one (see [`crate::play::pack`]), and no farther than the map plans a jump. No jump is planned, nor ordered, that the walker could not make itself: the story's order to jump is
@@ -660,7 +655,9 @@ pub(in crate::play::story) fn in_the_air(player: &Player) -> bool {
 pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) -> Result<Option<Pos>, BridgeError> {
     // (One of the few known by hand to be wider than the router's own go is as long as the jumper's strength makes it.)
     let wide = super::ladders::far_leap(&player.travel.chart.fixtures.level, landing);
-    let (reach, from) = (if wide { strides(player, who)? } else { leap(player, who)? }, player.bridge.position(who)?);
+    let own = if wide { strides(player, who)? } else { 0.0 };
+    // (Nor for less than where they are allows: in the Astral Prism, whose gravity makes three of one, the party stood by its first gap for a minute, 2026-12-29.)
+    let (reach, from) = (leap(player, who)?.max(own), player.bridge.position(who)?);
     // (Nor a jump through a closed door: it is no gap to jump.)
     if let Some(door) = from.map(|from| closed_door(player, from, landing)).transpose()?.flatten() {
         log_info!(LOG, "no jump for {who}: the closed door {door} stands in the way");
@@ -708,13 +705,13 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
             missed = last.spots.clone();
         }
     }
-    // (A jump down reaches farther: asked only of one whom the fall does not hurt.)
-    let down = from[1] - landing[1] > 1.0 && floats(player, who)?;
+    // (A jump down reaches farther: asked only of one whom the fall does not hurt, or where the way down is known by hand.)
+    let level = player.travel.chart.fixtures.level.clone();
+    let dropped = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED);
+    let down = from[1] - landing[1] > 1.0 && (dropped || floats(player, who)?);
     let reach = if down { falls::reach_down(reach, from[1] - landing[1]) } else { reach };
     // (Over deep water and wide gaps too: one at a time, the others unlinked, which jump from wherever they stand.)
-    let level = player.travel.chart.fixtures.level.clone();
-    let charted = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED)
-        || CROSSINGS.iter().any(|c| c.0 == level && [c.1, c.2].iter().any(|end| flat_distance(*end, landing) < LANDED) && flat_distance(from, landing) > SHORT_JUMP * 2.0);
+    let charted = dropped || CROSSINGS.iter().any(|c| c.0 == level && [c.1, c.2].iter().any(|end| flat_distance(*end, landing) < LANDED) && flat_distance(from, landing) > SHORT_JUMP * 2.0);
     // (And over a chasm no list has: the game itself is asked what lies under the jump.)
     let chasm = !charted && super::climbing::over_a_chasm(player, who, from, landing)?;
     let over_water = charted || chasm;
@@ -723,10 +720,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     }
     let host_leads = player.story.host.as_deref().is_some_and(|h| same(h, who));
     // (The host's jumps are measured from the cell it takes off from, a step back or so; one led takes off where it stands, and the
-    // game refuses it a jump farther than it jumps: no slack for it.)
-    let slack = if host_leads { LEAP_SLACK } else { 0.0 };
+    // game refuses it a jump farther than it jumps: next to no slack for it.)
+    let slack = if host_leads { LEAP_SLACK } else { LED_SLACK };
     // (And at any other gap, the jump down one is not hurt by aside: that reaches farther.)
-    let helped = !host_leads && (over_water || !down);
+    let helped = !host_leads && (over_water && !dropped || !down);
     if helped {
         if let Some(weak) = left_short(player, who, from, landing, TOUCH_NEAR)? {
             if boost(player, &weak)? {
@@ -811,7 +808,19 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         return Ok(None);
     }
     let others = falls::around(grid, landing, from, reach + slack).into_iter().filter(|p| missed.iter().all(|m| flat_distance(*m, *p) > TAKEN)).collect();
-    let Some(spot) = travel::harm::lava::landing(player, who, spot, others)? else { return Ok(None) };
+    let mut safe = travel::harm::lava::landing(player, who, spot, others)?;
+    // (All about it hurts but the landing itself, which another's jump had missed: that one again. And one told so again and again is given up as one whose jumps come to nothing: Gale and
+    // Astarion were told the one spot beside a pool of acid each second for ninety of them, and never jumped, 2026-12-29.)
+    if safe.is_none() && flat_distance(from, landing) <= reach + slack && flat_distance(spot, landing) > 0.1 && !taken.iter().skip(missed.len()).any(|t| flat_distance(*t, landing) <= TAKEN) {
+        safe = travel::harm::lava::landing(player, who, landing, Vec::new())?;
+    }
+    let Some(spot) = safe else {
+        if !host_leads {
+            let seq = player.state.cursor;
+            player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now(), tries: tries + 1, seq });
+        }
+        return Ok(None);
+    };
     if long {
         // (One led is unlinked by itself: those over already stay chained to the host.)
         match player.story.host.clone() {

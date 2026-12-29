@@ -16,6 +16,7 @@ use super::{areas, LOG};
 use crate::bridge::osi::Pos;
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::walkthrough::{Objective, TURNED_HUNT};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
 
@@ -28,32 +29,35 @@ const CAZADORS: &str = "look into the cellars by Gortash's people";
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 13] = [
+pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 14] = [
     // (The Nautiloid's helm, west of its door at [-22, -389]: the last fight begins as it is walked into, and the ship crashes with it. The explorer
     // went for ground beyond that door with nineteen parts of the ship not seen yet, and nothing leads back to them, 2026-12-23. The torn deck lies beneath it.)
     ("TUT_Avernus_C", [-300.0, -23.0, -460.0, -368.0, 13.5, 1.0e9], HELM),
-    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], STORM),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
     // edge stops short of the House of Healing, whose way down into the morgue stands at [-260, 12]: five metres farther, it shut that way
     // to every hunt, and the party stormed the towers a level short with the morgue's dead left for lack of a walk, 2026-12-15.)
-    ("SCL_Main_A", [-345.0, -265.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [-345.0, -265.0, -60.0, 60.0, -1.0e9, 1.0e9], STORM),
     // (The ground before the towers' gate to the south, where a bag of supplies lies by the road (the hunt for food went for it on 2026-12-07):
     // the gate's watchers are the party's jailers, and no food is worth the prison pocket.)
-    ("SCL_Main_A", [-140.0, -40.0, -105.0, -40.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [-140.0, -40.0, -105.0, -40.0, -1.0e9, 1.0e9], STORM),
     // (The prison pocket of the towers: no walk of the explorer's is to lead there before the assault, by the gate or the portal.)
-    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0, -1.0e9, 1.0e9], STORM),
     // (The goblins' sanctum, its defiled temple and its worg pens, until the story deals with its leaders: walked into
     // for the sake of seeing them, a guard of the inner checkpoint was spoken to, the talk went to blows, and the camp
     // rose against a party of level 3. They are explored with what is left of the wild country, once the leaders fall.)
     ("WLD_Main_A", [240.0, 450.0, -90.0, 80.0, -1.0e9, 1.0e9], "strike down the goblins' priestess"),
     // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
-    // warriors are above the party's level and no walk leads back out to the trail.)
-    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // warriors are above the party's level and no walk leads back out to the trail. But where it turned on the party they are prey, and their halls walked through while the party is
+    // there: held off till the towers fell, half of them were left standing, 75 points of experience each, 2026-12-29.)
+    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0, -1.0e9, 1.0e9], TURNED_HUNT),
     // (The Gauntlet of Shar's trial halls and the library beneath them, below the surface of the lands (the box's last two numbers are the
     // heights it holds): the Faith-Leap's path runs over a void, and the party that explored there fell to its death again and again; the
     // trials are the walkthrough's, each begun at its statue, and no ground of theirs is walked for the sake of seeing it.)
-    ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "storm Moonrise Towers up to the door of its roof"),
+    // (Lifted with the trials won: what is left of the halls and the library is walked as the errands there lead past it, and no way back is made for it. The path over the void alone waits on.)
+    ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "wake the Gauntlet's disc with a gem"),
+    ("SCL_Main_A", [-815.0, -767.0, -738.0, -716.0, -70.0, -12.0], "fight Ketheric on the roof of Moonrise"),
     // (Cazador Szarr's palace, its attic, the hall under it and his dungeon: gone into with Astarion or not at all. Their master dead
     // without him, his quest is over with nothing settled. The bounds are the game's own areas'.)
     ("CTY_Main_A", [-1333.0, -1225.0, 943.0, 1034.0, 15.0, 80.0], CAZADORS),
@@ -65,16 +69,20 @@ pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 13] = [
     ("BGO_Main_A", [-50.0, 14.5, 178.0, 236.0, 72.0, 80.0], GORTASHS),
 ];
 
+/// The objective whose coming opens Moonrise Towers to the party; the towers' hall taken does so too (a bot started afresh in the middle of the storm held them shut again, 2026-12-29).
+const STORM: &str = "storm Moonrise Towers up to the door of its roof";
+
 /// The objective whose coming opens Gortash's rooms to the party.
 const GORTASHS: &str = "go up to Gortash's office";
 /// Who keeps them: with it dead, nobody is left there to fight. (Come upon all the same, the guards fell in three rounds, and the rooms are the party's to search.)
 const GORTASHS_WATCHER: &str = "S_WYR_KillDirectorGortash_SteelWatcher_5967b1c5-8e3c-4064-83e3-5219aa204c3d";
 /// The doors not to be opened until an objective is reached: a part of the name, the level, and that objective. (Other ways than theirs are found, or none.)
-const HELD_DOORS: [(&str, &str, &str); 1] = [("S_DOOR_WyrmRockUpperExterior_", "BGO_Main_A", GORTASHS)];
+/// (The door to Moonrise's roof: gone through for a secret spot up there, the explorer had begun Ketheric's fight with a score of the towers' places still to see, 2026-12-29.)
+const HELD_DOORS: [(&str, &str, &str); 2] = [("S_DOOR_WyrmRockUpperExterior_", "BGO_Main_A", GORTASHS), ("S_MOO_RoofAccessDoor", "SCL_Main_A", STORM)];
 
 /// Whether `door` is not to be opened yet for what lies behind it.
 pub(crate) fn door_held(player: &Player, door: &str) -> bool {
-    HELD_DOORS.iter().any(|(named, level, until)| door.contains(named) && not_yet(player, level, until) && kept(player, until))
+    HELD_DOORS.iter().any(|(named, level, until)| door.contains(named) && short_of(player, level, until) && kept(player, until))
 }
 
 /// Whether whoever keeps the ground that `until` opens is there still (asked of the game for Gortash's rooms alone).
@@ -87,6 +95,8 @@ fn kept(player: &Player, until: &str) -> bool {
 /// find no way in, 2026-12-17.)
 const RUINS: (&str, &str, [[f64; 6]; 2]) =
     ("CTY_Main_A", "LOW_SteelWatchFoundry_State_Destroyed_cdfffe24-5082-4e41-b7c2-f1fef6da3a8a", [[-335.0, -234.0, -195.0, -120.0, -1.0e9, 1.0e9], [-2019.0, -1906.0, 152.0, 557.0, -1.0e9, 1.0e9]]);
+/// How often it is looked whether Moonrise's hall is taken.
+const STORM_LOOK: Duration = Duration::from_secs(20);
 /// How long what was found of the ruins is taken to hold.
 const RUINS_HOLD: Duration = Duration::from_secs(60);
 
@@ -95,7 +105,26 @@ pub(super) fn look_for_ruins(player: &mut Player, level: &str) -> Result<(), Bri
     if level == RUINS.0 && player.story.explore.ruined.is_none_or(|(at, _)| at.elapsed() > RUINS_HOLD) {
         player.story.explore.ruined = Some((Instant::now(), player.bridge.flag(RUINS.1, NULL_GUID)?));
     }
+    if level == "SCL_Main_A" && player.story.explore.stormed.is_none_or(|(at, _)| at.elapsed() > STORM_LOOK) {
+        player.story.explore.stormed = Some((Instant::now(), crate::play::story::walkthrough::hall_taken(player)?));
+    }
     Ok(())
+}
+
+/// Notes that `o`, the walkthrough's step number `i`, is under way. An errand the rounds take out of its turn lifts no bar listed before it: the blights by Oliver's house, written down after the
+/// storm of Moonrise Towers and done long before it, opened the towers and the Gauntlet's halls to the explorer, 2026-12-29.
+pub(crate) fn come_to(player: &mut Player, o: &Objective, i: usize) {
+    let reached = player.story.furthest.entry(o.level).or_insert(i);
+    *reached = (*reached).max(i);
+    if counts(o) {
+        let come = player.story.explore.come.entry(o.level).or_insert(i);
+        *come = (*come).max(i);
+    }
+}
+
+/// Whether the step `o` tells how far the party has come: one of the line's own, or one that lifts a bar itself.
+fn counts(o: &Objective) -> bool {
+    !o.optional || OFF_LIMITS.iter().any(|(.., until)| *until == o.name) || HELD_DOORS.iter().any(|(.., until)| *until == o.name)
 }
 
 /// The levels whose guards jail whoever they catch on guarded ground.
@@ -103,12 +132,12 @@ const JAILING: [&str; 2] = ["BGO_Main_A", "CTY_Main_A"];
 
 /// The boxes of `level` the walkthrough holds the party off from now (those whose objective it has not come to).
 fn held_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
-    let reached = player.story.furthest.get(level).copied();
     let ruins = RUINS.2.into_iter().filter(|_| level == RUINS.0 && player.story.explore.ruined.is_some_and(|(_, gone)| gone));
     OFF_LIMITS
         .iter()
         .filter(|(of, _, until)| {
-            *of == level && super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)) && kept(player, until)
+            // (By the same rule as elsewhere: with a rule of its own the goblins' temple was shut again after each restart of the bot, and the hoard in it left on three journeys, 2026-12-29.)
+            *of == level && not_yet(player, level, until) && kept(player, until)
         })
         .map(|(_, boxed, _)| *boxed)
         .chain(ruins)
@@ -147,7 +176,15 @@ pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
     if matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(super::super::walkthrough::TRIP) {
         return false;
     }
-    let reached = player.story.furthest.get(level).copied();
+    if until == STORM && player.story.explore.stormed.is_some_and(|(_, taken)| taken) {
+        return false;
+    }
+    short_of(player, level, until)
+}
+
+/// Whether the objectives the party has come to in `level` end short of `until` in the walkthrough's line.
+fn short_of(player: &Player, level: &str, until: &str) -> bool {
+    let reached = player.story.explore.come.get(level).copied();
     super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
 }
 
@@ -181,6 +218,11 @@ impl Warned {
     /// The boxes of `level` the party was warned off.
     fn boxes<'a>(&'a self, level: &'a str) -> impl Iterator<Item = [f64; 6]> + 'a {
         self.0.iter().filter(move |(of, _, _)| of == level).map(|(_, _, boxed)| *boxed)
+    }
+
+    /// Forgets the boxes of `level`: nobody is left there to warn the party off.
+    pub(crate) fn lift(&mut self, level: &str) {
+        self.0.retain(|(of, _, _)| of != level);
     }
 
     /// Notes the boxes among `all` of `level` that hold `at`; the names of those not noted before.
@@ -220,6 +262,17 @@ mod tests {
         assert!(within(&helm, [-86.0, 18.0, -390.0]) && within(&helm, [-82.4, 18.1, -389.0]), "its floor and its console");
         assert!(!within(&helm, [-10.0, 19.0, -390.0]) && !within(&helm, [-32.0, 18.0, -353.0]), "the way to its door and the chamber of the pods");
         assert!(super::super::super::walkthrough::MAIN_LINE.iter().any(|o| o.name == HELM), "it opens again");
+    }
+
+    #[test]
+    fn an_errand_out_of_its_turn_lifts_no_bar() {
+        let line = &super::super::super::walkthrough::MAIN_LINE;
+        let at = |name: &str| line.iter().find(|o| o.name == name).unwrap();
+        assert!(!counts(at("spring the blights' ambush by Oliver's house")), "a side matter of the round");
+        assert!(counts(at("wake the Gauntlet's disc with a gem")) && counts(at(STORM)));
+        for until in OFF_LIMITS.iter().map(|(.., until)| *until).chain(HELD_DOORS.iter().map(|(.., until)| *until)) {
+            assert!(counts(at(until)), "{until}: its own bar is lifted as it comes");
+        }
     }
 
     #[test]

@@ -105,7 +105,7 @@ const GUARDIANS_CROWD: usize = 2;
 /// the crèche's officers and came out of each fight with every slot of the third level unspent.)
 const GUARDIANS_FIRST: usize = 3;
 /// How many enemies make the guardians worth the highest slot there is for them.
-const GUARDIANS_MELEE: usize = 5;
+pub(super) const GUARDIANS_MELEE: usize = 5;
 /// How many enemies make a fight long enough for a bless to be worth its slot and the action.
 const BLESS_CROWD: usize = 4;
 /// How far a downed ally may be to be helped up this turn or the next.
@@ -708,6 +708,15 @@ pub(super) fn blast_at(player: &Player, who: &str, foes: &[Foe], radius: f64, ra
     Ok(caught.into_iter().find(|(_, _, e)| friends.iter().all(|f| flat(*f, e.at) > radius + CLEAR_OF_BLAST)).map(|(_, _, e)| e.name.clone()))
 }
 
+/// What it costs `who` to call its spirit guardians before all else against `foes`, where it is to: there are many, it has not called them in this fight, and nobody is to be left alive.
+pub(super) fn guardians_first(player: &Player, who: &str, t: &Turn, foes: &[Foe], sparing: bool) -> Result<Option<Cost>, BridgeError> {
+    let called = player.combat.used.contains(&(guid(who).to_string(), GUARDIANS.to_string()));
+    if sparing || player.combat.sparing || foes.len() < GUARDIANS_FIRST || called {
+        return Ok(None);
+    }
+    can_cast(player, who, t, GUARDIANS, 0.0)
+}
+
 /// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
 /// close (as often as it is had), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
 /// (once a fight; the undead are not held, whatever their name says: a cultist's ghoul is no person).
@@ -724,13 +733,11 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     let guarded = (guid(who).to_string(), GUARDIANS.to_string());
     // (Never where somebody is to be left alive: they burn whoever comes near, down or not, and the Stone Lord died of them twice, knocked out, 2026-12-22.)
     let burns = player.combat.sparing;
-    if !sparing && !burns && foes.len() >= GUARDIANS_FIRST && !player.combat.used.contains(&guarded) {
-        if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
-            // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
-            let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };
-            player.combat.used.insert(guarded.clone());
-            return Ok(Some((GUARDIANS, who.to_string(), cost)));
-        }
+    if let Some(cost) = guardians_first(player, who, t, foes, sparing)? {
+        // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
+        let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };
+        player.combat.used.insert(guarded.clone());
+        return Ok(Some((GUARDIANS, who.to_string(), cost)));
     }
     // The one the walkthrough names as the fight's leader is kept from striking before anything else is cast (the
     // fight turns on what he does: Marcus fells Isobel in three rounds): commanded to halt turn after turn while
@@ -743,8 +750,8 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
         }
     }
     // The spell that burns, freezes or shocks the most of them at once and nobody else: nothing else does as much.
-    if let Some(blast) = super::blasts::best(player, who, t, foes)? {
-        return Ok(Some(blast));
+    if let Some((_, spell, aim, cost)) = super::blasts::best(player, who, t, foes)? {
+        return Ok(Some((spell, aim, cost)));
     }
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
     // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies

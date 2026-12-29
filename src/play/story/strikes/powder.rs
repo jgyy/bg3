@@ -20,6 +20,11 @@ const EXPLOSIVES: [&str; 3] = [
     "S_UND_Satchel_Smokepowder_01_dc4b21ae-2483-476b-8a7c-00ee136ce8f9",
     "S_UND_Satchel_Smokepowder_02_b6222ce2-e4cb-4ede-abfe-83b2c14c9837",
 ];
+/// The kind the satchels are of, as every bag of blackpowder is: picked up with one in the pack already, they are one stack with it, and their own names are gone. (The party had three of them, and
+/// gave the rubble up for want of an explosive, 2026-12-29.)
+const POWDER: &str = "UNI_Bag_Blackpowder_08c75e58-6e70-469a-a22e-44c184995e6c";
+/// How many bags are laid by rubble before they are set off.
+const BAGS: usize = 2;
 /// How far a burst of one reaches, in metres (`Projectile_Barrel_Explosion`'s radius, which the vial's and the smokepowder's inherit).
 const BLAST: f64 = 6.0;
 /// How near the rubble the host lays one, in metres, and how near at most where no walk leads nearer (the burst reaches the rubble from
@@ -85,15 +90,32 @@ pub(super) fn holder(player: &Player, item: &str) -> Result<Option<String>, Brid
     }
 }
 
-/// The first of the [`EXPLOSIVES`] that lies by rubble at `rubble`, nobody's, and where.
-fn laid_by(player: &Player, rubble: Pos) -> Result<Option<(&'static str, Pos)>, BridgeError> {
-    for item in EXPLOSIVES {
+/// Those that lie by rubble at `rubble`, nobody's: of the [`EXPLOSIVES`], and of the bags of [`POWDER`] laid there.
+fn laid_by(player: &Player, rubble: Pos) -> Result<Vec<(String, Pos)>, BridgeError> {
+    let mut lying = Vec::new();
+    for item in EXPLOSIVES.into_iter().map(str::to_string).chain(player.story.shot.bags.iter().cloned()) {
         // (Laid where the host stood: up to [`LAY`] from the rubble. One laid 6 m off was taken for none, the rubble given up and the satchel picked up
         // again, 2026-12-19.)
-        let Some(at) = player.bridge.position(item)?.filter(|at| apart(*at, rubble) <= LAY.1 + 1.0) else { continue };
+        let Some(at) = player.bridge.position(&item)?.filter(|at| apart(*at, rubble) <= LAY.1 + 1.0) else { continue };
         let owner = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?;
         if owner.is_none_or(|a| a.get(1).and_then(serde_json::Value::as_str).is_none_or(|h| h.is_empty() || h.starts_with("NULL_"))) {
-            return Ok(Some((item, at)));
+            lying.push((item, at));
+        }
+    }
+    Ok(lying)
+}
+
+/// An explosive in one of the party's packs, the first of the [`EXPLOSIVES`] before a bag of [`POWDER`]: which, who holds it, and how many of it are one stack.
+fn carried(player: &mut Player) -> Result<Option<(String, String, i64)>, BridgeError> {
+    for item in EXPLOSIVES {
+        if let Some(by) = holder(player, item)? {
+            return Ok(Some((item.to_string(), by, 1)));
+        }
+    }
+    for member in party(player)? {
+        if let Some(item) = player.bridge.item_in_inventory(POWDER, &member)? {
+            let stack = super::amount(player, &item)?;
+            return Ok(Some((item, member, stack)));
         }
     }
     Ok(None)
@@ -108,7 +130,7 @@ pub(in crate::play::story) fn too_far(player: &Player, who: &str, obj: &str) -> 
         return Ok(d > within(false));
     }
     match player.bridge.position(obj)? {
-        Some(rubble) => Ok(laid_by(player, rubble)?.is_none()),
+        Some(rubble) => Ok(laid_by(player, rubble)?.is_empty()),
         None => Ok(true),
     }
 }
@@ -134,16 +156,12 @@ fn apart(a: Pos, b: Pos) -> f64 {
 /// party has none, laid or carried.
 pub(super) fn blast(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<Option<Step>, BridgeError> {
     let Some(rubble) = player.bridge.position(obj)? else { return Ok(None) };
-    let mut carried = None;
-    for item in EXPLOSIVES {
-        if let Some(h) = holder(player, item)? {
-            carried = carried.or(Some((item, h)));
-        }
-    }
-    let laid = laid_by(player, rubble)?;
+    let mut laid = laid_by(player, rubble)?;
+    let carried = if laid.len() >= BAGS { None } else { carried(player)? };
     let speed = player.speed.max(1.0);
     // (All that are carried are laid before any is set off: one satchel alone left the rubble standing, the wiki's "roughly two" being the count, 2026-12-19.)
-    if let Some((item, at)) = laid.filter(|_| carried.is_none()) {
+    if let Some((item, at)) = laid.pop().filter(|_| carried.is_none()) {
+        let item = item.as_str();
         // (Everybody of the party out of its reach first: the host walks back the way it came, the others after it.)
         let mut near = Vec::new();
         for member in party(player)? {
@@ -208,7 +226,13 @@ pub(super) fn blast(player: &mut Player, o: &Objective, who: &str, obj: &str) ->
         player.story.give_up(o.name);
         return Ok(Some(Step::Acted(format!("gave up on {}", o.name))));
     }
-    let Some((item, holder)) = carried else { return Ok(None) };
+    let Some((item, holder, stack)) = carried else { return Ok(None) };
+    // (One at a time: a stack is dropped whole. The rest of the host's goes to another meanwhile, who hands it back one by one.)
+    if let Some(other) = party(player)?.into_iter().find(|m| !same(m, who)).filter(|_| stack > 1 && same(&holder, who)) {
+        log_info!(LOG, "{}: {who} hands {} of {item} to {other}", o.name, stack - 1);
+        player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(other), serde_json::json!(stack - 1), serde_json::json!(0), serde_json::json!(0)])?;
+        return Ok(Some(Step::Acted(format!("{}: handed the other explosives over", o.name))));
+    }
     // (The host carries it up: handed over from the pack of the one who has it, as a player drags it across.)
     if !same(&holder, who) {
         log_info!(LOG, "{}: {holder} hands {item} to {who}", o.name);
@@ -220,6 +244,10 @@ pub(super) fn blast(player: &mut Player, o: &Objective, who: &str, obj: &str) ->
     }
     log_info!(LOG, "{}: {who} lays {item} by {obj}", o.name);
     player.bridge.call("Drop", &[serde_json::json!(item)])?;
+    crate::play::story::loot::loose::leave_lying(player, &item);
+    if !EXPLOSIVES.contains(&item.as_str()) {
+        player.story.shot.bags.push(item);
+    }
     player.story.shot.backing = None;
     player.story.shot.crowded = None;
     Ok(Some(Step::Acted(format!("{}: laid the explosive", o.name))))

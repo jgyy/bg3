@@ -102,6 +102,12 @@ const THROUGH_THE_CITY: &[Haul] = &[
 /// Wyrm's Rock, once the Lower City is done with: the clown is brought to the circus last, on the way back from there.
 const OVER_THE_BRIDGE: &[Haul] = &[Haul { before: "return to the Lower City for the brain", stretches: &[("bring the ringmaster all of her clown", "bring the ringmaster all of her clown")] }];
 
+/// The shadow curse lifted as the round over its land ends, and not after the Gauntlet: Halsin's portal is at the inn's shore, Oliver's house by the battlefield and his night-dome in Reithwin's
+/// square, all of them ground the round's errands lead over; the vines lie beyond them on the way south. (Art woken and Halsin at his bedside, the party set out for the vines, 554 m, and was
+/// to come back for all of this: "be even more efficient in walking, no wasted movements", the user, 2026-12-29.)
+const THE_CURSE: &[Haul] =
+    &[Haul { before: "explore the shadow-cursed lands", stretches: &[("ask Art Cullagh's body where Thaniel is", "let Oliver give Thaniel his strength back"), (act2::VINES, act2::VINES)] }];
+
 /// One round: the errands done in one walk before the story goes on.
 struct Leg {
     /// the step of the line the round is made before
@@ -120,8 +126,20 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
         level: "SCL_Main_A",
         legs: &[Leg {
             before: "explore the shadow-cursed lands",
-            stretches: &[act2::side::LINE, branches::orchid::ON_THE_LINE],
-            steps: &["face the toll collector of Reithwin", "hear He Who Was out", "take the Harpers' ledger from The Waning Moon", DRINKS.name, "hand He Who Was the ledger and judge Madeline"],
+            stretches: &[act2::side::LINE, branches::orchid::ON_THE_LINE, act2::sweep::PAID],
+            steps: &[
+                "face the toll collector of Reithwin",
+                "hear He Who Was out",
+                "take the Harpers' ledger from The Waning Moon",
+                DRINKS.name,
+                "hand He Who Was the ledger and judge Madeline",
+                // (The fights under the morgue, whose door the party beats the shadows at: they were left for the way back from the night-dome, a second walk to the same door.)
+                "strike down the sleepers of Reithwin's morgue",
+                "throw the hidden lever in the lab of Reithwin's morgue",
+                "open the morgue's door to the cliff",
+                "spring the ambush in the pit under Reithwin's morgue",
+                "meet Vlaakith's hunters at Reithwin's west end",
+            ],
         }],
         elsewhere: &[
             "tell Arabella in camp her parents are dead",
@@ -139,8 +157,10 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
             ("fight Malus Thorm in the House of Healing", "buy from the House of Healing's nurse"),
             ("hand He Who Was the ledger and judge Madeline", "take the Harpers' ledger from The Waning Moon"),
             ("hand He Who Was the ledger and judge Madeline", "hear He Who Was out"),
+            // (He takes it at the first meeting from whoever has it: heard out before, he was walked back to across the land, 366 m of 700 gone over twice, 2026-12-27.)
+            ("hear He Who Was out", "take the Harpers' ledger from The Waning Moon"),
         ],
-        course: &[],
+        course: THE_CURSE,
     },
     // (Rivington on this side of the checkpoint, then the bridge on its other side. The line crossed over first and came back for all of Rivington's quests from the coronation, over the
     // whole length of the bridge, and once more for its traders.)
@@ -179,6 +199,9 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                     "have Manip Nestor let the party into the barn",
                     "look at the toys in the refugees' barn",
                     "have Arfur let the refugees stay in his house",
+                    "open Father Lorgan's chest",
+                    "take Father Lorgan's diary from under the false bottom",
+                    "read Father Lorgan's diary",
                     "take Dribbles' torso from under the Open Hand",
                     "buy from Rivington's traders",
                 ],
@@ -339,7 +362,10 @@ impl Round {
     /// The land's `line` with each round's steps and each haul's stretches moved to their place, each step with its own place in the line still.
     pub(in crate::play::story::walkthrough) fn ordered(&self, line: Vec<(usize, &'static Objective)>) -> Vec<(usize, &'static Objective)> {
         let gathered = self.legs.iter().fold(line, |line, leg| {
-            let (moved, mut rest): (Vec<_>, Vec<_>) = line.into_iter().partition(|(_, o)| leg.moves(o.name));
+            let (mut moved, mut rest): (Vec<_>, Vec<_>) = line.into_iter().partition(|(_, o)| leg.moves(o.name));
+            // (What lies nowhere comes after every stop: the stops are gathered up to the first step that is none. With Arabella to be told in the camp in the middle of them, the toll collector,
+            // the brewer, the ledger and Rolan were on no round, and the party walked out of Reithwin past their doors, 2026-12-29.)
+            moved.sort_by_key(|(_, o)| self.elsewhere.contains(&o.name));
             let at = rest.iter().position(|(_, o)| o.name == leg.before).unwrap_or(rest.len());
             rest.splice(at..at, moved);
             rest
@@ -368,6 +394,19 @@ mod tests {
     /// The land's line, each step with its place in the whole.
     fn line(level: &str) -> Vec<(usize, &'static Objective)> {
         MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level).collect()
+    }
+
+    #[test]
+    fn what_lies_nowhere_is_done_after_every_stop() {
+        for round in &ROUNDS {
+            let ordered = round.ordered(line(round.level));
+            for leg in round.legs {
+                // (But for a step the land's course takes on to a later place.)
+                let taken_on = |name: &str| round.course.iter().flat_map(|haul| haul.stretches).any(|(first, last)| *first == name || *last == name);
+                let of_it: Vec<bool> = ordered.iter().filter(|(_, o)| leg.moves(o.name) && !taken_on(o.name)).map(|(_, o)| round.elsewhere.contains(&o.name)).collect();
+                assert!(of_it.is_sorted(), "{}: {of_it:?}", leg.before);
+            }
+        }
     }
 
     #[test]

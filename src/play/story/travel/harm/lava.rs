@@ -50,7 +50,7 @@ pub(crate) struct Lava {
 impl Lava {
     /// The spots the ways keep off.
     pub(crate) fn kept(&self) -> impl Iterator<Item = Kept> + '_ {
-        self.spots.iter().map(|at| (*at, BERTH.1))
+        self.spots.iter().filter(|at| !only_flames(**at)).map(|at| (*at, berth(*at)))
     }
 
     /// A fight is won: what burns now may be its fires.
@@ -85,6 +85,46 @@ impl Lava {
 /// Whether what hurts at `at` in `level` is lava.
 fn molten(level: &str, at: Pos) -> bool {
     LANDS.iter().any(|(land, [west, east], [south, north])| *land == level && (*west..=*east).contains(&at[0]) && (*south..=*north).contains(&at[2]))
+}
+
+/// The ends of the two jumps over the lava of the cave west of the Adamantine Forge (`chart::ladders::CROSSINGS`): each on ground the game calls safe, with the lava less than a metre beside it.
+pub(in crate::play::story) const NARROWS: [Pos; 4] = [[-590.75, -4.37, 217.25], [-594.25, -8.21, 218.25], [-607.75, -6.47, 216.75], [-610.75, -8.99, 218.75]];
+/// How far about each of [`NARROWS`] the ways go closer by the lava, in metres, and how near. (With the berth kept elsewhere no way led on to the monk's amulet, and the party went off and home
+/// without it, three journeys long, 2026-12-29.)
+const NARROW: (f64, f64) = (3.0, 0.2);
+
+/// The way through that cave, over its two jumps: ground that is never lava (asked spot by spot six times over within a minute), though the lava's bubbles burst and set it alight again and again.
+const WAY_THROUGH: [&[Pos]; 3] = [
+    &[[-580.0, -4.5, 209.0], [-586.25, -4.5, 215.75], NARROWS[0]],
+    &[NARROWS[1], [-596.25, -8.4, 217.75], [-602.25, -7.3, 217.25], NARROWS[2]],
+    &[NARROWS[3], [-613.75, -8.3, 220.75], [-617.75, -7.75, 220.75], [-621.75, -4.9, 221.75], [-627.25, -4.5, 223.25]],
+];
+/// How far beside that way what burns is flames for certain, in metres: by its jumps, and elsewhere; and how far above or below it.
+const FLAMES: (f64, f64, f64) = (0.45, 1.5, 2.5);
+
+/// Whether what burns at `at` is but flames on [`WAY_THROUGH`], which go out.
+pub(in crate::play::story) fn only_flames(at: Pos) -> bool {
+    let within = if in_the_narrows(at) { FLAMES.0 } else { FLAMES.1 };
+    WAY_THROUGH.iter().flat_map(|part| part.windows(2)).any(|ends| {
+        let along = [ends[1][0] - ends[0][0], ends[1][2] - ends[0][2]];
+        let part = (((at[0] - ends[0][0]) * along[0] + (at[2] - ends[0][2]) * along[1]) / (along[0].powi(2) + along[1].powi(2))).clamp(0.0, 1.0);
+        let on: Pos = std::array::from_fn(|k| ends[0][k] + part * (ends[1][k] - ends[0][k]));
+        flat_distance(on, at) <= within && (on[1] - at[1]).abs() <= FLAMES.2
+    })
+}
+
+/// Whether `at` lies by one of [`NARROWS`].
+fn in_the_narrows(at: Pos) -> bool {
+    NARROWS.iter().any(|end| super::super::distance3(*end, at) <= NARROW.0)
+}
+
+/// How near the lava at `at` the ways go, in metres.
+pub(in crate::play::story) fn berth(at: Pos) -> f64 {
+    if in_the_narrows(at) {
+        NARROW.1
+    } else {
+        BERTH.1
+    }
 }
 
 /// Looks for it about the host, where any lies: the ways found before are found again where some is news.
@@ -134,6 +174,9 @@ fn braves(hp: i64, most: i64) -> bool {
 /// burns out, by one hale enough: Gale was let out of the room of the burning inn's beam by no jump, its far side being on fire, and hopped about in it for half a minute, offered spots on his
 /// own side of the gap, while the others waited for him in the burning hall: "character just standing there taking fire damage", the user, 2026-12-26.)
 pub(crate) fn landing(player: &mut Player, who: &str, spot: Pos, others: Vec<Pos>) -> Result<Option<Pos>, BridgeError> {
+    if NARROWS.iter().any(|end| flat_distance(*end, spot) <= FLAMES.0 && (end[1] - spot[1]).abs() <= FLAMES.2) {
+        return Ok(Some(spot));
+    }
     let about = others.into_iter().filter(|at| flat_distance(*at, spot) <= ABOUT);
     let places: Vec<(String, Pos)> = std::iter::once(spot).chain(about).take(LANDING.1).map(|at| (who.to_string(), at)).collect();
     let hurts = super::dangerous_within(player, &places, LANDING.0)?;
@@ -188,6 +231,14 @@ mod tests {
     fn one_hale_enough_lands_in_a_fire() {
         assert!(braves(40, 57), "Gale in the burning inn");
         assert!(!braves(20, 57) && !braves(12, 18), "no more than half, or too little for a few burns");
+    }
+
+    #[test]
+    fn the_flames_on_the_way_to_the_monks_amulet_shut_nothing() {
+        assert!(only_flames([-600.25, -8.1, 217.75]), "on the way itself");
+        assert!(!only_flames([-600.25, -8.1, 220.75]), "three metres beside it: it may be lava");
+        assert!(!only_flames([-592.5, -6.0, 218.0]), "what is jumped over");
+        assert!(NARROWS.iter().all(|end| only_flames(*end) && berth(*end) < BERTH.1), "where one jumps and lands");
     }
 
     #[test]

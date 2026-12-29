@@ -133,12 +133,12 @@ pub(crate) const WORKED: &[Objective] = &[
         ..plain("break the mithral vein by the Ancient Forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&Done::Either(&ORE, &Done::Destroyed(VEINS[1])), &GRYM_DEAD))
     },
     Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the mithral ore by the Ancient Forge", "WLD_Main_A", Goal::Take(ORE_KIND), Done::Either(&ORE, &GRYM_DEAD)) },
-    // Help the Cursed Monk (Act1_UND_MonkAmulet.txt): while the platform is up, which it is no more once Grym is called, the cave with the amulet is a jump off its rim. A lava elemental
+    // Help the Cursed Monk (Act1_UND_MonkAmulet.txt): while the platform is up, as it is again once its lever is pulled after Grym's fight, the cave with the amulet is a jump off its rim. A lava elemental
     // roams there. The amulet is carried, not worn, and its spirit heard out (`dialog::scenes`). (Written from the game's own ground and data, 2026-12-28, and not yet seen in the game.)
     Objective {
         optional: true,
         needs: Some(&Done::Both(&Done::PartyLevel(6), &Done::Both(&Done::Waypoint(ANCIENT_FORGE.waypoint), &Done::Unset(MONK_ASKED)))),
-        ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &Done::Either(&AMULET_HAD, &GRYM_DEAD)))
+        ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &AMULET_HAD))
     },
     Objective { optional: true, needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)), ..plain(TAKES_AMULET, "WLD_Main_A", Goal::Take(MONKS_AMULET), AMULET_HAD) },
     // (No way of the map leads off the cave but its waypoints.)

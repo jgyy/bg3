@@ -126,6 +126,10 @@ pub(super) struct Survey {
     attacked: Option<&'static str>,
     /// whether the party is one that walks through the hag's gnarled door
     ready: bool,
+    /// those seen slid aside since the level was first looked at
+    aside: BTreeSet<String>,
+    /// the step of the story pursued as they were last asked about
+    step: &'static str,
 }
 
 impl Survey {
@@ -173,6 +177,12 @@ fn burns_for(door: &str, target: &str) -> bool {
 /// planned through them cost the party walks of a hundred metres and more to a shut door and back again.
 pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     broken_through(player);
+    // (A step done may be what opened one: the panel behind the statues of Lathander slid into the floor as the second was turned, was asked about eighteen seconds later, and the party had set
+    // out for the monastery by the map meanwhile, a hundred metres the wrong way, 2026-12-29.)
+    let step = player.story.current().map_or("", |o| o.name);
+    if std::mem::replace(&mut player.travel.chart.survey.step, step) != step {
+        player.travel.chart.survey.due = None;
+    }
     let falls_short = player.travel.chart.way.as_ref().is_some_and(|way| way.short > FALLS_SHORT);
     if player.travel.chart.survey.due.is_some_and(|due| Instant::now() + if falls_short { SURVEY - SHORT_SURVEY } else { Duration::ZERO } < due) {
         return Ok(());
@@ -211,7 +221,13 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         let (Some(x), Some(y), Some(z)) = (said(first, 1), said(first, 2), said(first, 3)) else { continue };
         let at = [x, y, z];
         let flag = |k: usize| said(first + k, 1) == Some(1.0);
-        let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid_from(player, door, at);
+        let slid = slid_from(player, door, at);
+        let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid;
+        // (The game tells of none that it opened.)
+        if slid && player.travel.chart.survey.aside.insert(door.clone()) {
+            log_info!(LOG, "{door} has slid aside: the ways through it are looked for");
+            player.state.opened.push(door.clone());
+        }
         // (The hag's gnarled door with them: locked, it was held for one to be picked, and the party walked 530 m to its foot to be told that only its own talk
         // opens it, 2026-12-23.)
         if seen_through(player, door) {
@@ -366,17 +382,11 @@ fn lever_of(player: &Player, who: &str, door: &str) -> Result<Option<&'static st
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     for lever in levers {
         // (A button yet hidden, behind a shield on the wall, is none to press.)
-        if player.bridge.is("IsOnStage", lever)? && player.bridge.position(lever)?.is_some_and(|at| same_side(leaf, from, at)) {
+        if player.bridge.is("IsOnStage", lever)? && player.bridge.position(lever)?.is_some_and(|at| super::ladders::same_side(leaf, from, at)) {
             return Ok(Some(lever));
         }
     }
     Ok(None)
-}
-
-/// Whether `a` and `b` are on the same side of the line `leaf`, as seen from above.
-fn same_side(leaf: barrier::Line, a: Pos, b: Pos) -> bool {
-    let side = |p: Pos| (leaf[1][0] - leaf[0][0]) * (p[2] - leaf[0][2]) - (leaf[1][2] - leaf[0][2]) * (p[0] - leaf[0][0]);
-    side(a) * side(b) > 0.0
 }
 
 /// The locked doors somebody always looks at that a way goes through all the same: their lock is picked under a fog of the party's own
@@ -438,13 +448,15 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         return Ok(false);
     }
     // (A membrane is no door to a hand either, and gives way to a blow. A wall built to be broken takes no blow the game
-    // is ordered (an attack on it is let drop, the cellar's wall measured so): it is shot at, a few hit points a shot.)
+    // is ordered (an attack on it is let drop, the cellar's wall measured so): it is shot at, a few hit points a shot, by everybody: the host's bow alone took 17 s, 2026-12-29.)
     let wall = door.contains(MEMBRANE[1]);
     if MEMBRANE.iter().any(|m| door.contains(m)) && tries < if wall { WALL_SHOTS } else { DOOR_TRIES } {
         player.travel.chart.tries.insert(door.to_string(), (tries + 1, Instant::now()));
         log_info!(LOG, "{name}: {who} strikes {door} down");
         if wall {
-            player.bridge.use_spell(who, crate::play::combat::tactics::SHOT, door)?;
+            for by in crate::play::story::party(player)? {
+                player.bridge.use_spell(&by, crate::play::combat::tactics::SHOT, door)?;
+            }
         } else {
             player.bridge.attack(who, door)?;
         }
@@ -915,6 +927,7 @@ pub(super) fn is_called_one(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ladders::same_side;
     use super::*;
 
     #[test]

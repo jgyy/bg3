@@ -17,6 +17,7 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::explore::areas::gate::{self, Gate};
 use crate::play::story::explore::areas::journal;
+use crate::play::story::explore::limits;
 use crate::play::story::{chart, host, NULL_GUID};
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
@@ -370,7 +371,7 @@ pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) 
 /// Whether an objective could be taken up: it is not done, and what it needs holds.
 pub(crate) fn open(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
     // (A journey to a quest's step is no step itself: what it needs would ask for the quests again.)
-    if matches!(o.needs, Some(Done::Owed(_))) || done(player, host, level, o)? {
+    if o.needs.is_some_and(asks::for_quests) || done(player, host, level, o)? {
         return Ok(false);
     }
     match o.needs {
@@ -431,7 +432,8 @@ pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
     let explored = match level {
         "CTY_Main_A" => ["explore the Lower City", "walk what is left of the Lower City"].iter().any(|name| player.story.given_up.contains_key(*name)),
         "BGO_Main_A" => player.story.given_up.contains_key("explore Rivington"),
-        "SCL_Main_A" => player.story.explore.visits.before.contains_key(gate::CLOSES[0].0),
+        // (Not where every part of the map is to be seen: its last sweep ended after one cave of a cellar, with 127 places it could walk to unseen, 2026-12-29.)
+        "SCL_Main_A" => !player.questing.everywhere.0 && player.story.explore.visits.before.contains_key(gate::CLOSES[0].0),
         _ => false,
     };
     // (On the journey back for experience the ground not seen yet is walked as well: the user, 2026-12-19, "not all places explored and not all
@@ -901,15 +903,13 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 if let Some(step) = super::act1::nearest::by_the_way(player, &host, o)? {
                     return Ok(Some((step, host)));
                 }
-                let reached = player.story.furthest.entry(o.level).or_insert(i);
-                *reached = (*reached).max(i);
+                limits::come_to(player, o, i);
                 return Ok(Some((o, host)));
             }
         }
         if skim && !candidates.is_empty() {
             let (i, o) = super::act1::sweep::nearest_step(player, &host, &candidates)?;
-            let reached = player.story.furthest.entry(o.level).or_insert(i);
-            *reached = (*reached).max(i);
+            limits::come_to(player, o, i);
             return Ok(Some((o, host)));
         }
         if let Some(step) = super::act1::nearest::last(player, &host, &candidates, first)? {

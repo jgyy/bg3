@@ -31,6 +31,15 @@ pub(super) fn penned_in(player: &mut Player, from: Pos, short: f64) -> bool {
     if short < PENNED_SHORT {
         return false;
     }
+    // (And where a talk turned the party back: standing within one with no way on, it has nothing to lose by asking again. It stood on the docks for half a minute instead, 2026-12-29.)
+    let before = player.story.turned.len();
+    player.story.turned.retain(|(spot, since)| flat_distance(*spot, from) > PENNED || since.elapsed() < TURNED_LET_GO);
+    if player.story.turned.len() < before {
+        log_info!(LOG, "the way ends at [{:.0}, {:.0}, {:.0}], where a talk turned the party back: the spot is let go of, and the walk is tried again", from[0], from[1], from[2]);
+        player.travel.forget_ways();
+        crate::play::story::travel::look_again(player);
+        return true;
+    }
     let chart = &mut player.travel.chart;
     let times = chart.let_go.filter(|(at, _, when)| flat_distance(*at, from) <= PENNED && when.elapsed() < LET_GO_AGE).map_or(0, |(_, times, _)| times);
     let about = |id: &str, spot: Pos| (id.starts_with("loop ") || id.starts_with("stuck ")) && flat_distance(spot, from) <= PENNED;
@@ -219,6 +228,8 @@ const DIAG_EVERY: Duration = Duration::from_secs(20);
 const PENNED: f64 = 10.0;
 /// How far short of its target a way ends at the least for the host to be penned in, in metres.
 const PENNED_SHORT: f64 = 3.0;
+/// How long a spot a talk turned the party back from is kept clear of at the least, the party standing by it with no way on.
+const TURNED_LET_GO: Duration = Duration::from_secs(6);
 /// How long a spot is kept off at the least before it is let go of, twice as long each time in a row, and how often it is doubled.
 const LET_GO: (Duration, u32) = (Duration::from_millis(1500), 6);
 /// How long after they were let go of the count begins anew.

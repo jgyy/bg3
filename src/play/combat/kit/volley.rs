@@ -1,6 +1,6 @@
 //! What the pack and the spell book give a turn beyond its blows:
-//! - at a hard fight, a burst out of the pack before any blow or spell of one's own: a scroll (a fireball, an ice storm ...) or a
-//!   grenade thrown where it catches three enemies or more and none of the party nor of those standing by. The slots are kept for
+//! - at a hard fight, a burst out of the pack before any blow or spell of one's own that does less: a scroll (a fireball, an ice storm ...) or a
+//!   grenade thrown where it catches two enemies or more and none of the party nor of those standing by. The slots are kept for
 //!   later, and the scrolls no longer lie unread: Wyll went through the fight with the necromancer's nineteen skeletons holding two
 //!   scrolls of fireball, an ice storm, a cone of cold, six flasks of fire and acid, and read one of magic missile, "battle seems
 //!   losing, help improve on strategy, use more items, skills, potions, throwables scrolls etc.", the user, 2026-12-20;
@@ -13,10 +13,11 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use super::super::blasts::{self, Packed};
 use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
 use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, HELP_REACH, LOG};
-use super::{grenade, hard, scrolls, short, spend, spends, HASTE_FLASK, SPEEDY};
+use super::{flasks, hard, scrolls, short, spend, spends, HASTE_FLASK, SPEEDY};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -25,8 +26,10 @@ use crate::play::{Player, Step};
 /// How many of the party a flask of haste spores is thrown over at the least, its thrower with them, at a hard fight and in the last land, and how far about where it lands it reaches (its
 /// two metres, less a step).
 const HASTED: (usize, usize, f64) = (3, 2, 1.8);
-/// How many enemies a burst out of the pack catches at least to come before a turn's blows, and how many in the last land.
-const VOLLEY: (usize, usize) = (3, 2);
+/// How much more a burst out of the pack does than one's own spell or blows at least to come before them, in hit points: a rest gives those back, and not the scroll.
+const DEARER: f64 = 4.0;
+/// What share of them it does at least where the packs are emptied.
+const EMPTIED: f64 = 0.6;
 /// The share of its life one of the party has at the most to be healed with an action nothing else was found for.
 pub(in crate::play::combat) const MEND: f64 = 0.6;
 /// How far off the one healed stands at the most, in metres (the spell is laid on by touch: the engine walks its caster up).
@@ -47,9 +50,8 @@ const HURL: (f64, f64) = (2.0, 9.0);
 /// The achievement.
 pub(crate) const TWO_BIRDS: &str = "Kill Two Birds With One Gnome";
 
-/// Opens `who`'s turn at a hard fight against `foes` with a burst out of its pack, sooner than a blow or a spell of its own: a scroll
-/// (read by one in no rage and not silenced) or a grenade (a rage stops no throw) whose burst catches [`VOLLEY`] enemies or more and
-/// none of the party. The step, when one was read or thrown.
+/// Opens `who`'s turn at a hard fight against `foes` with what its hands or its pack have beside bursts (see [`burst`]): its fists, a small enemy thrown at another, a flask of haste. The step,
+/// when there was one.
 pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
     if let Some(step) = super::fists(player, who, t, foes)? {
         return Ok(Some(step));
@@ -60,31 +62,42 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
     if let Some(step) = spores(player, who, t, foes)? {
         return Ok(Some(step));
     }
-    // (One who fights with weapons and has an enemy within reach of them does more with its three blows than with a flask on two.)
-    let armed = !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= tactics::MELEE_REACH + super::super::arts::metres(player, who, t).unwrap_or(0.0));
-    let (free, least) = if !spends(player, foes) { (false, VOLLEY.0) } else { (true, if armed { VOLLEY.0 } else { VOLLEY.1 }) };
-    if t.actions == 0 || !(free || hard(foes)) || foes.iter().filter(|e| e.seen && !e.asleep).count() < least {
+    Ok(None)
+}
+
+/// Has `who` open its turn at a hard fight against `foes` with a burst out of its pack, a scroll (read by one in no rage and not silenced) or a grenade (a rage stops no throw), where it does more
+/// than the best its own spells or blows would: the step, when one was read or thrown. (Asked only once a caster's own spells were all thought of, and a fighter's before its blows whatever it did,
+/// the scroll of fireball lay in the cleric's pack until the fourth round, while Lae'zel threw grease twice at one spot with four duergar about her, 2026-12-29.)
+pub(in crate::play::combat) fn burst(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let free = spends(player, foes);
+    if t.actions == 0 || !(free || hard(foes)) || !foes.iter().any(|e| e.seen && !e.asleep) {
         return Ok(None);
     }
-    if !t.silenced && !tactics::raging(player, who)? {
-        if let Some((scroll, spell, cost, enemy)) = scrolls::burst(player, who, foes, least)? {
-            log_info!(LOG, "{who} opens with a scroll of {spell} at {enemy} and those about it");
-            player.combat.foes.insert(enemy.clone());
-            player.combat.strikes(player.state.round);
-            cast(player, who, t, spell, &cost, &enemy)?;
-            spend(player, who, scroll)?;
-            return Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))));
-        }
+    let read = !t.silenced && !tactics::raging(player, who)?;
+    let mut held = if read { scrolls::bursts(player, who, foes)? } else { Vec::new() };
+    let scrolls = held.len();
+    held.extend(flasks(player, who, foes)?);
+    if held.is_empty() {
+        return Ok(None);
     }
-    if let Some((thrown, spell, cost, enemy)) = grenade(player, who, foes, least)? {
-        log_info!(LOG, "{who} opens with {} thrown at {enemy} and those about it", short(thrown));
-        player.combat.foes.insert(enemy.clone());
-        player.combat.strikes(player.state.round);
-        cast(player, who, t, spell, &cost, &enemy)?;
-        spend(player, who, thrown)?;
-        return Ok(Some(Step::Acted(format!("threw a grenade at {enemy}"))));
+    let Some((worth, which, enemy)) = blasts::packed(player, who, foes, &held)? else { return Ok(None) };
+    let own = blasts::own(player, who, t, foes)?;
+    if !tells(worth, own, free) {
+        return Ok(None);
     }
-    Ok(None)
+    let Packed { template, spell, cost, .. } = held.swap_remove(which);
+    let how = if which < scrolls { "a scroll of" } else { "a throw of" };
+    log_info!(LOG, "{who} opens with {how} {} at {enemy} and those about it: worth {worth:.0}, its own {own:.0}", if which < scrolls { spell } else { short(template) });
+    player.combat.foes.insert(enemy.clone());
+    player.combat.strikes(player.state.round);
+    cast(player, who, t, spell, &cost, &enemy)?;
+    spend(player, who, template)?;
+    Ok(Some(Step::Acted(format!("{} at {enemy}", if which < scrolls { "read a scroll" } else { "threw a grenade" }))))
+}
+
+/// Whether a burst out of the pack `worth` so much comes before what one does without it (`own`): by so much more that it is not better kept, or, where the packs are emptied (`free`), nearly as much.
+fn tells(worth: f64, own: f64, free: bool) -> bool {
+    worth >= if free { own * EMPTIED } else { own + DEARER }
 }
 
 /// Which of the party (`mates`, each with where it stands) a flask of haste spores is thrown at: the one with the most of them within its burst, at `least` so many, none of `foes` there.
@@ -200,6 +213,15 @@ mod tests {
     /// An enemy of these name, life and distance, seen and awake.
     fn foe(name: &str, hp: i64, distance: f64) -> Foe {
         Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
+    }
+
+    #[test]
+    fn a_burst_out_of_the_pack_comes_before_what_does_less() {
+        assert!(tells(63.0, 18.75, false), "a fireball on three, before a fighter's blows");
+        assert!(!tells(21.0, 18.75, false), "no grease on three for them");
+        assert!(tells(21.0, 10.0, false), "but for a shot");
+        assert!(!tells(63.0, 61.5, false), "a rest gives the slot of the same spell back");
+        assert!(tells(63.0, 90.0, true) && !tells(20.0, 45.0, true), "where nothing is kept back, near enough is enough");
     }
 
     #[test]

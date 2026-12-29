@@ -7,10 +7,10 @@ use super::super::{chart, travel, Objective, ATTACK_RANGE, LOG};
 use super::Shot;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::combat::budget::{self, Cost};
 use crate::play::combat::things::{self, Way};
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 /// How many rounds of blows in a row that leave a thing as whole as it was it is given, before it is struck no more.
 const IN_VAIN: u32 = 3;
@@ -121,7 +121,9 @@ fn onlookers(player: &Player, who: &str) -> Result<Vec<Pos>, BridgeError> {
     let others: Vec<&str> = around.iter().map(String::as_str).filter(|c| !same(c, who) && !crate::play::party::teammate(player, c)).collect();
     let mut stand = Vec::new();
     for (other, at) in others.iter().zip(player.bridge.positions(&others)?) {
-        if let Some(at) = at.filter(|_| !player.bridge.in_party(other).unwrap_or(false) && !player.bridge.is("IsDead", other).unwrap_or(false)) {
+        let Some(at) = at.filter(|_| !player.bridge.in_party(other).unwrap_or(false) && !player.bridge.is("IsDead", other).unwrap_or(false)) else { continue };
+        // (Another turret is nobody to be spared: the two of the Arcane Tower's hall stand by one another, and neither was cast at for the other's sake, 2026-12-29.)
+        if super::threshold(player, other)?.is_none() {
             stand.push(at);
         }
     }
@@ -202,7 +204,7 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
         told.push(format!("{member} with {with} ({does:.0})"));
     }
     if told.is_empty() && fires {
-        log_info!(LOG, "{name}: nobody has anything from here that comes through to {obj}, which throws every light blow off");
+        log_debug!(LOG, "{name}: nobody has anything from here that comes through to {obj}, which throws every light blow off");
         return Ok(false);
     }
     // (Nothing the data know harms it: the game's own order is tried. It takes the bow for it, which is none for where somebody stands by.)
@@ -234,9 +236,18 @@ pub(super) fn silence(player: &mut Player, o: &Objective, who: &str, obj: &str) 
     if round(player, who, obj, o.name)? {
         return Ok(Step::Acted(format!("{}: struck at it", o.name)));
     }
+    // (Seen from farther off than anybody casts, or by the one alone who has nothing for it: nearer first, and let be only from close by. All four of the Arcane Tower's turrets were given up in the
+    // moment they came into sight, and shot 96 bolts into the party over the morning, a night's rest after each pass, 2026-12-29.)
+    if player.bridge.distance(who, obj)?.is_some_and(|d| d > CLOSE_BY) && travel::hop(player, who, obj, o.name)? {
+        return Ok(Step::Acted(format!("{}: nearer to it", o.name)));
+    }
+    log_info!(LOG, "{}: {obj} is let be, with nobody to break it from close by", o.name);
     player.story.give_up(o.name);
     Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
+
+/// How near a turret the host has gone before it is given up, in metres.
+const CLOSE_BY: f64 = 9.0;
 
 /// Whether the last round of blows at `obj` has landed and harmed it: the next is struck at once, not when so many seconds are over.
 pub(in crate::play::story) fn landed(player: &Player, obj: &str) -> Result<bool, BridgeError> {

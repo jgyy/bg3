@@ -16,6 +16,7 @@
 //! roll fails.
 
 use super::super::*;
+use crate::play::story::chart::LIFT_RING;
 
 /// The sentinel at the myconids' first checkpoint, whose talk lets the party into the colony (Act1_UND_MyconidCircle_Checkpoints.txt:4).
 const SENTINEL: &str = "S_UND_CheckpointMyconid_000_8b3007b5-33e5-4b62-b390-66d2307267a4";
@@ -241,6 +242,15 @@ const DERRYTH_HEARD: (&[&str], &[&str]) = (&["he died there", "baelen died in a 
 /// a fight ("Now steel shall ring"), nor the attack.
 const BERNARD_HEARD: (&[&str], &[&str]) =
     (&["or art thou friend", "what is this place", "who are you"], &["out of my way", "i'm a friend", "a </i>foe", "a foe", "attack it", "berserk", "hold your hands"]);
+/// What else Bernard is told of the poems lying about the tower, once he serves: he gives the ring of its lift for one of them, whatever was meant as a gift for another, and a hug for the
+/// third. The fourth has him run mad.
+const POEMS_TOLD: (&[&str], &[&str]) = (&["how can i trust", "these empty sheets", "can i hold your hands", "yes, please"], &["a light in every living thing", "out of my way", "attack it"]);
+/// The flag of the poem of secrets having been read, which lies on the tower's second floor.
+const SECRET_KNOWN: &str = "UND_ArcaneTower_Knows_PoemSecret_a13865ed-6c65-4e3b-bde6-592a832feb75";
+/// That poem.
+const SECRET_POEM: &str = "S_UND_ClericPoem_Secret_681db24e-8658-4c43-b462-1e6cebdb42a9";
+/// The chest of the cleric Lenore on the tower's hidden floor.
+const LENORES_CHEST: &str = "S_UND_ClericSecretChest_99ef091e-23b0-4dea-8c5e-956e73500543";
 /// What Nere's head is brought to Spaw with.
 const NERE_HEAD_HEARD: (&[&str], &[&str]) = (&["brought you nere's head"], &["named me poorly", "bring you death", "repulsive", "die by my hand", "treachery"]);
 
@@ -368,6 +378,27 @@ pub(crate) const LINE: &[Objective] = &[
         avoid: BERNARD_HEARD.1,
         needs: Some(&Done::Flag(PEACE_KNOWN)),
         ..plain("answer the Arcane Tower's automaton with the play's line", "WLD_Main_A", Goal::Talk(BERNARD), Done::Either(&Done::On(BERNARD_SERVES, BERNARD), &Done::Dead(BERNARD)))
+    },
+    // The tower's hidden floor ("every part of the map must be explored", the user, 2026-12-29): Bernard gives its lift's ring for the line of the poem of secrets, and only the ring's wearer
+    // sees the button that leads down there (`chart::climbing::ring_on`). (The poem is read out of the pack, too, by whoever has picked it up: `loot::books`.)
+    Objective {
+        optional: true,
+        braves: true,
+        needs: Some(&TOWER_ON),
+        ..plain("read the poem of secrets on the Arcane Tower's second floor", "WLD_Main_A", Goal::Use(SECRET_POEM), Done::Either(&Done::Flag(SECRET_KNOWN), &Done::Held(SECRET_POEM)))
+    },
+    Objective {
+        optional: true,
+        prefer: POEMS_TOLD.0,
+        avoid: POEMS_TOLD.1,
+        needs: Some(&Done::Both(&Done::Flag(SECRET_KNOWN), &Done::On(BERNARD_SERVES, BERNARD))),
+        ..plain("ask Bernard for the ring of the Arcane Tower's lift", "WLD_Main_A", Goal::Talk(BERNARD), Done::Held(LIFT_RING))
+    },
+    Objective {
+        optional: true,
+        braves: true,
+        needs: Some(&Done::Held(LIFT_RING)),
+        ..plain("open Lenore's chest on the Arcane Tower's hidden floor", "WLD_Main_A", Goal::Empty(LENORES_CHEST), Done::Opened(LENORES_CHEST))
     },
     // Derryth Bonecloak, the colony's trader (Act1_UND_MushroomHunter.txt): her husband Baelen died in the bibberbang (dead in this run
     // by 2026-12-18), and she is told (the journal's "ReportedToDerryth_BaelenIsDead", its experience). Where he lives, she is only heard

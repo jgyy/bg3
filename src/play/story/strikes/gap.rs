@@ -22,6 +22,8 @@ const CROSSED: f64 = 4.0;
 /// How long a step through the mists is given, and how many are made.
 const MISTS: (Duration, i64) = (Duration::from_secs(6), 4);
 
+/// How far below the near side the far one lies for whoever leaps after to be hurt by it, in metres.
+const LEAPT_AFTER: f64 = 3.5;
 /// How far above or below the far side one is not on it, in metres.
 const ROOFS_APART: f64 = 2.5;
 /// How near the edge it is jumped from one who goes over to a stepping stone stands, and how near the stone they are on it, in metres.
@@ -232,7 +234,8 @@ pub(crate) fn vanish(player: &mut Player, who: &str, o: &Objective, gap: &Gap) -
     player.combat.ledger.charge(&member, &paid, spell);
     player.story.mists = Some((member.clone(), spell, paid, order.clone(), player.state.cursor));
     // (Unlinked before the step, not once across: the three others set out after Lae'zel in the seconds between, through the mushrooms about Baelen, 2026-12-27 13:44.)
-    if gap.waypoint.is_empty() {
+    // (Nor down onto the forge's lowered platform, fifteen metres below: whoever is linked leaps after.)
+    if gap.waypoint.is_empty() || gap.spots[0][1] < gap.from[1] - LEAPT_AFTER {
         travel::sent_over(player, &member)?;
     }
     // (Cast from where they stand, the last argument: let walk to where the game would rather have it cast from, Lae'zel went back through the lava.)

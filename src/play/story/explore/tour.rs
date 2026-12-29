@@ -43,6 +43,13 @@ const PAST_UNSEEN: f64 = 45.0;
 /// guide's order then says which is first).
 const TIE: f64 = 10.0;
 
+/// How long a walk a journey by the map counts as, in metres, besides the walk from the waypoint: it is not made for less.
+const JOURNEY: f64 = 200.0;
+
+/// How far a party that plays for its quests walks for a thing lying loose, in metres: from farther off it is had as the ground about it is come by. (A logbook was gone for through the temple's
+/// stairs, 120 m, and the party came straight back up them: "no wasted moevements must be made", the user, 2026-12-29.)
+const LOOSE_TRIP: f64 = 45.0;
+
 /// What the party stops for.
 #[derive(Debug, Clone, PartialEq)]
 enum Stop {
@@ -61,8 +68,10 @@ struct Place {
     stop: Stop,
     /// where it is
     at: Pos,
-    /// how long the walk there is from where the party stands
+    /// how long the walk there is from where the party stands, or what a journey by the map to the waypoint nearest it comes to where that is the shorter way
     walk: f64,
+    /// how long the walk there is on foot
+    on_foot: f64,
 }
 
 /// What comes next of a tour.
@@ -182,15 +191,43 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
     let spots: Vec<Pos> = stops.iter().map(|(_, at)| *at).collect();
     let Some(walks) = chart::walks_to(player, who, from, &spots)? else { return Ok(None) };
     let ship = crate::play::story::loot::touch::everything_on(level);
+    // (With a waypoint by it, a place is no farther than that and a journey: 627 m were walked to a chest from the smugglers' hideout, others nearer it by the map left behind, 2026-12-29.)
+    let from_waypoints = if player.story.explore.everywhere { crate::play::story::waypoint::nearest_to_each(player, who, &spots)? } else { vec![None; spots.len()] };
+    let on_foot: Vec<Option<f64>> = walks;
+    let walks: Vec<Option<f64>> = on_foot
+        .iter()
+        .zip(&from_waypoints)
+        .map(|(walk, by_map)| {
+            let journey = |walk: &f64| by_map.as_ref().filter(|(_, then)| crate::play::story::waypoint::worth_it(player, *walk, *then)).map(|(_, then)| then + JOURNEY);
+            walk.map(|walk| journey(&walk).unwrap_or(walk))
+        })
+        .collect();
     let explorer = &player.story.explore;
     let quests = player.story.lead.quests;
+    // (A guide's place farther off is weighed with what is at hand where all of a land is to be seen: gone for only once nothing was within 140 m, the nearest first, the apothecary's ledger
+    // was left for a hole in the forest, 147 m off, and come back for over 116 m: "help reduce wasted movements", the user, 2026-12-29.)
+    let far = |t: &Tile, walk: f64| {
+        explorer.everywhere && walk <= FAR_TRIP && explorer.route.contains_key(&(t.key[0], t.key[1])) && !explorer.unreached.1.contains(&t.key) && worth_walking(Some(level), open, t, walk, true)
+    };
     let taken = |stop: &Stop, walk: f64| match stop {
         Stop::Tool(_) if quests && !ship => walk <= super::tinker::TOOL_TRIP,
+        Stop::Thing(Had::Loose, _) if quests && !ship => walk <= LOOSE_TRIP,
         // (Bare ground far off is no trip of its own where a guide tells what the land holds, nor is a mere way in: what it leads into has places of its own.)
-        Stop::Ground(t) => ship || walk <= TRIP && (explorer.route.is_empty() || guide::guided(t.key) && !guide::a_way_in(level, t.key) || walk <= GROUND_TRIP),
+        Stop::Ground(t) => {
+            ship || walk <= TRIP
+                && (explorer.everywhere && worth_walking(Some(level), open, t, walk, true)
+                    || explorer.route.is_empty()
+                    || guide::guided(t.key) && !guide::a_way_in(level, t.key)
+                    || walk <= GROUND_TRIP)
+                || far(t, walk)
+        }
         _ => ship || walk <= TRIP,
     };
-    let mut places: Vec<Place> = stops.into_iter().zip(walks).filter_map(|((stop, at), walk)| walk.filter(|walk| taken(&stop, *walk)).map(|walk| Place { stop, at, walk })).collect();
+    let mut places: Vec<Place> = stops
+        .into_iter()
+        .zip(walks.into_iter().zip(on_foot))
+        .filter_map(|((stop, at), (walk, on_foot))| walk.zip(on_foot).filter(|(walk, _)| taken(&stop, *walk)).map(|(walk, on_foot)| Place { stop, at, walk, on_foot }))
+        .collect();
     places.sort_by(|a, b| a.walk.total_cmp(&b.walk));
     // (What is not gone after once it is looked at, somebody standing by it, is passed over there and then: a step for each was eight seconds of standing before
     // the chapel's dozen, 2026-12-23.)
@@ -202,7 +239,13 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
         let Some(place) = first_of(&first, &between, &after).map(|i| stops[i].clone()) else { return Ok(None) };
         let about = stops_told(stops.len(), beyond.len());
         match &place.stop {
-            Stop::Ground(tile) => return Ok(Some(Next::Ground(*tile, place.walk))),
+            Stop::Ground(tile) => {
+                let told = |s: &&Place| {
+                    format!("{} {:.0} m", if let Stop::Ground(t) = &s.stop { guide::name(level, t.key).unwrap_or_else(|| format!("{:?}", t.spot.map(f64::round))) } else { "a thing".into() }, s.walk)
+                };
+                log_debug!(LOG, "{name}: the {about} stops about, by the walk: {}", stops.iter().map(told).collect::<Vec<_>>().join("; "));
+                return Ok(Some(Next::Ground(*tile, place.on_foot)));
+            }
             Stop::Thing(kind, thing) => {
                 if go_after(player, who, *kind, thing, place.at)? {
                     log_info!(LOG, "{name}: on to {thing} ({:.0} m walk), next of the {about} stops about", place.walk);
@@ -248,7 +291,7 @@ impl Explorer {
             .zip(whole)
             .filter_map(|(t, walk)| {
                 let at = self.route.get(&(t.key[0], t.key[1]))?;
-                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key) && worth_walking(level, open, t, *walk))?;
+                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key) && worth_walking(level, open, t, *walk, self.everywhere))?;
                 Some((*at, *t, walk))
             })
             .collect();
@@ -262,7 +305,7 @@ impl Explorer {
         if let Some((_, tile, walk)) = pick {
             return Some((tile, walk));
         }
-        let swept = |t: &Tile, walk: f64| self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
+        let swept = |t: &Tile, walk: f64| self.everywhere && worth_walking(level, open, t, walk, true) || self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
         let walks: &[Option<f64>] = &open.iter().zip(walks).map(|(t, w)| w.filter(|w| swept(t, *w))).collect::<Vec<_>>();
         let only = |keep: &dyn Fn(&Tile) -> bool| -> Vec<Option<f64>> { open.iter().zip(walks).map(|(t, w)| w.filter(|_| keep(t))).collect() };
         let here = only(&|t| self.area.is_some() && self.area_of(t.key) == self.area.as_deref());
@@ -316,7 +359,7 @@ mod tests {
 
     #[test]
     fn what_stands_side_by_side_is_one_stop() {
-        let place = |name: &str, at: Pos, walk: f64| Place { stop: Stop::Tool(name.into()), at, walk };
+        let place = |name: &str, at: Pos, walk: f64| Place { stop: Stop::Tool(name.into()), at, walk, on_foot: walk };
         let places = [place("a", [0.0; 3], 10.0), place("b", [4.0, 0.0, 3.0], 13.0), place("above", [2.0, 6.0, 0.0], 40.0), place("behind the wall", [5.0, 0.0, 0.0], 90.0)];
         let (stops, beyond) = stretch(&places);
         assert_eq!(stops.iter().map(|p| p.walk).collect::<Vec<_>>(), vec![10.0, 40.0, 90.0], "not what is another floor's, nor what is a long way round");

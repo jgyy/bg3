@@ -401,6 +401,9 @@ fn return_to(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], (from, 
     Ok(Some("no walk, jump or flight leads there"))
 }
 
+/// How many times one sent to the fight has not moved, ten seconds each, for it to be let be.
+const HEEDLESS: u32 = 6;
+
 /// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the
 /// game waits on turns no one in reach can take); whether any was sent.
 pub(in crate::play::combat) fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
@@ -417,7 +420,8 @@ pub(in crate::play::combat) fn join_fight(player: &mut Player) -> Result<bool, B
     let Some(ally) = fighting else { return Ok(false) };
     let mut sent = false;
     for m in idle {
-        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) || player.combat.heedless.contains(&m) {
+        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) || player.combat.heedless.get(&m).is_some_and(|times| *times >= HEEDLESS)
+        {
             continue;
         }
         // (Told of now and then, led on at every look: a hop each ten seconds left the host to fight three rounds alone, the
@@ -449,9 +453,15 @@ pub(in crate::play::combat) fn join_fight(player: &mut Player) -> Result<bool, B
                 // was sent every ten seconds for minutes and never took a step, 2026-12-17.)
                 let unmoved = stands.zip(player.combat.joined_from.get(&m).copied()).is_some_and(|(now, then)| crate::bridge::osi::flat_distance(now, then) < 0.5);
                 if unmoved {
-                    log_info!(LOG, "{m} heeds no walk to the fight: let be till it ends");
-                    player.combat.heedless.insert(m.clone());
-                    continue;
+                    let times = player.combat.heedless.entry(m.clone()).or_default();
+                    *times += 1;
+                    if *times >= HEEDLESS {
+                        log_info!(LOG, "{m} heeds no walk to the fight: let be till it ends");
+                        continue;
+                    }
+                    // (Or its way is shut by a jump refused: the three on a ledge over the host's fight with the necromancer's dead were let be after ten seconds, 2026-12-29.)
+                    log_info!(LOG, "{m} does not come to the fight: another way over is looked for");
+                    player.travel.chart.try_afresh();
                 }
                 if let Some(stands) = stands {
                     player.combat.joined_from.insert(m.clone(), stands);

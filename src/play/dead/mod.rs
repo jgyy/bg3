@@ -105,6 +105,13 @@ pub(crate) struct Dead {
     round: BTreeMap<&'static str, Instant>,
 }
 
+impl Dead {
+    /// Whether one of them is being walked up to.
+    pub(crate) fn walks_up(&self) -> bool {
+        self.going.is_some()
+    }
+}
+
 /// Asks the dead about the host that have something to tell, as the party goes: the step, or None when none is at hand.
 pub(crate) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.in_combat() || player.state.in_dialog() {

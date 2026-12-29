@@ -5,6 +5,7 @@
 //! party's level then (`memory.json`: `areas`). What it had been in before that was kept is told by the ground the
 //! explorer had seen there.
 
+pub(crate) mod aside;
 pub(crate) mod gate;
 pub(crate) mod journal;
 mod keys;
@@ -250,7 +251,10 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
         return Ok(Some(step));
     }
     let waiting = not_yet(player, who, &land)?;
-    if open(&all, &player.story.explore.visits, &land, strength, &waiting).is_empty() {
+    // (A pass over one area's ground alone walks into no other: from the Gauntlet's depths the party was off by the map to the Last Light Inn, for the ground before Moonrise's towers, and
+    // came straight back, 2026-12-29.)
+    let due = |visits: &Visits| -> Vec<&Area> { open(&all, visits, &land, strength, &waiting).into_iter().filter(|a| super::focus::takes(name, &a.listed)).collect() };
+    if due(&player.story.explore.visits).is_empty() {
         player.story.explore.visits.going = None;
         return Ok(None);
     }
@@ -283,7 +287,7 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
         player.story.explore.visits.ground = Some((land.clone(), tiles(&map.grid).iter().map(|t| t.spot).collect()));
         player.story.explore.visits.tried.clear();
     }
-    let wanted = open(&all, &player.story.explore.visits, &land, strength, &waiting);
+    let wanted = due(&player.story.explore.visits);
     // (Each area's tiles of ground, and of them those not tried in vain, nor any no walk could ever come to: the Underdark's lake raft,
     // stood on only on the boat's ride, had a waypoint by it travelled to again and again, 2026-12-18.)
     let (spots, tiles_of) = {

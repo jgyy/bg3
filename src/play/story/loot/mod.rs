@@ -18,7 +18,7 @@ mod food;
 pub(crate) mod jars;
 pub(super) mod keys;
 pub(crate) mod lock;
-mod loose;
+pub(super) mod loose;
 pub(crate) mod touch;
 pub(crate) mod traps;
 
@@ -591,11 +591,12 @@ fn climbs(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     travel::ladder::climbing(player, host, at)
 }
 
-/// Sees to what the party lives on, where the objective leaves the host free to (not on a walk past watchers, not
-/// alone, not by a deadly space): camp supplies bought when they run short ([`crate::play::trade::errand`]), and
-/// what stands about for the taking, in passing and from far afield when the party is at a hunt.
+/// Sees to what the party lives on, where the objective leaves the host free to (not on a walk past watchers, not alone, nor begun by a deadly space): camp supplies bought when they run short
+/// ([`crate::play::trade::errand`]), and what stands about for the taking, in passing and from far afield when the party is at a hunt.
 pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    if !o.unseen.is_empty() || player.travel.solo || super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default()) {
+    // (Nor under fire: two chests and a barrel were emptied in the Arcane Tower's hall with its turrets shooting all the while, and a day's rest gone for the wounds, 2026-12-29.)
+    let perilous = player.story.loot.foraging.is_none() && super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default());
+    if !o.unseen.is_empty() || player.travel.solo || player.state.hurts() > 0 || perilous {
         return Ok(None);
     }
     if climbs(player, host)? {
@@ -604,17 +605,16 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     // (Back in the first act's lands for an area alone, the party goes there and back, and picks up nothing by the way.)
     let passing_through = super::walkthrough::progress::revisiting(player, o.level);
     // (At a hunt or exploring, the party goes after what is to be had.)
-    // (Not while it walks into an area it is owed: from before the fireworks cellar's door it went back 115 m for a sack of food, and for
-    // three bottles of wine after it, 2026-12-17.)
+    // (Not while it walks into an area it is owed: from before the fireworks cellar's door it went back 115 m for a sack of food, 2026-12-17.)
     let visiting = o.goal == Goal::Explore && player.story.explore.visits.under_way();
     let afield = !passing_through && !visiting && matches!(o.goal, Goal::Hunt | Goal::Explore);
     // (A trap spotted close by is made safe before anything else is gone after past it. At the last party nothing is: Karlach went round it for fifty forks and cups, 2026-12-26.)
     if let Some(step) = traps::disarm(player, host, traps::reach(afield, player.story.lead))? {
         return Ok(Some(step));
     }
-    // (What is gone after already, a chest just dug up, is emptied before the round of the shops goes on: one was dug up and walked away from, 2026-12-28.)
+    // (What is gone after already, a chest just dug up, is emptied before the round of the shops goes on, passing through or not: one was dug up and walked away from, 2026-12-28.)
     let at_it = player.story.loot.foraging.is_some() && !player.trade.under_way();
-    if passing_through || (crate::play::trade::between_two(player) && !at_it) || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
+    if (passing_through || crate::play::trade::between_two(player)) && !at_it || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
         return Ok(None);
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
@@ -629,7 +629,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let food_reach = food::reach(player, afield)?;
     // (A Dark Urge's party with a week's food in hand goes straight on: 63 sacks and bottles in five minutes were most of its walk to the Last Light Inn, 2026-12-23: "character
     // roaming around fix it".)
-    if (player.story.lead.urge || player.story.lead.grown_up()) && food_reach <= food::NEAR {
+    if (player.story.lead.urge || player.story.lead.grown_up()) && food_reach <= food::NEAR && !at_it {
         player.story.loot.foraging = None;
         return Ok(None);
     }
@@ -642,7 +642,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let reach = match o.goal {
         Goal::Hunt => FAR_AFIELD,
         Goal::Explore if afield => ROUND_ABOUT,
-        _ if player.story.lead.grown_up() => return Ok(None),
+        _ if player.story.lead.grown_up() && !at_it => return Ok(None),
         _ => IN_PASSING,
     };
     forage(player, host, reach, hungry)
@@ -709,7 +709,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
                 player.travel.got_something();
                 player.story.loot.had.push(cache.clone());
             }
-            Taking::Shut => log_info!(LOG, "leaving {cache}: it does not open"),
+            Taking::Shut => player.story.loot.finds.keeps_shut(&cache),
         }
         player.story.gear.check = true;
         player.story.loot.finds.opened(&cache);
@@ -910,9 +910,9 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             found.push((d, body));
         }
     }
-    // (The one walked to stays the one until it is looted: the nearest changes as the walk goes, and bodies on the
-    // platform above and the floor below took turns, up and down the ladder between them.)
+    // (The one walked to stays the one until it is looted: the nearest changes as the walk goes, and bodies on the platform above and the floor below took turns, up and down the ladder between them.)
     let kept = player.story.loot.going.as_ref().and_then(|(b, _)| found.iter().find(|(_, f)| f == b).cloned());
+    let found = if kept.is_none() { jars::unmourned(player, host, found)? } else { found };
     let nearest = match kept {
         Some(kept) => Some(kept),
         None => nearest_by_walk(player, host, found)?,

@@ -24,12 +24,16 @@ const BEGINS: Duration = Duration::from_millis(2500);
 /// What tells that he is free: the flag the talk sets on him as the beam is lifted, and the status he bears for as long as he lies under it.
 const FREE: (&str, &str) = ("PLA_StuckHalfElf_Event_Free_48093e85-4d7d-2ded-75f4-a29560e39f5c", "PLA_PINNEDUNDERBEAM");
 
+/// The errand this is for.
+const FREES: &str = "free Benryn from the beam in the burning inn";
+
 /// The next step of `who` to free him, once the door before him is down and `who` stands before it; None for any other talk, or from elsewhere. (The map
 /// shows the doorway shut and led the party a hundred metres round, then stood it before the open door for ten seconds, four metres from him, while he
 /// burned.)
 pub(in crate::play::story) fn step(player: &mut Player, o: &Objective, who: &str, npc: &str) -> Result<Option<Step>, BridgeError> {
     let (man, beam, door, spot) = UNDER;
-    if !same(npc, man) || !player.bridge.is("IsDestroyed", door)? {
+    // (Any other word with him is a talk like others: with his wife's ring to give him the host stood by him for half a minute, waiting for him to get up, and gave it up, 2026-12-29.)
+    if o.name != FREES || !same(npc, man) || !player.bridge.is("IsDestroyed", door)? {
         return Ok(None);
     }
     let Some(at) = player.bridge.position(who)? else { return Ok(None) };

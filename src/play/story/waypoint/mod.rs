@@ -28,7 +28,7 @@ mod zones;
 pub(super) use owed::before_the_company;
 pub(crate) use owed::{come_to, main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
-pub(crate) use walks::{first_by_the_map, nearest_to_each, nearest_within_each, round_trip};
+pub(crate) use walks::{first_by_the_map, homes, nearest_to_each, nearest_within_each, round_trip};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
 use walks::{ways_out, ASKED, FAR_SHORT, NEAR_ENOUGH};
 use zones::{bar_holds, barred_at, let_go, one_kept_behind};
@@ -139,6 +139,8 @@ pub struct Waypoints {
     kept: Option<Instant>,
     /// the waypoints no walk out from under such a bar leads to (those of other lands, most of them)
     no_walk_out: BTreeSet<String>,
+    /// whether a target is walked to from where the party stood, and when that was found
+    on_foot: Option<(String, bool, Instant)>,
     /// the hard fight the party walks out to rest for, from where no camp is to be gone to: its objective, since when, and whether
     /// the walk is over (no way out, or it took too long)
     out_to_rest: Option<(&'static str, Instant, bool)>,
@@ -328,7 +330,11 @@ const ALREADY_THERE: f64 = 25.0;
 /// again and again at the Gauntlet of Shar's waypoint.
 fn already_there(player: &mut Player, place: &str) -> bool {
     let Some(set_down) = player.story.waypoints.places.get(place).copied() else { return false };
-    // (The host alone, over the lava: the map brings the others. Refused for its sake, the journey took fifty seconds and a detour, 2026-12-27.)
+    // (The host alone, over the lava: the map brings the others. Refused for its sake, the journey took fifty seconds and a detour, 2026-12-27. Nor where another crossed alone, and the host
+    // stands before the lava, a stone's throw from the shrine beyond it: the party stood there for fifteen seconds, and never came to the forge, 2026-12-29.)
+    if player.story.current().is_some_and(|o| o.name == super::walkthrough::act1::side::forge::ACROSS) {
+        return false;
+    }
     let here = player.story.host.as_deref().filter(|host| !super::travel::over(player, host)).and_then(|host| player.bridge.position(host).ok().flatten());
     here.is_some_and(|here| flat_distance(here, set_down) < ALREADY_THERE)
 }
@@ -467,7 +473,7 @@ pub(super) fn out_from_under(player: &mut Player, host: &str, o: &super::walkthr
         return Ok(None);
     }
     let Some(target) = super::target(&o.goal) else { return Ok(None) };
-    if player.bridge.distance(host, target)?.is_none_or(|d| d <= BEYOND_THE_BAR) {
+    if player.bridge.distance(host, target)?.is_none_or(|d| d <= BEYOND_THE_BAR) || walks::on_foot(player, host, target)? {
         return Ok(None);
     }
     walk_clear(player, host, o.name)

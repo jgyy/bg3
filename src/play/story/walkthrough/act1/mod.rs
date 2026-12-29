@@ -13,7 +13,7 @@ pub(crate) mod kids;
 pub(super) mod masterwork;
 pub(crate) mod nearest;
 pub(crate) mod quests;
-pub(super) mod side;
+pub(in crate::play::story) mod side;
 pub(crate) mod sweep;
 
 /// Answers that pull Gale out of the portal and bring him along.
@@ -951,6 +951,7 @@ pub(super) const EXIT_B: &[Objective] = &[
     // (The seventh where the act has it to give, the crèche's warriors the most of it: "so close to level 7 go farm it all in act 1", 2026-12-25. Short of that alone the
     // act is gone over once more and no oftener: see `progress::taken_up_again`.)
     grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 7),
+    side::hidden::vault::BACK,
     Objective {
         needs: Some(&grown!("grow strong enough to leave the Mountain Pass", 7)),
         rested: true,

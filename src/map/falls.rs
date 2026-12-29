@@ -144,9 +144,18 @@ pub fn bare_stretch(ground: &[bool]) -> usize {
 /// How far from a planned landing other spots are tried, in metres.
 const AROUND: f64 = 2.5;
 
+/// How far across the jumps down go where such lead to the target's ground, in metres: farther only for want of any. (One of fourteen metres in the Shadowfell was made by the host and refused
+/// to the three behind it, with a rock halfway down beside them: it fought twenty-one skeletons alone for seven rounds, 2026-12-29, "make sure characters not separated during battle", the user.)
+const SURE: f64 = 10.0;
+/// How near both ends of a jump lie to spots the game refused one at for it to be the same jump, in metres.
+const SAME: f64 = 3.0;
+
+/// A stretch of ground jumped to: how far across, the stretch jumped from, where from and where to.
+type Found = (f64, usize, Pos, Pos);
+
 /// The jumps down that bring a walker from `from` to the ground at `to`, or as near it as jumps down lead, in order:
-/// each from the edge of the ground walked to ground below. Empty when no jump down leads nearer.
-pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64) -> Vec<(Pos, Pos)> {
+/// each from the edge of the ground walked to ground below. Empty when no jump down leads nearer. None between two of the spots `refused`; and one farther than [`SURE`] only where no others go on.
+pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64, refused: &[Pos]) -> Vec<(Pos, Pos)> {
     let Some(start) = grid.nearest(from, 4.0) else { return Vec::new() };
     let mut grounds = Grounds::default();
     let first = grounds.find(grid, start);
@@ -154,46 +163,29 @@ pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64) -> Vec<(Pos, Pos)> {
     // Each stretch reached: the one it is jumped to from, where from and where to (the shortest such jump).
     let mut reached: HashMap<usize, (usize, Pos, Pos)> = HashMap::new();
     let mut order = VecDeque::from([first]);
-    let span = (ACROSS / CELL).ceil() as i32;
-    while let Some(ground) = order.pop_front() {
+    // The long jumps seen from the stretches reached: made, the shortest first, when the others are out.
+    let mut long: Vec<(usize, Found)> = Vec::new();
+    loop {
+        let Some(ground) = order.pop_front() else {
+            long.retain(|(other, _)| !reached.contains_key(other));
+            long.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
+            let Some((other, (_, ground, a, b))) = long.pop() else { break };
+            reached.insert(other, (ground, a, b));
+            order.push_back(other);
+            continue;
+        };
         if Some(ground) == goal {
             break;
         }
-        let mut found: HashMap<usize, (f64, Pos, Pos)> = HashMap::new();
-        let edges: Vec<Node> = grounds.cells[ground].iter().copied().filter(|&n| at_edge(grid, n)).collect();
-        for &edge in edges.iter().step_by(2) {
-            let a = grid.position(edge);
-            for de in (-span..=span).step_by(2) {
-                for dn in (-span..=span).step_by(2) {
-                    for (k, &h) in grid.floors(edge.0 + de, edge.1 + dn).iter().enumerate() {
-                        let drop = a[1] - f64::from(h);
-                        if !(SHALLOWEST..=DEEPEST).contains(&drop) {
-                            continue;
-                        }
-                        let land = (edge.0 + de, edge.1 + dn, k as u8);
-                        let b = grid.position(land);
-                        let flat = ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-                        if flat > reach_down(reach, drop) {
-                            continue;
-                        }
-                        let other = grounds.find(grid, land);
-                        if other == ground || other == first || reached.contains_key(&other) || found.get(&other).is_some_and(|(c, ..)| flat >= *c) {
-                            continue;
-                        }
-                        // (A landing with room all round is better than one by the lip, which a jumper slips off.)
-                        let cost = flat + if roomy(grid, land) { 0.0 } else { 8.0 };
-                        if found.get(&other).is_none_or(|(c, ..)| cost < *c) {
-                            found.insert(other, (cost, a, b));
-                        }
-                    }
-                }
-            }
-        }
-        let mut news: Vec<(usize, (f64, Pos, Pos))> = found.into_iter().collect();
+        let mut news: Vec<(usize, Found)> = below(grid, &mut grounds, ground, reach, refused).into_iter().filter(|(other, _)| *other != first && !reached.contains_key(other)).collect();
         news.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
-        for (other, (_, a, b)) in news {
-            reached.insert(other, (ground, a, b));
-            order.push_back(other);
+        for (other, found) in news {
+            if flat_distance(found.2, found.3) > SURE {
+                long.push((other, found));
+            } else {
+                reached.insert(other, (ground, found.2, found.3));
+                order.push_back(other);
+            }
         }
     }
     // The goal's ground when jumps reach it, else the one they reach nearest to the target.
@@ -210,6 +202,44 @@ pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64) -> Vec<(Pos, Pos)> {
     }
     jumps.reverse();
     jumps
+}
+
+/// The stretches of ground jumped down to from the edges of the stretch `ground` by one who jumps `reach` metres on the level, each with the best such jump, none between two of the spots `refused`.
+fn below(grid: &Grid, grounds: &mut Grounds, ground: usize, reach: f64, refused: &[Pos]) -> HashMap<usize, Found> {
+    let no = |at: Pos| refused.iter().any(|spot| distance(*spot, at) <= SAME);
+    let span = (ACROSS / CELL).ceil() as i32;
+    let mut found: HashMap<usize, Found> = HashMap::new();
+    let edges: Vec<Node> = grounds.cells[ground].iter().copied().filter(|&n| at_edge(grid, n)).collect();
+    for &edge in edges.iter().step_by(2) {
+        let a = grid.position(edge);
+        let left = no(a);
+        for de in (-span..=span).step_by(2) {
+            for dn in (-span..=span).step_by(2) {
+                for (k, &h) in grid.floors(edge.0 + de, edge.1 + dn).iter().enumerate() {
+                    let drop = a[1] - f64::from(h);
+                    if !(SHALLOWEST..=DEEPEST).contains(&drop) {
+                        continue;
+                    }
+                    let land = (edge.0 + de, edge.1 + dn, k as u8);
+                    let b = grid.position(land);
+                    let flat = flat_distance(a, b);
+                    if flat > reach_down(reach, drop) || left && no(b) {
+                        continue;
+                    }
+                    let other = grounds.find(grid, land);
+                    if other == ground || found.get(&other).is_some_and(|(c, ..)| flat >= *c) {
+                        continue;
+                    }
+                    // (A landing with room all round is better than one by the lip, which a jumper slips off.)
+                    let cost = flat + if roomy(grid, land) { 0.0 } else { 8.0 };
+                    if found.get(&other).is_none_or(|(c, ..)| cost < *c) {
+                        found.insert(other, (cost, ground, a, b));
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 /// The deepest drop that hurts little (a few hit points at the most), in metres.
@@ -331,11 +361,11 @@ mod tests {
         // first), and one far off level.
         let cells: Vec<(i32, i32, f32)> = rock(0, 0, 12, 20.0).chain(rock(28, 0, 12, 10.0)).chain(rock(60, 0, 12, -2.0)).chain(rock(0, 80, 8, 20.0)).collect();
         let grid = Grid::of(cells);
-        let jumps = falls(&grid, [2.0, 20.0, 2.0], [33.0, -2.0, 3.0], 5.0);
+        let jumps = falls(&grid, [2.0, 20.0, 2.0], [33.0, -2.0, 3.0], 5.0, &[]);
         assert_eq!(jumps.len(), 2, "{jumps:?}");
         assert_eq!((jumps[0].0[1], jumps[0].1[1]), (20.0, 10.0));
         assert_eq!(jumps[1].1[1], -2.0);
-        assert!(falls(&grid, [2.0, 20.0, 2.0], [2.0, 20.0, 42.0], 5.0).is_empty(), "no jump down leads to a level rock far off");
+        assert!(falls(&grid, [2.0, 20.0, 2.0], [2.0, 20.0, 42.0], 5.0, &[]).is_empty(), "no jump down leads to a level rock far off");
         assert!(reach_down(5.0, 2.0) < 5.1 && reach_down(5.0, 17.0) > 15.0, "a fall adds to the reach");
         // The landing: in from the lip, and not on one who stands there.
         let spot = landing(&grid, jumps[0].1, &[]);

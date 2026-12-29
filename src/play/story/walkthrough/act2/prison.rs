@@ -202,7 +202,7 @@ const DOWN_THERE: Done = Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::E
 /// The flag set once the towers' hall and throne room are taken in the assault.
 const HALL_TAKEN_FLAG: &str = "MOO_Assault_State_MainFloorEnemiesDefeated_1016055f-387a-4564-b3f9-cac9d2735b9d";
 /// The towers' hall and throne room are taken.
-const HALL_TAKEN: Done = Done::Flag(HALL_TAKEN_FLAG);
+pub(super) const HALL_TAKEN: Done = Done::Flag(HALL_TAKEN_FLAG);
 
 /// Whether the towers' hall is taken: the prison's stairs are then a way down and up like any other, and no trap. (The party went down them against the dead who hold the prison, and a save was
 /// loaded for it at once, 2026-12-24.)
@@ -250,6 +250,8 @@ pub(in crate::play::story::walkthrough) const STORMED: &[Objective] = &[
 
 /// The jailbreak has begun (a cell stands open, its prisoners on their road out) or is over: nothing is left to do down in the cells.
 const CELLS_DONE_WITH: Done = Done::Either(&JAILBREAK_END, &Done::Flag(JAILBREAK_STARTED));
+/// Moonrise's captives are out of their cells for good, or past help: the party may leave the cursed lands.
+pub(crate) const CAPTIVES_OUT: Done = Done::Either(&JAILBREAK_END, &Done::Dead(WULBREN));
 
 /// Struck down: one of those who guard the prison on the road of the freed (of `DB_MOO_Jailbreak_PendingGuards`: two guards, three of the warehouse and
 /// two scrying eyes that see every crime) or the docks they leave by, each done with once dead or the jailbreak is over. Nobody leaves the towers, rests or

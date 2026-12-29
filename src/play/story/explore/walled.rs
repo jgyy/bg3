@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
-use super::{guide, Explorer, GUIDE_SEEN, LOG, SEEN, SEEN_HEIGHT, SHIP_SEEN};
+use super::{guide, Explorer, GUIDE_SEEN, HIDDEN_SEEN, LOG, SEEN, SEEN_HEIGHT, SHIP_SEEN};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -49,14 +49,20 @@ impl Explorer {
     }
 }
 
-/// How near a tile the party has been to have seen it, across and up or down: a guide's place from nearer than plain ground, and on
-/// the ship, where everything is touched, from nearer still.
+/// How near a tile the party has been to have seen it, across and up or down: a guide's secret or lever from nearer than plain ground, and on the ship, where everything is
+/// touched, everything from nearer still.
 pub(super) fn sight(level: &str, tile: &Tile, ship: bool) -> (f64, f64) {
-    // (A way in is seen as the ground about it is: nothing is had there.)
-    if guide::guided(tile.key) && (ship || !guide::a_way_in(level, tile.key)) {
-        GUIDE_SEEN
-    } else if ship {
-        SHIP_SEEN
+    // (Every other place of a guide's is seen as the ground about it is: who stood there was met, what was fought is dead, and a chest or a mound that holds something still is a stop of
+    // its own. Seen from 8 m alone, 31 of 57 stops of a tour brought nothing, 3.7 km of walks back to people met and bodies searched: "i still seeing it revisiting back old places", the
+    // user, 2026-12-29.)
+    if ship {
+        if guide::guided(tile.key) {
+            GUIDE_SEEN
+        } else {
+            SHIP_SEEN
+        }
+    } else if guide::hidden(level, tile.key) {
+        HIDDEN_SEEN
     } else {
         (SEEN, SEEN_HEIGHT)
     }
@@ -72,7 +78,11 @@ pub(super) fn look_for(player: &mut Player, who: &str, level: &str, from: Pos) -
     let Some((_, all)) = explore.tiles.as_ref().filter(|(of, _)| of == level) else { return Ok(()) };
     let seen = explore.seen.get(level);
     let ship = super::super::loot::touch::everything_on(level);
-    let wanted: Vec<(Tile, (f64, f64))> = all.iter().filter(|t| !seen.is_some_and(|s| s.contains(&t.key))).map(|t| (*t, sight(level, t, ship))).collect();
+    let wanted: Vec<(Tile, (f64, f64))> = all
+        .iter()
+        .filter(|t| !seen.is_some_and(|s| s.contains(&t.key)))
+        .map(|t| (*t, if guide::guided(t.key) && !guide::a_way_in(level, t.key) { GUIDE_SEEN } else { sight(level, t, ship) }))
+        .collect();
     let Some((map, links)) = crate::play::story::chart::every_way(player, who)? else { return Ok(()) };
     let ids: Vec<String> = map.objects.iter().filter(|o| o.name.to_lowercase().contains("waypoint")).map(|o| o.id()).collect();
     let at = player.bridge.positions(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
@@ -147,9 +157,13 @@ mod tests {
     }
 
     #[test]
-    fn a_guide_s_place_is_seen_from_nearer_than_plain_ground() {
+    fn a_guide_s_secret_is_seen_from_nearer_than_plain_ground() {
         let ground = Tile { key: [1, 1, 0], spot: [0.0; 3] };
         assert_eq!(sight("CTY_Main_A", &ground, false), (SEEN, SEEN_HEIGHT));
         assert_eq!(sight("CTY_Main_A", &ground, true), SHIP_SEEN);
+        // (Of the Mountain Pass: the cable car's wheel, a lever, and the broken effigy, a thing lying about.)
+        let place = |east: i32, north: i32| Tile { key: [east + 100_000, north + 100_000, 0], spot: [0.0; 3] };
+        assert_eq!(sight("CRE_Main_A", &place(-44, -74), false), HIDDEN_SEEN);
+        assert_eq!(sight("CRE_Main_A", &place(-17, 23), false), (SEEN, SEEN_HEIGHT), "what it has is a stop of its own");
     }
 }

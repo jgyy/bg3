@@ -283,6 +283,9 @@ struct Fetch {
 /// under which the casters do (together, and one of them alone).
 const MENDS: (f64, f64, f64) = (0.8, 0.6, 0.3);
 
+/// How many camp supplies are so many that a night is slept whole for any spell slot spent: eight nights of them.
+const PLENTY: i64 = 320;
+
 /// Whether a night slept now mends something the party lacks: somebody's hit points, the casters' spell slots, or what the objective
 /// pursued has spent and called a rest for. Where it does not, the night is slept as a partial rest, with none of the camp's supplies.
 pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
@@ -304,7 +307,10 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
             (left, full) = (left + has, full + rested);
         }
     }
-    let mends = full > 0.0 && left < MENDS.1 * full;
+    // (With the larder full whatever is spent is worth a whole night: the party lay down before the githyanki's ambush with 603 supplies and 19 of its 31 slots, and got up with the same 19,
+    // 2026-12-29.)
+    let enough = if left < full && crate::play::trade::supplies(player)? >= PLENTY { 1.0 } else { MENDS.1 };
+    let mends = full > 0.0 && left < enough * full;
     if !mends {
         log_info!(LOG, "the night mends nothing the party lacks ({left:.0} of {full:.0} spell slots left, nobody hurt): a partial rest, the camp's supplies kept");
     }

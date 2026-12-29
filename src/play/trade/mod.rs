@@ -31,6 +31,7 @@ use crate::logging::Logger;
 use crate::play::{Player, Step};
 
 mod gift;
+mod haggle;
 mod kit;
 mod peace;
 pub(crate) use kit::arms_wanted;
@@ -185,6 +186,8 @@ pub struct Trade {
     peace: peace::Peace,
     /// how far the trade under way has come
     stage: Stage,
+    /// who of the party does the trading ([`haggle`])
+    haggle: haggle::Haggle,
     /// the trader of the trade under way
     with: Option<String>,
     /// the waypoint the trader is gone to by the map from, where the way is long
@@ -228,6 +231,8 @@ pub struct Trade {
     left: Option<Instant>,
     /// the things of the host's to be sold in the trade under way (item GUIDs), none while buying
     selling: BTreeSet<String>,
+    /// whether the party came to buy, and sells first
+    buys: bool,
     /// what the sale under way remembers of its offer
     offer: sale::Offer,
     /// when something was last sold
@@ -638,12 +643,10 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             leave(player, &format!("{trader} is dead"));
             return Ok(None);
         }
+        if !haggle::ask(player, host, &trader)? {
+            return Ok(Some(Step::Acted("the one who does the trading comes up".into())));
+        }
         log_info!(LOG, "asking {trader} to trade ({d:.1} m off)");
-        // (As the game's own button for it does: the story fills a merchant's shelves, once between two nights, when a trade is asked for
-        // so, and opens the window then. Opened past it, with `ActivateTrade`, every shop the party ever went to stood all but empty:
-        // Dammon with five things, the city's dealer in weapons with one, 2026-12-16.)
-        // (What the event answers is not to be gone by: it says no where the story did all of it.)
-        player.bridge.raise("RequestTrade", &[json!(host), json!(trader), json!(1), json!("")])?;
         // (It ends the walk up to him.)
         player.travel.walk = None;
         player.trade.stage = Stage::Opening(Instant::now());
@@ -704,6 +707,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let stage = player.trade.stage;
     let Some(window) = screen.widget("Trade") else {
         player.trade.closing_since = None;
+        if let Some(host) = story::host(player)?.filter(|_| matches!(stage, Stage::Idle | Stage::Closing(_))) {
+            haggle::over(player, &host, stage != Stage::Idle)?;
+        }
         return Ok(match stage {
             Stage::Opening(since) if since.elapsed() < PATIENCE => Some(Step::Waited("the trade is opening".into())),
             Stage::Opening(_) => {
@@ -798,7 +804,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 player.trade.sold_at = Some(Instant::now());
                 player.trade.selling.clear();
                 player.trade.counted = None;
-                player.trade.stage = Stage::Closing(None);
+                let on = std::mem::take(&mut player.trade.buys) || kit::next(player, &trader, purse)?;
+                player.trade.stage = if on { Stage::Picking } else { Stage::Closing(None) };
                 return Ok(Some(Step::Acted("sold".into())));
             }
             // (One that goes through does within a tenth of a second: at the tieflings' cook the party stood twelve before an offer that never did, 2026-12-28.)
@@ -823,7 +830,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     log_info!(LOG, "{trader} has nothing more that the party wants and can pay");
                     player.trade.stage = Stage::Closing(None);
                 } else {
-                    leave(player, &format!("the wares hold none of what is wanted ({want:?})"));
+                    verdicts_mut(&mut player.trade, want).insert(trader.clone(), (Instant::now(), false));
+                    let purse = loot::gold(player, &host)?;
+                    if !kit::next(player, &trader, purse)? {
+                        leave(player, &format!("the wares hold none of what is wanted ({want:?})"));
+                    }
                 }
                 return Ok(Some(Step::Waited("no ware to buy".into())));
             };
@@ -909,8 +920,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     leave(player, &format!("the gold went and no {what} came ({had} before, {have} after)"));
                     return Ok(Some(Step::Acted("a purchase brought nothing".into())));
                 }
-                tour::bought(player, &host)?;
-                let more = tour::touring(player) || kit::more(player, have, purse)? && choose_for(player.trade.want, &wares(player, &trader)?.1, &player.trade.held).is_some();
+                let buyer = haggle::buyer(player, &host);
+                tour::bought(player, &buyer)?;
+                let more = tour::touring(player) || kit::more(player, have, purse)? || kit::next(player, &trader, purse)?;
                 player.trade.stage = if more { Stage::Picking } else { Stage::Closing(None) };
                 return Ok(Some(Step::Acted(format!("bought {what}"))));
             }

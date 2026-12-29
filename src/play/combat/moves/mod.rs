@@ -373,21 +373,30 @@ pub(super) fn heedless(spell: &str) -> bool {
 /// The areas `who` knows and can pay for, for the [blasts] to be chosen among.
 pub(super) fn areas(player: &Player, who: &str, t: &Turn) -> Result<Vec<(blasts::Blast, Cost)>, BridgeError> {
     let skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ball(_) | Kind::Around(_) | Kind::Cone(..) | Kind::Line(..)))?;
+    Ok(skills.into_iter().filter(|(_, cost)| cost.action && !cost.bonus).filter_map(|(m, cost)| Some((blast_of(player, who, m)?, cost))).collect())
+}
+
+/// The skill `m` of `who`'s as one of the [blasts], where it falls on an area.
+fn blast_of(player: &Player, who: &str, m: &'static Move) -> Option<blasts::Blast> {
     let hand = player.combat.sums.arms(who).hand;
-    Ok(skills
-        .into_iter()
-        .filter(|(_, cost)| cost.action && !cost.bonus)
-        .filter_map(|(m, cost)| {
-            let shape = match m.kind {
-                Kind::Ball(radius) => blasts::Shape::Ball(radius),
-                Kind::Around(radius) => blasts::Shape::Around(radius),
-                Kind::Cone(long, degrees) => blasts::Shape::Cone(long, degrees),
-                Kind::Line(long, wide) => blasts::Shape::Line(long, wide),
-                _ => return None,
-            };
-            Some((blasts::Blast::of(&m.spell, shape, m.hurt + m.weapon * (hand.dice + hand.more), m.laid, (m.choosy, m.sculpted), m.apart), cost))
-        })
-        .collect())
+    let shape = match m.kind {
+        Kind::Ball(radius) => blasts::Shape::Ball(radius),
+        Kind::Around(radius) => blasts::Shape::Around(radius),
+        Kind::Cone(long, degrees) => blasts::Shape::Cone(long, degrees),
+        Kind::Line(long, wide) => blasts::Shape::Line(long, wide),
+        _ => return None,
+    };
+    Some(blasts::Blast::of(&m.spell, shape, m.hurt + m.weapon * (hand.dice + hand.more), m.laid, (m.choosy, m.sculpted), m.apart))
+}
+
+/// How far the ground `spell` lays (grease, a web, a cloud) reaches about the one it is aimed at, in metres, where it lays any.
+pub(super) fn lying(spell: &str) -> Option<f64> {
+    book().find(|m| m.spell == spell && m.apart).and_then(|m| if let Kind::Ball(radius) = m.kind { Some(radius) } else { None })
+}
+
+/// What the area `spell` does by the game's data, out of `who`'s hands (a scroll's, a grenade's), where it is one.
+pub(super) fn area(player: &Player, who: &str, spell: &str) -> Option<blasts::Blast> {
+    blast_of(player, who, book().find(|m| m.spell == spell)?)
 }
 
 /// What is written down where `who` used `spell` on `target` in this fight: a shield or a help is laid once.
@@ -468,7 +477,10 @@ fn healing(player: &mut Player, who: &str, t: &Turn, action: bool) -> Result<Opt
 fn curse(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
     let badly = sums::in_the_face(foes);
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(range) if range > MELEE_REACH))?;
-    skills.retain(|(_, cost)| !cost.action);
+    // (Its mind is kept free for what it has to call up yet: a mark out of a ring took the cleric's before the first of nine mephits was struck, and neither her guardians nor her double were
+    // seen in that fight, 2026-12-29.)
+    let minded = skills.iter().any(|(_, cost)| cost.concentration) && (tactics::guardians_first(player, who, t, foes, false)?.is_some() || arts::doubles(player, who, t, foes)?);
+    skills.retain(|(_, cost)| !cost.action && !(cost.concentration && minded));
     let mut found: Option<(f64, &'static Move, String, Cost)> = None;
     for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
         let near = skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range)).cloned().collect();

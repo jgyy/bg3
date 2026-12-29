@@ -51,6 +51,8 @@ const SELL_WORTH: i64 = 600;
 const RICH: i64 = 2000;
 /// How near a trader on the host's floor is one about, in metres.
 const ABOUT: f64 = 50.0;
+/// How long the walk to a trader passed by is at the most, in metres.
+const PASSING_WALK: f64 = 22.0;
 /// How many things a trader's pack holds at least for it to be a merchant, one to sell to (a guard or a goblin the game lets one
 /// trade with has hardly any, and no gold to pay with).
 const MERCHANT_STOCK: usize = 10;
@@ -195,10 +197,33 @@ pub(super) fn begin(player: &mut Player, host: &str, region: &str, purse: i64, f
         waypoint::Reach::Travel(place) => Some(place),
         waypoint::Reach::Walk => None,
     };
+    // (One 11 m off through the air was 47 m of tunnels and a ladder away: set off for and let go of four times in an hour, "still a lot of walking back and forth", the user, 2026-12-29.)
+    if passing && place.is_none() && !(free && worth_it) && story::chart::walk_length(player, host, here, at)?.is_none_or(|walk| walk > PASSING_WALK) {
+        player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
+        return Ok(None);
+    }
     log_info!(LOG, "the party has {purse} gold and {} things worth {worth} gold that it has no use for: to {trader} to sell them", junk.len());
     player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
     player.trade.offer = Offer::default();
+    player.trade.buys = false;
     Ok(Some((trader, place)))
+}
+
+/// Has the party, on its way to `trader` to buy, sell it first what it has no use for: the purse is the fuller for what it buys there next. (Bought from, sold to and gone to for more, Moonrise's
+/// quartermaster was asked for his wares three times in half a minute, 2026-12-29.)
+pub(super) fn along(player: &mut Player, host: &str, trader: &str) -> Result<(), BridgeError> {
+    if player.trade.sale_verdicts.get(trader).is_some_and(|(at, sells)| !sells && at.elapsed() < STOCK_AGE) {
+        return Ok(());
+    }
+    let (items, worth) = pack::for_sale(player, host)?;
+    if !items.is_empty() && worth >= LEAST_WORTH {
+        log_info!(LOG, "{trader} is sold {} things worth {worth} gold first", items.len());
+        player.trade.buys = true;
+        player.trade.selling = items.iter().map(|item| guid(item).to_string()).collect();
+        player.trade.offer = Offer::default();
+    }
+    player.trade.to_sell = Some((Instant::now(), items, worth));
+    Ok(())
 }
 
 /// What `item` is made after (its template), "" where the game does not say.

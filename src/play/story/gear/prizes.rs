@@ -17,11 +17,12 @@ use super::wardrobe::Wardrobe;
 use super::LOG;
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::story::chart;
 use crate::play::story::explore::off_limits;
 use crate::play::story::loot::keys;
+use crate::play::story::{company, travel, waypoint};
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 /// One of the best pieces of equipment, and where it lies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +44,7 @@ const NEAR: [(f64, f64); 3] = [(130.0, 220.0), (70.0, 110.0), (30.0, 45.0)];
 /// How long a way is walked for one by the step made for them.
 const FAR: [f64; 3] = [700.0, 300.0, 60.0];
 /// How near the map's way must end to a piece for the party to get at it.
-const SHORT: f64 = 5.0;
+const SHORT: f64 = 7.5;
 /// How often the pieces about are looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How long one no way was found to is left, unless the party has walked as far as this from where that was asked.
@@ -394,6 +395,8 @@ pub(crate) struct Prizes {
     left: HashMap<&'static str, (Instant, Pos)>,
     /// how many times each was gone for, and when last
     tried: HashMap<&'static str, (u32, Instant)>,
+    /// those the party was taken towards by the map
+    brought: Vec<&'static str>,
     /// how good each piece of a land is to those of the party as they are dressed: the land, when that was weighed, and each one's rank
     ranks: Option<(String, Instant, HashMap<&'static str, usize>)>,
 }
@@ -445,9 +448,9 @@ fn had(player: &Player, prize: &Prize) -> bool {
     finds.was_opened(prize.held) || player.story.loot.is_emptied(prize.held) || finds.was_seen_to(prize.held) && !player.story.loot.is_sealed(player, prize.held)
 }
 
-/// Those of `land` to be had still that stand on its stage and are nobody's, with where each is and how good it is to this party.
-fn standing(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static Prize, Pos, usize)>, BridgeError> {
-    let of: Vec<&Prize> = PRIZES.iter().filter(|p| p.land == land && player.story.gear.prizes.open(p, here) && !had(player, p)).collect();
+/// Those of `land` to be had still that stand on its stage and are nobody's, with where each is and how good it is to this party: of those `open` from where the party is alone, or of all.
+fn standing(player: &mut Player, land: &str, here: Pos, open: bool) -> Result<Vec<(&'static Prize, Pos, usize)>, BridgeError> {
+    let of: Vec<&Prize> = PRIZES.iter().filter(|p| p.land == land && (!open || player.story.gear.prizes.open(p, here)) && !had(player, p)).collect();
     if of.is_empty() {
         return Ok(Vec::new());
     }
@@ -469,7 +472,7 @@ fn standing(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static 
         let at = (1..4).map(|k| arg(i, 3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|p| [p[0], p[1], p[2]]);
         let (Some(at), Some(1), None) = (at, arg(i, 0, 1).and_then(Value::as_i64), named(i, 1)) else { continue };
         if let Some(owner) = named(i, 2) {
-            if !player.bridge.is("IsDead", owner)? {
+            if minds(player, owner)? {
                 continue;
             }
         }
@@ -481,15 +484,29 @@ fn standing(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static 
     Ok(out)
 }
 
+/// Whether `owner` of a chest is somebody it is no loot from: alive, about, and neither of the party's company nor its enemy. (The Amulet of Misty Step lay in the chest of an ogre long taken
+/// off the stage and the Watersparkers in that of Minthara, who was in the party's own camp: both were left as another's, 2026-12-29.)
+fn minds(player: &Player, owner: &str) -> Result<bool, BridgeError> {
+    if company::is_ours(owner) || player.bridge.is("IsDead", owner)? || !player.bridge.is("IsOnStage", owner)? {
+        return Ok(false);
+    }
+    let Some(host) = player.story.host() else { return Ok(true) };
+    let foe = player.bridge.query("IsEnemy", &[json!(owner), json!(host), Value::Null])?;
+    Ok(foe.and_then(|a| a.get(2).and_then(Value::as_i64)) != Some(1))
+}
+
 /// Has the party go for the nearest of `standing` whose way there is at most as long as `most` says for its rank; whether there is one. No more than one way is looked for that leads nowhere
 /// where the party only comes `by`.
 fn go_for(player: &mut Player, host: &str, here: Pos, mut standing: Vec<(&'static Prize, Pos, usize)>, most: impl Fn(usize) -> f64, by: bool) -> Result<bool, BridgeError> {
     let Some(level) = player.state.level.clone() else { return Ok(false) };
     standing.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
     for (prize, at, rank) in standing {
-        let way = if off_limits(player, &level, at) { None } else { chart::way_there(player, host, here, at)?.filter(|(short, long)| *short <= SHORT && *long <= most(rank)) };
+        // (Of the walk what is walked: the goblins' temple lies six hundred metres from its own door on the map, and its hoard, 269 m on foot, was "873 m off", 2026-12-29.)
+        let raw = if off_limits(player, &level, at) { None } else { chart::walk_there(player, host, here, at)? };
+        let way = raw.filter(|(short, long)| *short <= SHORT && *long <= most(rank));
         let back = way.is_some() && chart::comes_back(player, host, here, at)? != Some(false);
         let Some((_, long)) = way.filter(|_| back) else {
+            log_debug!(LOG, "no way from {here:.0?} to {} at {at:.0?} (rank {rank}): {raw:?}, back: {back}", prize.held);
             player.story.gear.prizes.left.insert(prize.held, (Instant::now(), here));
             if by {
                 return Ok(false);
@@ -512,9 +529,33 @@ pub(crate) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     }
     player.story.gear.prizes.looked = Some(Instant::now());
     let (Some(here), Some(land)) = (player.bridge.position(host)?, player.state.level.clone()) else { return Ok(()) };
-    let near = standing(player, &land, here)?.into_iter().filter(|(_, at, rank)| flat_distance(*at, here) <= NEAR[*rank - 1].0).collect();
+    let near = standing(player, &land, here, true)?.into_iter().filter(|(_, at, rank)| flat_distance(*at, here) <= NEAR[*rank - 1].0).collect();
     go_for(player, host, here, near, |rank| NEAR[rank - 1].1, true)?;
     Ok(())
+}
+
+/// Takes the party by the map to the waypoint the shortest walk leads from to one of `left`, once for each of them. (From the myconids' colony no walk led to any of the wild country's, and
+/// all eight were given up, a waypoint a minute's walk from most of them, 2026-12-29.)
+fn by_the_map(player: &mut Player, host: &str, name: &str, land: &str, left: &[(&'static Prize, Pos, usize)]) -> Result<Option<Step>, BridgeError> {
+    let fresh: Vec<_> = left.iter().filter(|(prize, at, _)| !player.story.gear.prizes.brought.contains(&prize.held) && !off_limits(player, land, *at)).copied().collect();
+    let spots: Vec<(Pos, f64)> = fresh.iter().map(|(_, at, _)| (*at, SHORT)).collect();
+    let ways = waypoint::nearest_within_each(player, host, &spots)?;
+    for (prize, at, _) in left.iter().filter(|(prize, ..)| !fresh.iter().any(|(other, ..)| other.held == prize.held)) {
+        log_debug!(LOG, "{name}: {} at {at:.0?} is kept out of, or was travelled for", prize.held);
+    }
+    for ((prize, at, rank), way) in fresh.iter().zip(&ways) {
+        log_debug!(LOG, "{name}: {} at {at:.0?} (rank {rank}): {way:?}", prize.held);
+    }
+    let near = fresh.iter().zip(ways).filter_map(|((prize, _, rank), way)| way.filter(|(_, walk)| *walk <= FAR[rank - 1]).map(|(place, walk)| (*prize, place, walk)));
+    let Some((prize, place, walk)) = near.min_by(|a, b| a.2.total_cmp(&b.2)) else { return Ok(None) };
+    if !travel::together(player, host) || !waypoint::travel(player, &place) {
+        return Ok(Some(Step::Waited(format!("{name}: waiting to travel on"))));
+    }
+    log_info!(LOG, "{name}: by the map to {place}, a walk of {walk:.0} m from {} ({})", prize.piece, prize.held);
+    let prizes = &mut player.story.gear.prizes;
+    prizes.brought.push(prize.held);
+    prizes.left.clear();
+    Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))))
 }
 
 /// The step `name` that fetches the best equipment left in the land, the nearest first: None once there is none left a walk leads to.
@@ -524,10 +565,15 @@ pub(crate) fn farm(player: &mut Player, host: &str, name: &str) -> Result<Option
     if player.story.loot.finds.going_for() || player.story.loot.foraging() {
         return Ok(Some(Step::Waited(format!("{name}: going for a piece"))));
     }
-    let left = standing(player, &land, here)?;
+    let left = standing(player, &land, here, true)?;
     let many = left.len();
-    if go_for(player, host, here, left, |rank| FAR[rank - 1], false)? {
+    if go_for(player, host, here, left.clone(), |rank| FAR[rank - 1], false)? {
         return Ok(Some(Step::Acted(format!("{name}: on to the next of {many}"))));
+    }
+    // (All of them: no way led to the goblins' hoard from the room next to it, and it was not looked at from the camp's waypoint either, 2026-12-29.)
+    let left = standing(player, &land, here, false)?;
+    if let Some(step) = by_the_map(player, host, name, &land, &left)? {
+        return Ok(Some(step));
     }
     let still = PRIZES.iter().filter(|p| p.land == land && !had(player, p)).map(|p| p.piece).collect::<Vec<_>>().join(", ");
     log_info!(LOG, "{name}: no way leads to any more of them ({many} stand somewhere still; not had: {still})");

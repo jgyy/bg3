@@ -471,8 +471,9 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 }
 
 pub(crate) mod act1;
-pub(crate) use act1::after::DEPTHS_HUNT;
+pub(crate) use act1::after::{DEPTHS_HUNT, PATROL_MET, RAN_AHEAD};
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
+pub(crate) use act1::side::inquisitor::{TURNED_HALLS, TURNED_HUNT};
 pub(crate) use act1::side::underdark::{BLOOMS, FOR_THE_TOWER, TAKEN_BY};
 pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
 pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR, LEADERS_DEAD};
@@ -481,6 +482,8 @@ mod curse;
 pub(in crate::play::story) mod ending;
 mod fought;
 pub(crate) mod gone;
+pub(crate) use act2::moonrise::TOWERS_WALK;
+pub(crate) use act2::sweep::CHAMBER_LOOK;
 pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
 pub(crate) use ending::ATOP;
 pub(crate) use gone::note_come_to;
@@ -540,7 +543,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 125] = [
+const PARTS: [&[Objective]; 130] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -570,6 +573,8 @@ const PARTS: [&[Objective]; 125] = [
     act1::side::cellar::LINE,
     act1::side::boosters::LINE,
     act1::side::hidden::forest::LINE,
+    act1::side::hidden::vault::LINE,
+    act1::after::PATROL,
     act1::side::zhent::LINE,
     act1::side::hag::LINE,
     act1::side::underdark::LATE,
@@ -587,6 +592,7 @@ const PARTS: [&[Objective]; 125] = [
     act1::CRECHE_EGG,
     act1::side::inquisitor::LINE,
     act1::side::creche::SPECIMENS,
+    act1::side::inquisitor::HALLS,
     undone::best::MONASTERY,
     undone::nest::LATE,
     act1::EXIT_B,
@@ -602,12 +608,14 @@ const PARTS: [&[Objective]; 125] = [
     undone::best::SHADOWS,
     undone::trip::JOURNEY,
     act2::LINE_C,
-    act2::moonrise::AFTER,
+    act2::moonrise::TOWERS,
+    act2::ROOF,
     act2::descent::LINE_D,
     act2::descent::VERMIN,
     act2::descent::LAB,
     act2::descent::LINE_E,
     curse::LINE,
+    act2::sweep::PAID,
     act2::sweep::REITHWIN,
     act2::moonrise::WITH_GALE,
     act2::sweep::MOONRISE,
@@ -755,10 +763,10 @@ mod tests {
         (8, "step into the pool to the Shadowfell"),
         (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
         (8, "jump down after Ketheric into the colony"),
-        (9, "take the road to Baldur's Gate"), // the start of the third act
-        (10, "go on into the Lower City"),     // the middle of the third act
-        (11, "get past the death knight"),     // late third act
-        (12, "go to Orin in her temple"),      // the last stretch
+        (10, "take the road to Baldur's Gate"), // the start of the third act
+        (10, "go on into the Lower City"),      // the middle of the third act
+        (11, "get past the death knight"),      // late third act
+        (12, "go to Orin in her temple"),       // the last stretch
         (12, "take the boat to the Morphic Pool"),
     ];
 

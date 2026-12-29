@@ -251,7 +251,7 @@ pub struct Combat {
     /// where each member sent to join the fight stood when last sent
     joined_from: BTreeMap<String, [f64; 3]>,
     /// members who heed no walk to the fight (a guest the story leads itself), left be till it ends
-    heedless: BTreeSet<String>,
+    heedless: BTreeMap<String, u32>,
     /// the count of fight events last seen, and since when it has not changed
     quiet: Option<(i64, Instant)>,
     /// how often the quiet fight was looked into since a turn last started or ended
@@ -463,6 +463,9 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
     } else {
         // (From where the caster stands: the bot has walked it into range and sight itself.)
         player.bridge.use_spell_here(who, &order, target)?;
+    }
+    if let Some((radius, at)) = moves::lying(spell).zip(player.bridge.position(target)?) {
+        player.combat.laid.grounds.push((at, radius));
     }
     t.doing = Some(Doing {
         since: Instant::now(),

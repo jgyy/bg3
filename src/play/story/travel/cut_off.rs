@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use super::{join, look_again, strays, walk_to, LOG, RECALL_LEAST};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -223,4 +224,132 @@ fn by_member(player: &mut Player, member: &str, item: &str, name: &str, why: &st
     log_info!(super::LOG, "{name}: {member} goes to {item} ({d:.0} m), {why}");
     super::walk_to(player, member, spot, "bg3bot_walk")?;
     Ok(Some((Step::Acted(format!("{name}: a companion goes to it")), false)))
+}
+/// How many times other ways are looked for, for those behind who do not come, before the host goes on without them.
+const AFRESH: u32 = 3;
+/// How near the host everybody is when the party is together for a fight.
+const MUSTERED: f64 = 14.0;
+/// How near everybody stays once the party has come together for a fight, for it to go on without another stop: on the hundred metres to the crèche's quartermistress it
+/// stopped eight times, for whoever had fallen a few steps behind again (the user, 2026-12-25: "still a lot of wasted movements").
+const STRAYED: f64 = 24.0;
+/// How long the host waits for the party to come together for a fight, with none of those behind on the move, before it goes on
+/// without whoever is not there.
+const MUSTER_TIME: Duration = Duration::from_secs(20);
+/// How long the host waits at the most while those behind are on their way (the rats' lair lay 300 m of ladders and ledges round
+/// for the three, the host went on after twenty seconds and met the Last Justiciar's ultimatum alone, 2026-12-19).
+const MUSTER_CAP: Duration = Duration::from_secs(150);
+
+/// How far one behind has to have come in [`MOVING_EVERY`] to be on its way.
+const ON_THE_MOVE: f64 = 2.0;
+/// How often those behind are looked at for whether they are on the move.
+const MOVING_EVERY: Duration = Duration::from_secs(3);
+
+/// The party coming together before it walks into a fight.
+#[derive(Debug, Clone)]
+pub(super) struct Muster {
+    /// what it is for
+    what: String,
+    /// when it began
+    began: Instant,
+    /// when one of those behind was last seen on the move
+    moving: Instant,
+    /// when those behind were last called (none before the first call)
+    called: Option<Instant>,
+    /// where those behind stood when last looked at, and when
+    seen: Vec<(String, Pos, Instant)>,
+    /// whether the host goes on without the rest (it is not stopped again for the same fight)
+    gone_on: bool,
+    /// whether the party was together for it already
+    whole: bool,
+    /// how many times the ways of those behind were looked for afresh
+    afresh: u32,
+}
+
+/// Whether one of `behind` has come [`ON_THE_MOVE`] metres or more since it was last looked at (and the looks are kept).
+fn on_the_move(player: &Player, muster: &mut Muster, behind: &[String]) -> Result<bool, BridgeError> {
+    let mut moved = false;
+    for member in behind {
+        let Some(at) = player.bridge.position(member)? else { continue };
+        match muster.seen.iter_mut().find(|(who, _, _)| same(who, member)) {
+            Some((_, was, when)) if when.elapsed() >= MOVING_EVERY => {
+                moved |= flat_distance(*was, at) >= ON_THE_MOVE || (was[1] - at[1]).abs() >= ON_THE_MOVE;
+                (*was, *when) = (at, Instant::now());
+            }
+            Some(_) => {}
+            None => muster.seen.push((member.clone(), at, Instant::now())),
+        }
+    }
+    Ok(moved)
+}
+
+/// Has the party come together before it walks into a fight (`what` names it): the host stops where it is and those farther
+/// than [`MUSTERED`] from it are led up. The step while it does; None once everybody is there, or has been waited for long
+/// enough: [`MUSTER_TIME`] with none of those behind on the move, [`MUSTER_CAP`] at the most.
+pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str) -> Result<Option<Step>, BridgeError> {
+    muster_within(player, host, what, MUSTERED)
+}
+
+/// Whether the party was waited for in vain before a fight of one of `whats`, and somebody is still behind: nobody is led to the host there, and the fight would be its own alone.
+pub(in crate::play::story) fn mustered_in_vain(player: &mut Player, host: &str, whats: [&str; 2]) -> Result<bool, BridgeError> {
+    if !player.travel.mustering.as_ref().is_some_and(|m| m.gone_on && whats.contains(&m.what.as_str())) || strays(player, host, STRAYED, false)?.is_empty() {
+        return Ok(false);
+    }
+    player.travel.mustering = None;
+    Ok(true)
+}
+
+/// [`muster`], with everybody brought within `near` metres of the host.
+pub(super) fn muster_within(player: &mut Player, host: &str, what: &str, near: f64) -> Result<Option<Step>, BridgeError> {
+    // (Nobody walks over what the host went over by itself: those left on the far side were called and waited for, 25 seconds, 2026-12-27.)
+    if super::leaps::over(player, host) {
+        return Ok(None);
+    }
+    let was_whole = player.travel.mustering.as_ref().is_some_and(|m| m.what == what && m.whole);
+    let behind = strays(player, host, if was_whole { near.max(STRAYED) } else { near }, false)?;
+    let now = Instant::now();
+    let anew = |whole: bool| Muster { what: what.to_string(), began: now, moving: now, called: None, seen: Vec::new(), gone_on: false, whole, afresh: 0 };
+    if behind.is_empty() {
+        player.travel.mustering = Some(anew(true));
+        return Ok(None);
+    }
+    let mut m = match player.travel.mustering.take() {
+        Some(m) if m.what == what && !m.whole => m,
+        _ => anew(false),
+    };
+    if !m.gone_on && on_the_move(player, &mut m, &behind)? {
+        m.moving = now;
+    }
+    // (Nobody on the move: the jumps they were refused are let go of, for another way over or the same tried again. With all three on a ledge over the necromancer's hall, their first jump
+    // off it refused, the host went on after twenty seconds and fought twenty-one skeletons alone: "make sure characters not separated during battle", the user, 2026-12-29.)
+    if !m.gone_on && m.afresh < AFRESH && m.moving.elapsed() >= MUSTER_TIME / 2 {
+        log_info!(LOG, "{what}: {} behind and none on the way: other ways over are looked for", behind.len());
+        (m.afresh, m.moving, m.called) = (m.afresh + 1, now, None);
+        player.travel.chart.try_afresh();
+        for member in &behind {
+            player.travel.recalls.remove(member);
+        }
+    }
+    m.gone_on |= m.moving.elapsed() >= MUSTER_TIME || m.began.elapsed() >= MUSTER_CAP;
+    if m.gone_on {
+        player.travel.mustering = Some(m);
+        return Ok(None);
+    }
+    if m.called.is_none() {
+        log_info!(LOG, "{what}: the party comes together before the fight ({} behind)", behind.len());
+        // (A walk under way goes on for twenty metres and more, into the fight itself: it is ended here.)
+        if player.travel.walk.take().is_some() {
+            if let Some(here) = player.bridge.position(host)? {
+                walk_to(player, host, here, "bg3bot_walk")?;
+            }
+        }
+    }
+    if m.called.is_none_or(|t| t.elapsed() >= RECALL_LEAST) {
+        for member in &behind {
+            join(player, member, host)?;
+        }
+        m.called = Some(now);
+    }
+    player.travel.mustering = Some(m);
+    look_again(player);
+    Ok(Some(Step::Waited(format!("the party comes together before the fight ({} behind)", behind.len()))))
 }

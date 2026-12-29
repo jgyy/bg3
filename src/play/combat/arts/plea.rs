@@ -4,6 +4,7 @@
 
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::kit;
 use crate::play::combat::tactics::{self, Foe};
 use crate::play::combat::{can_cast, cast, Turn, LOG};
 use crate::play::{story, Player, Step};
@@ -54,17 +55,32 @@ const DOUBLE: (f64, f64) = (1.6, 9.0);
 /// How many enemies make a fight it is called up for.
 const DOUBLED: usize = 2;
 
+/// Whether `foes` are enough for it: two of them awake, or one who makes a hard fight alone.
+fn many(foes: &[Foe]) -> bool {
+    foes.iter().filter(|e| !e.asleep).count() >= DOUBLED || kit::hard(foes)
+}
+
 /// Whether `who` has its double to call up yet, for nothing but what the next short rest gives back, in a fight worth it: its mind is kept free for it. (A shield of faith laid on one of the
 /// party in the turn before took it, and the slot, and the double was never called: the swamp's seven, 2026-12-28.)
 pub(in crate::play::combat) fn doubles(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
-    let enough = foes.iter().filter(|e| !e.asleep).count() >= DOUBLED && !super::powers::refused_last(player, who, DUPLICITY);
-    Ok(enough && can_cast(player, who, t, DUPLICITY, 0.0)?.is_some())
+    Ok(many(foes) && !super::powers::refused_last(player, who, DUPLICITY) && can_cast(player, who, t, DUPLICITY, 0.0)?.is_some())
+}
+
+/// Whether the double of `who` comes before the spells that take enemies out of the fight: it costs no slot and is back after every short rest. (Not where the spirit guardians are to have
+/// its mind, a crowd's or a hard fight's: they do far more.)
+pub(in crate::play::combat) fn double_first(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    // (Of three or four easy ones the double has the mind: the guardians took it and a slot of the third level each time, and the channelled divinity a short rest gives back stood at two of
+    // two after all of eight fights, 2026-12-29: "make sure they are fully utilised", the user.)
+    if tactics::guardians_first(player, who, t, foes, false)?.is_some() {
+        return Ok(foes.len() < tactics::GUARDIANS_MELEE && !kit::hard(foes));
+    }
+    Ok(!(kit::hard(foes) && can_cast(player, who, t, tactics::GUARDIANS, 0.0)?.is_some()))
 }
 
 /// Has `who` call up its double beside the nearest enemy, where its mind is on nothing dearer; the step, or None. (Two uses of a cleric's channelled divinity came back
 /// with every short rest, and went on nothing but the undead: they were full after every fight with the living, 2026-12-23.)
 pub(in crate::play::combat) fn double(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
-    if foes.iter().filter(|e| !e.asleep).count() < DOUBLED || super::powers::refused_last(player, who, DUPLICITY) {
+    if !many(foes) || super::powers::refused_last(player, who, DUPLICITY) {
         return Ok(None);
     }
     let Some(cost) = can_cast(player, who, t, DUPLICITY, 0.0)? else { return Ok(None) };
@@ -75,6 +91,31 @@ pub(in crate::play::combat) fn double(player: &mut Player, who: &str, t: &mut Tu
     log_info!(LOG, "{who} calls up its double beside {}", enemy.name);
     super::cast_at(player, who, t, DUPLICITY, &cost, at)?;
     Ok(Some(Step::Acted("called up its double".into())))
+}
+
+/// The trickster's cleric draws the shadows about itself: unseen for two turns, or until it strikes or casts, its mind on nothing.
+pub(super) const CLOAK: &str = "Shout_CloakOfShadows";
+/// How worn down a cleric is at the most to hide in it with no guardians about.
+const HIDES_AT: f64 = 0.5;
+
+/// Has `who`, its spirit guardians about it, vanish among the enemies they burn; or, worn down, from beside them. The step, or None. (Nobody strikes at it then, and nothing breaks its mind off the
+/// guardians. They keep the double from being called up in every fight of more than a few, and the channelled divinity stood at two of two after each of ten: "every class got their own unique
+/// replenishable resources make sure they are fully utilised", the user, 2026-12-29.)
+pub(in crate::play::combat) fn cloak(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let about = foes.iter().any(|e| !e.asleep && e.distance <= tactics::GUARDIANS_REACH + 1.0);
+    if !about || !many(foes) || super::powers::refused_last(player, who, CLOAK) {
+        return Ok(None);
+    }
+    let Some(cost) = can_cast(player, who, t, CLOAK, 0.0)? else { return Ok(None) };
+    let worn = tactics::health(player, who)?.is_some_and(|share| share <= HIDES_AT);
+    if !(worn || tactics::guarded(player, who)?) || crate::play::combat::closing::unseen(player, who)? {
+        return Ok(None);
+    }
+    log_info!(LOG, "{who} draws the shadows about itself, {} enemies about", foes.len());
+    cast(player, who, t, CLOAK, &cost, who)?;
+    // (Nothing more this turn: whatever it cast would show it.)
+    t.bonus = 0;
+    Ok(Some(Step::Acted("vanished in a cloak of shadows".into())))
 }
 
 #[cfg(test)]

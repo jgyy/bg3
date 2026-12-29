@@ -129,6 +129,11 @@ pub(in crate::play::story::walkthrough) const LINE_D: &[Objective] = &[
     },
     colony::FREE_MIZORA,
     colony::FREE_US,
+    // (The vault behind the great brain past the morgue.)
+    colony::OPEN_VAULT,
+    colony::TAKE_MIND,
+    colony::SET_MIND,
+    colony::FREE_MIND,
     // (Zevlor's pod, in the same wing: the freed flayers are a fight of its own, and Zevlor is kept in it.)
     side::ZEVLOR_POD,
     side::ZEVLOR_TALK,

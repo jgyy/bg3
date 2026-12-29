@@ -243,7 +243,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
     }
     // (And gone into together: the host met Orpheus's royal guard alone, two of the party 43 m behind it on another rock.)
-    if o.rested && !player.travel.solo && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
+    // (So is one whose leader the step names, whether or not a night is slept before it: Auntie Ethel was met by Shadowheart alone, 2026-12-29.)
+    if (o.rested || !o.focus.is_empty() || !o.knock_out.is_empty()) && !player.travel.solo && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
         if let Some(at) = target(&o.goal) {
             // (A body to be searched is no fight: eighteen seconds for one who could not come, before the agitator's of the docks, 2026-12-27.)
             if player.bridge.distance(who, at)?.is_some_and(|d| d <= DOOR) && !player.bridge.is("IsDead", at)? {
@@ -314,8 +315,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // (Sent to use it, the character is on its way by the engine's own path still, round a stair to the hatch behind it:
             // no walk is ordered over that. One was, two seconds on: the hatch took all four down into the Elfsong's cellar, and
             // the walk, carried out from there, led the host back up its stairs, out of the fight the other three were in.)
-            if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < USE_ANSWERS && player.state.use_over.is_none_or(|over| over < t)) {
-                return Ok(Step::Waited(format!("{}: on the way to use it", o.name)));
+            if let Some(sent) = player.story.used_at.filter(|t| player.story.uses.0 == o.name && player.state.use_over.is_none_or(|over| over < *t)) {
+                if travel::on_its_own_way(player, who, sent)? || sent.elapsed() < USE_ANSWERS {
+                    return Ok(Step::Waited(format!("{}: on the way to use it", o.name)));
+                }
             }
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
@@ -431,6 +434,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
                 player.story.talks = (o.name, times);
                 player.story.asked_to_talk = Some(Instant::now());
+                player.story.own_words();
                 // (The game shows a conversation only to the one in it: that one is selected, as a player clicks its portrait.)
                 if !same(&speaker, who) {
                     log_info!(LOG, "{}: {speaker}, who speaks with animals, does the talking", o.name);
@@ -474,10 +478,14 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 Some((name, used, since)) if name == o.name => (used, since),
                 _ => (0, Instant::now() - SEQUENCE_STEP),
             };
-            if since.elapsed() < SEQUENCE_STEP {
+            // (The druids' runes stay lit for 18 seconds, and all four are to be lit at once.)
+            let lit = items[0].contains("DruidRune");
+            if since.elapsed() < if lit { SEQUENCE_STEP.mul_f64(0.4) } else { SEQUENCE_STEP } {
                 return Ok(Step::Waited(format!("{}: the last one is settling", o.name)));
             }
-            let Some(&item) = items.get(used) else {
+            // (The holder the wolf's rune was set in is another thing since.)
+            let mended = player.state.made.get("WolfRuneSocket").cloned();
+            let Some(item) = items.get(used).map(|&item| mended.as_deref().filter(|_| item.contains("WolfRuneSocket")).unwrap_or(item)) else {
                 // All used and the objective not done (a wrong start, a use that did not take): once more from the first.
                 if since.elapsed() > SEQUENCE_AGAIN {
                     // (A side puzzle started from where somebody left it is not solved by the same turns again.)

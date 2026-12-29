@@ -115,6 +115,9 @@ const FAITH_LEAP_HALL: f64 = 41.0;
 /// The height above which the host is out of the Faith-Leap trial's hall (the stone at the path's end sets its user
 /// down on the floor above).
 const FAITH_LEAP_ROOF: f64 = -20.0;
+/// The host is out of the Faith-Leap trial's hall: far from its end, on the floor above, or in the Silent Library, whose west end lies five metres under the path (the party was turned round there
+/// every ten seconds, 2026-12-29).
+const FAITH_LEAP_LEFT: Done = Done::Either(&Done::Far(FAITH_LEAP_END, FAITH_LEAP_HALL), &Done::Either(&Done::Above(FAITH_LEAP_ROOF), &Done::Below(-29.0)));
 /// The key to the door before the Soft-Step trial's gem.
 const SOFT_STEP_KEY: &str = "S_SHA_LightTrialGoalKey_c3daa5ff-0f98-4cff-adcf-cb9cf9d8f993";
 /// The button that slides open the wall across the dark way through the Soft-Step trial's hall, and the wall.
@@ -459,13 +462,14 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("talk the drider out of his lantern", "SCL_Main_A", Goal::Talk(DRIDER), Done::Either(&Done::Flag(LANTERN_GIVEN), &Done::Either(&Done::Dead(DRIDER), &Done::Flag(PIXIE_WARD))))
     },
     // GLO_Pixie.txt: the pixie in the lantern speaks as it is picked up; freed and asked, she wards the whole party
-    // against the curse, the town's blight too, for as long as it stays in these lands. (Here for the lantern laid
-    // down; the one fought for is taken further down.)
+    // against the curse, the town's blight too, for as long as it stays in these lands. (Laid down or fought for, it is
+    // taken where it lies: the party went on to the inn without it, and came 206 m back for it, 2026-12-29.)
     Objective {
         prefer: PIXIE_ANSWERS,
         avoid: PIXIE_AVOID,
         undo: PIXIE_DEAD,
-        ..plain("take the lantern the drider laid down and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Unset(LANTERN_GIVEN)))
+        needs: Some(&Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN))),
+        ..plain("take the lantern the drider laid down and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD))
     },
     sweep::SCOUTS,
     // The Last Light Inn (Act2_HAV_EnteringHaven.txt): Jaheira holds the party at the gate until it has talked its
@@ -656,6 +660,7 @@ pub(super) const LINE_C: &[Objective] = &[
     // the path lies in the level's deadly spaces, and the air above the hall's floor does too: nobody jumps there); the Self-Same trial a fight with
     // the party's doubles (the gem is not there to take before the last of them falls); the Soft-Step trial a walk past watching shadows (seen, the
     // walker is set back at the start: the party goes hidden, and veiled if it can).
+    sweep::CLOAKER_CAVE,
     Objective {
         prefer: TRIAL_ANSWERS,
         ..plain("begin the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP), Done::Either(&Done::On(TRIAL_BEGUN, FAITH_LEAP), &Done::On(TRIAL_PASSED, FAITH_LEAP)))
@@ -673,12 +678,7 @@ pub(super) const LINE_C: &[Objective] = &[
         braves: true,
         // (Done for good once the Nightsong's door stands open: walking past later, the way back would be taken again, throwing the party to the trial's start.
         // Used from the path's end alone, 2 m off: from farther off the engine goes straight there, over the deadly space.)
-        ..plain(
-            "come back from the Faith-Leap trial",
-            "SCL_Main_A",
-            Goal::Use(FAITH_LEAP_END),
-            Done::Either(&Done::Flag(NIGHTSONG_OPEN), &Done::Either(&Done::Far(FAITH_LEAP_END, FAITH_LEAP_HALL), &Done::Above(FAITH_LEAP_ROOF))),
-        )
+        ..plain("come back from the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP_END), Done::Either(&Done::Flag(NIGHTSONG_OPEN), &FAITH_LEAP_LEFT))
     },
     Objective {
         prefer: TRIAL_ANSWERS,
@@ -789,6 +789,7 @@ pub(super) const LINE_C: &[Objective] = &[
         needs: Some(&Done::Either(&Done::Gone(ORTHON), &Done::Flag(ORTHON_DEFEATED))),
         ..plain("take the orthon's infernal plate", "SCL_Main_A", Goal::Take(side::ORTHON_PLATE), Done::Either(&Done::Held(side::ORTHON_PLATE), &Done::Flag(NIGHTSONG_OPEN)))
     },
+    sweep::CHAMBER,
     // The Silent Library's Spear of Night, which Shadowheart was sent to bring: entering the Shadowfell without it,
     // and insisting, turns her against the party for good (she leaves it and fights). Act2_SHA_SilentLibrary.txt:
     // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
@@ -805,6 +806,7 @@ pub(super) const LINE_C: &[Objective] = &[
     plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
     plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), Done::Either(&NO_LIBRARY, &LIBRARY_IN)),
     plain("take the Spear of Night", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
+    sweep::GAUNTLET,
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
     plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
@@ -927,6 +929,10 @@ pub(super) const LINE_C: &[Objective] = &[
         avoid: &["that is enough for me", "willing to hurt yourself", "attack", "kill"],
         ..plain("hand He Who Was the ledger and judge Madeline", "SCL_Main_A", Goal::Talk(HE_WHO_WAS), Done::Flag(RAVEN_DONE))
     },
+];
+
+/// The storm of Moonrise and the fight on its roof, after what the towers hold ([`moonrise::TOWERS`], once their hall is taken).
+pub(super) const ROOF: &[Objective] = &[
     // Act2_MOO_Assault.txt: with the Nightsong freed the towers' master can die, and the Harpers storm Moonrise
     // (those of Last Light, if the inn still stands: Jaheira waits at the bridge and joins the party for the asking).
     // The gate's guards are dead already; inside, the towers' own stand in the hall, on the stairs and before the
@@ -954,10 +960,10 @@ pub(super) const EXIT: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say. (Level 9 for the third act: the user's table, and what the guides read on
-    // 2026-12-11 say of it, "at least level eight or nine", ten for a party that left nothing behind.)
-    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 9),
+    // 2026-12-11 say of it, "at least level eight or nine", ten for a party that left nothing behind. Ten: "get as much exp as possible till level 10 before act 3", the user, 2026-12-29.)
+    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 10),
     Objective {
-        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 9)),
+        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 10)),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))
@@ -976,7 +982,7 @@ pub(super) mod side;
 pub(super) mod sweep;
 pub(super) mod trip;
 pub(crate) use prison::chance_lost as jailed_chance_lost;
-pub(crate) use prison::{captives_owed, hall_taken, is_of_the_jailbreak};
+pub(crate) use prison::{captives_owed, hall_taken, is_of_the_jailbreak, CAPTIVES_OUT};
 pub(crate) use side::{QUESTS, VINES};
 pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP};
 

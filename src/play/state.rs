@@ -537,6 +537,7 @@ impl GameState {
             "TemplateRemovedFrom" if e.s(0).contains("CriticalExecution") => self.fell(e.s(1)), // (taken out of a vanishing double's pack, not dropped)
             // (What the Adamantine Forge has cast lies on its anvil.)
             "EnteredLevel" if e.s(0).contains("FurnaceWithBark") => drop(self.made.insert("FurnaceWithBark".into(), e.s(0).to_string())),
+            "EnteredLevel" if e.s(0).contains("Stone_A_Socket_Wolf") => drop(self.made.insert("WolfRuneSocket".into(), e.s(0).to_string())),
             "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),

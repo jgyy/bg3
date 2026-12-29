@@ -15,7 +15,7 @@ use super::{guide, LOG};
 use crate::log_info;
 use crate::map::tiles::Tile;
 use crate::map::Area;
-use crate::play::story::walkthrough::{Goal, MAIN_LINE};
+use crate::play::story::walkthrough::{Goal, MAIN_LINE, TOWERS_WALK, TURNED_HALLS};
 use crate::play::Player;
 
 /// The passes named for some of their land's areas (by the names of the game's table, as `Area::listed` has them), whose ground each
@@ -29,17 +29,31 @@ const NAMED: [(&str, &[&str]); 2] = [("explore the Underdark and what was shut b
 /// explored and kill all enemies etc"; and of `INT`, `WYR_WyrmsCrossing` and `WYR_WyrmsRock`: "make sure that the bot fully code this to
 /// explore everything there kill all enemies there". A hunt bound to the same ground follows each, `Ground::In`.) They are walked whatever
 /// was explored of their land before: the first of them, cut short as every later pass of a land gone over is, ended as it began.
-const ONLY: [(&str, &[&str], &[&str]); 5] = [
+const ONLY: [(&str, &[&str], &[&str]); 8] = [
+    (TURNED_HALLS, &["CRE_GithCreche"], &[]),
     ("explore all of the mind flayer colony", &["COL_MindflayerColony"], &[]),
+    ("explore all of the Gauntlet of Shar", &["SHA_SharTemple"], &["SHA_Nightsong"]),
     ("explore all of Moonrise's prison", &["MOO_MoonriseDungeon"], &[]),
+    (TOWERS_WALK, &["MOO_MoonriseTowers"], &["MOO_MoonriseDungeon"]),
     ("walk every corner of the astral plane's shore", &["INT"], &[]),
     ("walk every corner of Wyrm's Crossing", &["WYR_WyrmsCrossing"], &["WYR_WyrmsRock"]),
     ("walk every corner of Wyrm's Rock Fortress", &["WYR_WyrmsRock"], &[]),
 ];
 
+/// Whether `tile`, of the Mountain Pass's land, lies in the githyanki's halls: the game's table has them, the monastery above them and the trail to it as one area, and the map has them a
+/// thousand metres to the east.
+fn in_the_halls(tile: &Tile) -> bool {
+    tile.spot[0] >= 1000.0
+}
+
 /// Whether the pass `name` walks to the ground of its own areas alone (see [`ONLY`]).
 pub(in crate::play::story) fn only(name: &str) -> bool {
     ONLY.iter().any(|(pass, ..)| *pass == name)
+}
+
+/// Whether the pass `name` walks into the areas the game's table lists under `listed`: into any, but for a pass kept to its own ([`ONLY`]).
+pub(super) fn takes(name: &str, listed: &str) -> bool {
+    ONLY.iter().find(|(pass, ..)| *pass == name).is_none_or(|(_, own, _)| own.contains(&listed))
 }
 
 /// The areas of `land` that the game's table lists under one of `listed`: the ground of a hunt kept to them (`Ground::In`).
@@ -60,8 +74,10 @@ pub(super) fn narrow(player: &mut Player, name: &str, land: &str, open: Vec<Tile
         // (All of it, the bare ground too, and nothing else: but no camp's, and not what lies in an area it leaves be.)
         let of = |names: &[&str]| -> Vec<&Area> { mine.iter().filter(|a| names.contains(&a.listed.as_str())).copied().collect() };
         let (own, left) = (of(listed), of(except));
-        return (open.into_iter().filter(|t| in_any(t, &own) && !in_any(t, &left) && !in_camp(t, &mine)).collect(), false);
+        return (open.into_iter().filter(|t| in_any(t, &own) && !in_any(t, &left) && !in_camp(t, &mine) && (name != TURNED_HALLS || in_the_halls(t))).collect(), false);
     }
+    // (The crèche's halls lie a land away from the pass: what its own walk left of them is not gone back for.)
+    let halls_seen = land == "CRE_Main_A" && player.story.given_up.contains_key(TURNED_HALLS);
     let named = named_for(name, &mine);
     // (The party short of a gate's level walks all of it: the user, 2026-12-18, "i want all these fully explored surely can hit next level".)
     let last = player.story.explore.thorough || last_pass(name, land);
@@ -70,7 +86,10 @@ pub(super) fn narrow(player: &mut Player, name: &str, land: &str, open: Vec<Tile
     // (And back in the first act's lands for experience, the passes before the land's last walk to what pays in it, a quest, a fight, a person, a secret, a lever; the chests,
     // the things lying about and the bare ground wait for the last. The user, 2026-12-20: "character is just roaming around, edit it to focus more on earning exp in act 1".)
     let pays_only = xp_first(player, name, land);
-    let open: Vec<Tile> = open.into_iter().filter(|t| !in_camp(t, &mine) && (last || in_any(t, &named) || !stale(t, &mine, stood, now)) && (!pays_only || guide::pays(land, t.key))).collect();
+    let open: Vec<Tile> = open
+        .into_iter()
+        .filter(|t| !in_camp(t, &mine) && !(halls_seen && in_the_halls(t)) && (last || in_any(t, &named) || !stale(t, &mine, stood, now)) && (!pays_only || guide::pays(land, t.key)))
+        .collect();
     let focused: Vec<Tile> = open.iter().filter(|t| in_any(t, &named)).copied().collect();
     if focused.is_empty() {
         (open, false)
@@ -167,10 +186,12 @@ mod tests {
         assert_eq!(names("explore Grymforge and the far shore"), ["UND_KethericCity"]);
         assert_eq!(names("explore the Underdark and what was shut before"), ["UND_Underdark"]);
         assert!(names("explore the wild country").is_empty(), "the whole land");
+        assert!(takes("explore the wild country", "UND_Underdark"), "a land's pass walks into any of its areas");
         assert!(only("explore all of Moonrise's prison") && only("explore all of the mind flayer colony") && !only("explore the wild country"));
         for (pass, own, left) in ONLY {
             assert!(MAIN_LINE.iter().any(|o| o.name == pass && matches!(o.goal, Goal::Explore)), "{pass}: a pass of the line");
             assert!(!own.is_empty() && left.iter().all(|a| !own.contains(a)), "{pass}: its own areas, and none of them left be");
+            assert!(takes(pass, own[0]) && !takes(pass, "MOO_MoonriseTower"), "{pass}: walks into its own areas and no other");
         }
         for (pass, _) in NAMED {
             assert!(MAIN_LINE.iter().any(|o| o.name == pass && o.level == "WLD_Main_A" && matches!(o.goal, Goal::Explore)), "{pass}: a pass of the line");

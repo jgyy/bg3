@@ -601,6 +601,9 @@ impl Player {
             }
         }
         if let Some((name, how)) = company::lost(&self.kept, &look, self.parting()) {
+            if how == Loss::Left && company::ran_ahead(self, name)? {
+                return Ok(None);
+            }
             // (Seen gone at two looks in a row, not once: nobody leaves the company for a moment.)
             if how == Loss::Left && self.kept.leaving != Some(name) {
                 log_info!(LOG, "{name} is out of the company at this look: seen again before a save is loaded");

@@ -154,6 +154,12 @@ const PAST_SAVING: [(&str, &str, &str); 11] = [
     ("the Emperor", "END_IllithidOptions_Event_EmperorBetrayal_411c2575-bfbc-449c-9762-edad4285aafd", "END_IllithidOptions_State_GaveStones_18e3be1a-c1c0-437e-ad0a-a1426d8830f4"),
 ];
 
+/// Whether `name` has run ahead of the party for a scene of the story that has them back in it: Lae'zel, to the patrol of her people (see `walkthrough::act1::after`).
+pub(crate) fn ran_ahead(player: &Player, name: &str) -> Result<bool, BridgeError> {
+    use walkthrough::{PATROL_MET, RAN_AHEAD};
+    Ok(name == "Lae'zel" && player.bridge.flag(RAN_AHEAD, super::NULL_GUID)? && !player.bridge.flag(PATROL_MET, super::NULL_GUID)?)
+}
+
 /// Whether `name`'s death is one the story made unavoidable long before (see [`PAST_SAVING`]): let be, not taken back.
 /// (And whoever parts from the Dark Urge once it has taken its father's gift, see `walkthrough::urge`: some leave for it, and two come to kill it. One who
 /// falls at its side then is had back as ever.)

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::Walk;
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::route::Kept;
@@ -252,7 +252,9 @@ fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -
             let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
             if among(&spirits, *at) || lingers && there {
                 hurts[k] = there && harmful_under(player, who)?;
-            } else if there && cloud_about(player, who)? == DARK {
+            } else if there && (reach <= TREAD || cloud_about(player, who)? == DARK) {
+                // (Nor does the brink of a cloud hurt whoever stands beside it: the four were sent about between the vents of Reithwin's morgue, called back and sent off again, for bare ground
+                // under them, a minute long, 2026-12-29.)
                 hurts[k] = harmful_under(player, who)?;
             }
         }
@@ -484,13 +486,22 @@ pub(crate) fn in_harm(player: &mut Player) -> Result<bool, BridgeError> {
     Ok(burning || dangerous(player, &places)?.contains(&true))
 }
 
-/// The nearest spot about `at` that `who` walks to straight and that does not hurt.
+/// The nearest spot about `at` that `who` walks to straight and that does not hurt; of those as near, the one nearest the host. (Sent back the way they had come each time, Lae'zel and
+/// Astarion stood before the hag's gas pits for as long as the host stood beyond them, 2026-12-29.)
 fn off_it(player: &mut Player, who: &str, at: Pos) -> Result<Option<Pos>, BridgeError> {
     let about = OFF.0.iter().flat_map(|far| (0..12).map(move |k| (far, f64::from(k) * std::f64::consts::TAU / 12.0)));
-    let spots: Vec<Pos> = about
-        .filter_map(|(far, turn)| crate::play::story::chart::ground(player, [at[0] + far * turn.cos(), at[1], at[2] + far * turn.sin()]))
-        .filter(|to| crate::play::story::chart::clear(player, at, *to) == Some(true))
+    let mut spots: Vec<(f64, Pos)> = about
+        .filter_map(|(far, turn)| crate::play::story::chart::ground(player, [at[0] + far * turn.cos(), at[1], at[2] + far * turn.sin()]).map(|to| (*far, to)))
+        .filter(|(_, to)| crate::play::story::chart::clear(player, at, *to) == Some(true))
         .collect();
+    let host = match player.story.host().filter(|host| !same(host, who)).map(str::to_string) {
+        Some(host) => player.bridge.position(&host)?,
+        None => None,
+    };
+    if let Some(host) = host {
+        spots.sort_by(|a, b| a.0.total_cmp(&b.0).then(flat_distance(a.1, host).total_cmp(&flat_distance(b.1, host))));
+    }
+    let spots: Vec<Pos> = spots.into_iter().map(|(_, to)| to).collect();
     let places: Vec<(String, Pos)> = spots.iter().map(|to| (who.to_string(), *to)).collect();
     // (The nearest with no ground that hurts about it, where there is one: flames spread, and a spot beside them is one to be burnt on again.)
     let clear = dangerous_within(player, &places, OFF_CLEAR)?;
@@ -561,7 +572,7 @@ const AGAIN: (f64, Duration) = (20.0, Duration::from_secs(40));
 const HALE: f64 = 0.6;
 
 /// Whether nobody of the party is much hurt.
-fn hale(player: &mut Player) -> Result<bool, BridgeError> {
+pub(in crate::play::story) fn hale(player: &mut Player) -> Result<bool, BridgeError> {
     for who in crate::play::story::party(player)? {
         if crate::play::combat::tactics::health(player, &who)?.is_none_or(|share| share < HALE) {
             return Ok(false);
@@ -612,7 +623,10 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // (The passage's statues under the grove are switched off at their runes, by the objectives that go for them: the party stood their flames to
     // the rune, not fled them, nor kept clear of the places they struck, which left no way to the rune or to the captive, and fast travelled
     // away from them, 2026-12-18.)
-    if borne(&player.state.hurt_by()) {
+    // (Nor of a trap that throws whoever walks by: it is disarmed, or the save is loaded back. The one spot it struck at, kept clear of from then on, was all the way past it: "no way on from
+    // here", 2026-12-29.)
+    let by = player.state.hurt_by();
+    if borne(&by) || !by.is_empty() && by.iter().all(|what| traps::hurls(what)) {
         player.state.forget_hurts();
         return Ok(None);
     }

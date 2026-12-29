@@ -38,8 +38,9 @@ fn priced(player: &mut Player, chest: &str, wanted: fn(&Thing) -> bool) -> Resul
     Ok(answers.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)).zip(lying).filter(|(gold, _)| *gold > 0).collect())
 }
 
-/// How many things are taken to market at most, and what a stack of them is worth at the least, in gold.
-const MARKET: (usize, i64) = (40, 40);
+/// How many things are taken to market at most, and what a stack of them is worth at the least, in gold. (Of 260 things worth 3,965 gold in the chest eight were worth forty and more: the rest,
+/// plain arms and armour of ten to thirty gold each, was never sold at all; "be as rich as possible", the user, 2026-12-29.)
+const MARKET: (usize, i64) = (44, 10);
 
 /// Which of the things of a chest go to market, each told by what it is worth in all and what it weighs: as many as `room` kilograms hold, what brings the most gold for its weight first.
 fn worth_carrying(lying: &[(i64, f64)], mut room: f64) -> Vec<usize> {
@@ -82,7 +83,7 @@ mod tests {
 
     #[test]
     fn what_brings_the_most_gold_for_its_weight_goes_to_market() {
-        let lying = [(400, 29.0), (300, 0.1), (12, 0.01), (250, 2.0), (600, 27.0)];
+        let lying = [(400, 29.0), (300, 0.1), (8, 0.01), (250, 2.0), (600, 27.0)];
         assert_eq!(worth_carrying(&lying, 30.0), [1, 3, 4], "the gem, the sword and one plate; not the trifle, nor the plate there is no room for");
         assert!(worth_carrying(&lying, 0.0).is_empty(), "nothing for one who carries all it can");
         let ring = Thing { wearable: true, rarity: "Uncommon".into(), item: "MAG_Ring_0e2b1c0f-0000-0000-0000-000000000000".into(), ..Thing::default() };

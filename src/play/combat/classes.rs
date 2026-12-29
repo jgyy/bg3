@@ -143,12 +143,20 @@ pub(crate) struct Laid {
     marked: BTreeMap<String, String>,
     /// who was inspired already (by GUID)
     inspired: Vec<String>,
+    /// the ground greased, webbed or clouded over: its middle and how far it reaches, in metres
+    pub(super) grounds: Vec<(Pos, f64)>,
 }
 
 impl Laid {
     /// Forgets it all: a fight is over.
     pub(crate) fn forget(&mut self) {
         *self = Laid::default();
+    }
+
+    /// Whether `at` lies on ground laid in this fight already: what is laid there again does nothing. (Two bottles of grease one after the other at one sergeant's feet were both of Lae'zel's
+    /// actions of a turn, 2026-12-29.)
+    pub(super) fn covers(&self, at: Pos) -> bool {
+        self.grounds.iter().any(|(middle, radius)| crate::bridge::osi::flat_distance(*middle, at) <= *radius)
     }
 }
 

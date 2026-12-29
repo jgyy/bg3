@@ -147,9 +147,13 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
     player.story.upkeep.day_spells = Some(Instant::now());
     if let Some(cast) = player.story.upkeep.day_cast.take() {
         if !cast.left.0.is_empty() && !bears(player, &cast.left.1, cast.left.0)? {
-            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is left be", cast.caster, cast.spell);
+            // (Once more in a while: a fight's end or a scene cuts a casting short, and Gale went into the third act without his ward for the whole run, 2026-12-29.)
+            let again = player.story.upkeep.day_refused.insert((format!("{} once", cast.caster), cast.spell));
+            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is {}", cast.caster, cast.spell, if again { "cast once more" } else { "left be" });
             player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
-            player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
+            if !again {
+                player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
+            }
         }
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
@@ -205,7 +209,9 @@ fn recover(player: &mut Player, members: &[String]) -> Result<Option<Step>, Brid
             let has = player.bridge.resource(member, points, 0)?.unwrap_or(0.0) - f64::from(player.combat.ledger.spent(member, points));
             for level in (1..=RECOVERED).rev().filter(|level| f64::from(*level) <= has) {
                 let (spell, slot) = (format!("{kind}_{level}"), Cost { slot: Some(i64::from(level)), ..Cost::default() });
-                if !player.combat.ledger.owes(member, &slot) || !player.bridge.has_spell(member, &spell)? {
+                // (The game tells of the first level's alone as known, and casts the others all the same, as it does a spell from a higher slot: three points went on three slots of the first
+                // level, or on none, and Gale into the next fight without his fireball, 2026-12-29.)
+                if !player.combat.ledger.owes(member, &slot) {
                     continue;
                 }
                 player.bridge.use_spell(member, &spell, member)?;
@@ -218,6 +224,40 @@ fn recover(player: &mut Player, members: &[String]) -> Result<Option<Step>, Brid
         }
     }
     Ok(None)
+}
+
+/// A fighter's own breath: some hit points back, once between two rests, the short one too.
+const BREATH: &str = "Shout_SecondWind";
+/// How much of its hit points one lacks at least to draw it before a rest.
+const SHORT_OF: f64 = 0.1;
+
+/// What a rest gives back and the party has not used yet, used before that rest (a `long` one or a short) is asked for: a fighter's breath ([`BREATH`]), and before a short one a wizard's slots (see [`recover`]).
+/// The step, or None once nothing of it is left. ("every class got their own unique replenishable resources make sure they are fully utilised", the user, 2026-12-29: Lae'zel went to every rest at
+/// half her hit points with her breath undrawn, Gale to every night with his points whole.)
+pub(super) fn before_a_rest(player: &mut Player, long: bool) -> Result<Option<Step>, BridgeError> {
+    let paced = TAKES.div_f64(2.0 * player.speed.max(1.0));
+    if player.story.upkeep.breathed.is_some_and(|t| t.elapsed() < paced) {
+        return Ok(Some(Step::Waited("somebody draws breath before the rest".into())));
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let members = super::super::party(player)?;
+    let cost = player.combat.costs.of(BREATH);
+    for member in &members {
+        let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
+        if hp <= 0 || (hp as f64) > (1.0 - SHORT_OF) * max as f64 || !player.bridge.has_spell(member, BREATH)? {
+            continue;
+        }
+        let Some(paid) = payable(player, member, BREATH, &cost, 0.0)? else { continue };
+        player.bridge.use_spell(member, BREATH, member)?;
+        player.combat.ledger.charge(member, &paid, BREATH);
+        player.story.upkeep.breathed = Some(Instant::now());
+        log_info!(LOG, "{member} draws its second wind before the rest ({hp} of {max} hit points)");
+        return Ok(Some(Step::Acted("drew its second wind".into())));
+    }
+    if long {
+        return Ok(None);
+    }
+    recover(player, &members)
 }
 
 /// Has one of `members` use what it wears to have a thing back that it spent ([`GIVES_BACK`]), out of a fight, where that takes no turn: the step, or None.

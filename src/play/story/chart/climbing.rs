@@ -24,6 +24,8 @@ const DOOR_BEFORE: f64 = 10.0;
 const BEHIND_A_DOOR: Duration = Duration::from_secs(15);
 /// How long after a climb or gap without an item was ordered a walker that has not stirred from where it stood is taken to be on none.
 const CLIMB_BEGINS: Duration = Duration::from_millis(1500);
+/// How near the other end of such a climb its climber is over it, in metres.
+const AT_ITS_END: f64 = 1.0;
 /// How far a walker gets from where it was ordered, to have begun a climb or gap, in metres.
 const NOT_STIRRED: f64 = 0.6;
 /// How long a climb ordered is left to end before its ladder is used again.
@@ -71,6 +73,82 @@ impl Ordered {
             0
         }
     }
+}
+
+/// A jump of the host's under way.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Jumping {
+    /// where it lands
+    pub(super) landing: Pos,
+    /// where it was made from
+    pub(super) from: Pos,
+    /// when it was ordered
+    pub(super) since: Instant,
+    /// the newest event then
+    pub(super) seq: i64,
+    /// where it was last seen elsewhere than before, and when
+    pub(super) moved: (Pos, Instant),
+}
+
+/// How long one on its way to a jump, or in the air, may seem to stand, and how long it may be on its way at the most. (The railing of the Arcane Tower's balcony in the way, the game walked the
+/// host round to its far corner to jump from there: "did not land" was said with it in the air, and nobody was called after it, four times over, 2026-12-29.)
+const ON_ITS_WAY: (Duration, Duration) = (Duration::from_millis(700), Duration::from_secs(12));
+
+impl Jumping {
+    /// Whether it is under way still, a jump being given `time` to land.
+    pub(super) fn under_way(&self, time: Duration) -> bool {
+        self.since.elapsed() < time || self.moved.1 > self.since && self.moved.1.elapsed() < ON_ITS_WAY.0 && self.since.elapsed() < ON_ITS_WAY.1
+    }
+}
+
+/// The ring by which the two buttons of the Arcane Tower's lift are seen that lead to its hidden floor (`Act1_UND_ArcaneTower.txt`: they are there only while its wearer stands on the lift).
+pub(crate) const LIFT_RING: &str = "S_UND_ArcaneTower_SecretRing_a5903973-28eb-4d41-a0b9-478680492145";
+/// Those buttons, on the ground floor and on the top one.
+const RING_BUTTONS: [&str; 2] = ["S_UND_ArcaneTeleport_Button_000_A", "S_UND_ArcaneTeleport_Button_004_B"];
+/// How near one of them the ring is put on, in metres.
+const ON_THE_LIFT: f64 = 3.0;
+
+/// Whether `item` is a button only the wearer of [`LIFT_RING`] sees.
+pub(super) fn shown_by_the_ring(item: &str) -> bool {
+    RING_BUTTONS.iter().any(|button| item.starts_with(button))
+}
+
+/// Whether one of the party has that ring: the buttons are as good as there then.
+pub(super) fn ring_had(player: &mut Player) -> Result<bool, BridgeError> {
+    let Some(holder) = crate::play::story::loot::jars::holder(player, LIFT_RING)? else { return Ok(false) };
+    Ok(crate::play::story::party(player)?.iter().any(|member| same(member, &holder)))
+}
+
+/// Has `who`, come to the lift's `button`, put the ring on for it to show (each in turn, from whoever wore it to ride down before: it is gone as they leave the lift): whether it was put on
+/// just now.
+fn ring_on(player: &mut Player, who: &str, button: &str, name: &str) -> Result<bool, BridgeError> {
+    let there = player.bridge.query("IsOnStage", &[json!(button), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)) == Some(1);
+    if there || player.bridge.distance(who, button)?.is_none_or(|d| d > ON_THE_LIFT) {
+        return Ok(false);
+    }
+    let Some(holder) = crate::play::story::loot::jars::holder(player, LIFT_RING)? else { return Ok(false) };
+    log_info!(LOG, "{name}: {who} puts the lift's ring on, for the button to its hidden floor");
+    player.bridge.call("Unequip", &[json!(holder), json!(LIFT_RING)])?;
+    if !same(&holder, who) {
+        player.bridge.call("ToInventory", &[json!(LIFT_RING), json!(who), json!(1), json!(0), json!(0)])?;
+    }
+    if let Some(worn) = player.bridge.query("GetEquippedItem", &[json!(who), json!("Ring2"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)) {
+        player.bridge.call("Unequip", &[json!(who), json!(worn)])?;
+    }
+    player.bridge.call("Equip", &[json!(who), json!(LIFT_RING), json!(0), json!(0), json!(1)])?;
+    Ok(true)
+}
+
+/// Looks whether the jump of the host `who` under way has landed, where nothing else asks: it waits for the others below, and takes no hop. (The host came down from the Arcane Tower's ledge in a
+/// second and was held to be in the air for ten more, called for the others from the one spot that takes a jumper, and left by the map when none of their jumps onto the spots about it was
+/// made: three times over, 2026-12-29.)
+pub(crate) fn look_for_the_landing(player: &mut Player, who: &str, name: &str) -> Result<(), BridgeError> {
+    if player.travel.chart.jumping.is_some() {
+        if let Some(at) = player.bridge.position(who)? {
+            jumps::in_flight(player, who, at, name);
+        }
+    }
+    Ok(())
 }
 
 /// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
@@ -190,9 +268,27 @@ fn leaps(state: &GameState, who: &str, speed: f64) -> bool {
 
 /// Whether `who` stands where it was last ordered over a climb or gap without an item, and climbs nothing: the order was not taken up.
 fn not_begun(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
-    let Some(from) = player.travel.chart.climbed_from.get(guid(who)).copied() else { return Ok(false) };
+    let Some((from, _)) = player.travel.chart.climbed_from.get(guid(who)).copied() else { return Ok(false) };
     let Some(at) = player.bridge.position(who)? else { return Ok(false) };
     Ok(flat_distance(from, at) < NOT_STIRRED && (from[1] - at[1]).abs() < NOT_STIRRED && !player.bridge.has_status(who, ladder::CLIMBING)?)
+}
+
+/// Whether `who`, standing at `at`, is on its way over a climb or gap without an item it was ordered over a moment ago: walking up to it, or on it, and not at its other end yet. (Led on
+/// meanwhile, a companion was turned round a step before the ledge by the first cells of a way found from there: Astarion went to and fro below the Lolth stash for thirty seconds while the
+/// host waited at its lock, 2026-12-29.)
+pub(super) fn on_its_way_up(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
+    let Some((_, far)) = player.travel.chart.climbed_from.get(guid(who)).copied() else { return Ok(false) };
+    let ordered = player.travel.chart.climbs.iter().rev().find(|(w, key, _)| same(w, who) && *key == over_to(far)).map(|(_, _, since)| since.elapsed());
+    let Some(ago) = ordered.filter(|ago| *ago < CLIMB_TIME) else { return Ok(false) };
+    if flat_distance(at, far) < AT_ITS_END && (at[1] - far[1]).abs() < AT_ITS_END {
+        return Ok(false);
+    }
+    Ok(ago < CLIMB_BEGINS || !not_begun(player, who)?)
+}
+
+/// What a climb without an item to `far` is noted under.
+fn over_to(far: Pos) -> String {
+    format!("{:.0},{:.0}", far[0], far[2])
 }
 
 /// Ends the wait on the climbs without an item `who` was ordered over of late, its walk stalled: the walker is not on its way over
@@ -212,6 +308,9 @@ pub(crate) fn stalled(player: &mut Player, who: &str) {
 /// taken one ladder [`CLIMBS_MOST`] times within [`CLIMBS_WITHIN`] is going back and forth between two things on
 /// two floors: the ladder is not taken again for now (false: no way on, and what was walked to is left).
 pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name: &str) -> Result<bool, BridgeError> {
+    if shown_by_the_ring(ladder) && ring_on(player, who, ladder, name)? {
+        return Ok(true);
+    }
     // (A door the grid has no ground under is opened, or struck where jammed, before it is walked through.)
     if GATES.iter().any(|g| g.1 == ladder) {
         if let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(door, _)| door == ladder).map(|(_, at)| *at) {
@@ -227,7 +326,7 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     if ladder.is_empty() {
         // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
         // repeated every step for a minute, the party stood by it. Ordered once in a while, and only so often.)
-        let key = format!("{:.0},{:.0}", far[0], far[2]);
+        let key = over_to(far);
         let climbs = &mut player.travel.chart.climbs;
         climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
         let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
@@ -256,7 +355,7 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         }
         log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
         if let Some(at) = player.bridge.position(who)? {
-            player.travel.chart.climbed_from.insert(guid(who).to_string(), at);
+            player.travel.chart.climbed_from.insert(guid(who).to_string(), (at, far));
         }
         player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
         return take(player, who, ladder, far);
@@ -393,6 +492,16 @@ impl super::Chart {
     pub(super) fn no_landing(&mut self, spot: Pos) {
         self.no_landings.retain(|(at, when)| when.elapsed() < NO_LANDING.0 && flat_distance(*at, spot) > 0.1);
         self.no_landings.push((spot, Instant::now()));
+    }
+
+    /// Lets go of the jumps of this level given up for those led, and of the landings refused: another way over is looked for, or the same tried once more.
+    pub(crate) fn try_afresh(&mut self) {
+        let level = self.fixtures.level.clone();
+        self.given_up.retain(|(on, _)| *on != level);
+        self.no_landings.clear();
+        self.refusals.clear();
+        self.ordered.clear();
+        self.way = None;
     }
 
     /// The landings about `landing` the game has said no to of late.

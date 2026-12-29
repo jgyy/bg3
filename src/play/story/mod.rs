@@ -57,7 +57,7 @@ const HIDE: &str = "Shout_Hide";
 /// The status of a character who is hidden.
 const SNEAKING: &str = "SNEAKING";
 /// The statuses of a character nobody sees (by a spell, by a potion).
-pub(crate) const INVISIBLE: [&str; 3] = ["INVISIBLE", "INVISIBILITY", "POTION_OF_INVISIBILITY"];
+pub(crate) const INVISIBLE: [&str; 4] = ["INVISIBLE", "INVISIBILITY", "POTION_OF_INVISIBILITY", "CLOAK_OF_SHADOWS"];
 /// The spell that veils its caster and those near it (their hiding is all but sure).
 const VEIL: &str = "Shout_PassWithoutTrace";
 /// The status of one the veil covers, and of the veil's caster.
@@ -670,8 +670,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (Past watchers who only set the walker back, the waiting for them to look away is given up after a while: one trial's key cost twenty minutes.)
     let bold_after = if o.name.contains("Soft-Step") { BOLD_AFTER.1 } else { BOLD_AFTER.0 };
     player.travel.chart.bold = !o.unseen.is_empty() && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > bold_after);
-    // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
-    // the others would only be seen), alone.
+    // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own), alone.
     // (A member at no hit points, not dead, lies there until a rest mends it: upkeep is looked to before the objective's own steps.)
     if !player.state.in_combat() && sides::someone_at_no_hp(player)? {
         if let Some(step) = upkeep::step(player, screen, &host)? {
@@ -731,6 +730,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = travel::gather(player, &host, o)? {
             return Ok(step);
         }
+    }
+    if explore::areas::aside::seen(player) {
+        return order(player, &host, o);
     }
     // (A walk for something else, to the body of the prey just felled, is none towards the goal, whatever it is named after: the host is not sent on from it. Exploring has no one thing to walk
     // to, and its walks are the objective's own all the same: not sent on before it arrived, the party stood half its time.)
@@ -870,8 +872,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = travel::look_afresh(player, o).filter(|_| o.stays || matches!(o.goal, Goal::Attack(_))) {
         return Ok(step);
     }
-    // (A use the game has told is over is not waited out: the ship's sixty things stood the party for three seconds each.)
-    // (Nor is a door on the way, once it stands open: two and a half seconds were stood before each, 2026-12-26.)
+    // (A use the game has told is over is not waited out, nor a door on the way that stands open: the ship's sixty things stood the party for three seconds each.)
     let since = |done: Option<Instant>| done.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered);
     let over = since(player.state.door.1) || since(player.state.used_at) && player.state.used_at.is_some_and(|done| done.elapsed() >= orders::after_use(player));
     if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < orders::reorder(player)) {
@@ -884,10 +885,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (A talk or a wait that holds the party is no side matter: the counsellor's last talk was given up after 17 s, and she burnt.)
                     let minor = !(o.stays && matches!(o.goal, Goal::Talk(_) | Goal::Reach(..) | Goal::Stand(..)))
                         && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
-                    // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. The kid Meli's talk ran ten seconds, and the
-                    // objective was given up in the five after it, before its next step was ordered, 2026-12-18.)
-                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens, and the
-                    // hunt was given up with two of the party still short of theirs, 2026-12-22.)
+                    // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. Meli's talk ran ten seconds, and the objective was given up in the five after it.)
+                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens.)
                     let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2);
                     let busy = talked || player.story.levels.worked_after(seen) || minor && travel::waits_for_others(player);
                     let since = if busy { Instant::now() } else { since };
@@ -895,7 +894,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
                     // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17; nor by the forge, which waits for all.)
-                    let by_design = matches!(o.goal, Goal::Nights | Goal::Forge | Goal::Pocket(..)) || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
+                    let by_design = matches!(o.goal, Goal::Nights | Goal::Forge | Goal::Pocket(..))
+                        || matches!(o.goal, Goal::Socket(of, ..) if of.contains("WolfRuneSocket"))
+                        || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
                     if waited && !by_design && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;
@@ -941,8 +942,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
     }
     let after_gear = began.elapsed();
-    // (In camp everybody stands where they like: nobody is called.)
-    // (Nor does a host that must not be seen stand and wait for one who was: it goes on.)
+    // (In camp everybody stands where they like; nor does a host that must not be seen stand and wait for one who was.)
     upkeep::camp_by_the_map(player, screen, &host)?;
     if let Some(step) = travel::gather(player, &host, o)? {
         return Ok(step);

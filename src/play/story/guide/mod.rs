@@ -94,6 +94,21 @@ pub(crate) fn a_chest(level: &str, key: [i32; 3]) -> bool {
     CHESTS.get_or_init(|| of_kinds(&["chest"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
 }
 
+/// Whether the guide's place of `level` that a spot with this `key` stands for is a way in, somebody or a fight: with the ground about it seen there is nothing to come for but what the story
+/// and the hunts have in hand themselves.
+pub(crate) fn nothing_to_see(level: &str, key: [i32; 3]) -> bool {
+    /// Such places, by level, by the first two numbers of their spots' keys.
+    static NOTHING: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    NOTHING.get_or_init(|| of_kinds(&["entrance", "npc", "fight"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
+}
+
+/// Whether the guide's place of `level` that a spot with this `key` stands for is a secret or a lever: it is looked for close by.
+pub(crate) fn hidden(level: &str, key: [i32; 3]) -> bool {
+    /// The secrets and levers, by level, by the first two numbers of their spots' keys.
+    static HIDDEN: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    HIDDEN.get_or_init(|| of_kinds(&["secret", "lever"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
+}
+
 /// The guides' places of `kinds`, by level, by the first two numbers of their spots' keys.
 fn of_kinds(kinds: &[&str]) -> BTreeMap<String, BTreeSet<(i32, i32)>> {
     let mut by_level: BTreeMap<String, BTreeSet<(i32, i32)>> = BTreeMap::new();

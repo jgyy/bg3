@@ -41,6 +41,8 @@ pub(crate) struct Legs {
     asked: BTreeSet<Cell>,
     /// how many more than one stop are asked of at a time, as quickly as it went the last times
     more: usize,
+    /// where the stops of the round planned last are, in its order
+    pub(in crate::play::story) round: Vec<Pos>,
 }
 
 /// The cell `at` lies in.

@@ -241,6 +241,9 @@ pub(crate) struct Wish {
     /// whether it is to be played for its quests (see `story::walkthrough::questing`)
     #[serde(default)]
     pub(crate) quests: bool,
+    /// whether every part of every land is to be walked over in it
+    #[serde(default)]
+    pub(crate) everywhere: bool,
 }
 
 /// Asks the bot that runs next in `state_dir` for a new playthrough.
@@ -420,7 +423,7 @@ impl Supervisor {
         let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
         player.new_game = opts.new_game;
         let wish = wished(&opts.launcher.state_dir);
-        (player.character, player.cheat.wished, player.questing.wished) = (wish.character, wish.cheat, wish.quests);
+        (player.character, player.cheat.wished, player.questing.wished, player.questing.everywhere.1) = (wish.character, wish.cheat, wish.quests, wish.everywhere);
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());

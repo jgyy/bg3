@@ -1,7 +1,6 @@
 //! Walking the party across a level as a player would: in short walks, together, and clear of chasms.
 //!
-//! Where the game's files give the level's map, the way is found on it ([`super::chart`]: the real ground, doors and
-//! ladders); what follows is the walking that feels its way, for a level without one.
+//! Where the game's files give the level's map, the way is found on it ([`super::chart`]: the real ground, doors and ladders); what follows is the walking that feels its way, for a level without.
 //!
 //! The engine walks a character to a spot up to about 56 m away; an order farther than that (60 m and more, as
 //! measured), or one whose path winds too far round, puts the character there at once, a teleport no player has. So no
@@ -29,18 +28,19 @@ use std::time::{Duration, Instant};
 
 mod bursts;
 mod cut_off;
+pub(in crate::play::story) use cut_off::{muster, mustered_in_vain};
 mod felt;
 mod flood;
 mod group;
 pub(crate) use group::{before_the_gap, clear_the_landing, comes_no_more, holds_for_others, make_room, others_about, to_follow, waits_for_others, Across};
 use group::{comes, left_behind};
-pub(in crate::play::story) use group::{gather, goes_alone, gone_ahead, hurried, linked, look_again, muster, mustered_in_vain};
+pub(in crate::play::story) use group::{gather, goes_alone, gone_ahead, hurried, linked, look_again};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing};
 pub(crate) mod ladder;
 mod leaps;
 mod nearing;
 pub(crate) use leaps::{came_back, leave_behind, led_ones_turned_away, may_be_a_wall, over, scatter, sent_over};
-pub use nearing::{in_vain, walk_up_stalled};
+pub use nearing::{in_vain, on_its_own_way, walk_up_stalled};
 pub(crate) mod ride;
 
 pub use cut_off::{burns_out, by_nearest, by_the_next, look_afresh, still_cut_off, stranded, to_the_ablest};
@@ -256,7 +256,7 @@ pub struct Travel {
     /// the gap the host jumped last, while others of the party have yet to come over it
     pub(crate) across: Option<Across>,
     /// the party coming together before a fight, if one is
-    mustering: Option<group::Muster>,
+    mustering: Option<cut_off::Muster>,
     /// the way planned to the target, if any
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)

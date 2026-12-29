@@ -19,6 +19,7 @@ use crate::logging::Logger;
 use crate::map::classes::{of_trap, Class};
 use crate::map::route::Kept;
 use crate::play::combat::kit::spend;
+use crate::play::dialog::checks::{best_roller, modifier, Check, Skill};
 use crate::play::story::chart;
 use crate::play::story::walkthrough::urge::Lead;
 use crate::play::{Player, Step};
@@ -137,6 +138,8 @@ pub(crate) struct Traps {
     awaited: Option<Instant>,
     /// the walk to beside a trap that throws whoever stands before it
     beside: Option<Beside>,
+    /// the trap the party comes together for before it is walked to, and since when
+    gathering: Option<(String, Instant)>,
     /// when the others were last sent out of such a trap's blast
     sheltered: Option<Instant>,
     /// the GUIDs of those a check of the party's has shown: gone up to from farther off (see [`NOTICED`])
@@ -399,12 +402,26 @@ fn sorted(all: &[String], answers: &[Value]) -> (Lying, Lying) {
 /// they fire in a fight with him alone, which the party does not seek, and a minute and more went by in his hall, at his
 /// coronation, over the first three of them. The scaffold Florrick is to hang from, before the barracks' guards: a trap to the game,
 /// and nothing that goes off under the party.
-const LET_BE: [&str; 7] =
-    ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_CRE_PUZ_Trap_TeleportGlyph_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
+/// The Soft-Step trial's, in a maze of sliding walls: gone up to before the trial was begun, one led the party in between two of them, and it was shut in (2026-12-29).
+/// And the false buttons and trapped books of the Silent Library, which bite whoever uses them and nobody else: five were made safe one by one, forty seconds of it, with nothing in them (2026-12-29).
+const LET_BE: [&str; 10] = [
+    "S_Hatchery_",
+    "S_Gaspit_GithPheomone",
+    "S_CRE_Hatchery",
+    "S_CRE_PUZ_Trap_TeleportGlyph_Hatchery",
+    "S_WYR_PUZ_Gortash",
+    "PUZ_Trap_Gortash",
+    "S_LOW_BasiliskGate_FlorrickExecution",
+    "S_SHA_LightTrial",
+    "S_SHA_SilentLibrary_FalseButton",
+    "S_SHA_SilentLibrary_TrappedBooks",
+];
 
 /// What a tripwire sets off and nothing else does (by the start of their names): no trap to the bot, as the wire is one. The rockets in Arfur Gregorio's cellar:
-/// fourteen were disarmed one after the other with its three wires cut already, five seconds and now and then a kit for each (2026-12-27).
-const FIRED: [&str; 1] = ["S_WYR_MerchantBasementTrap_Explosive"];
+/// fourteen were disarmed one after the other with its three wires cut already, five seconds and now and then a kit for each (2026-12-27). And the turrets and gas pits of the
+/// Thorm mausoleum, which its six plates set off (`DB_SHA_Mausoleum_Turrets`): a minute went over them one by one, the doors opening by three buttons anyway (2026-12-29).
+/// Then the fire pits of the Gauntlet's first hall, dead for good once its rings are stilled (`DB_SHA_Crypt_BlockFireTrap`): the best part of another minute.
+const FIRED: [&str; 4] = ["S_WYR_MerchantBasementTrap_Explosive", "S_SHA_MausoleumTurret", "S_SHA_Mausoleum_GasPit", "S_SHA_Crypt_FireGasPit"];
 
 /// Traps that lie by the dozen in open ground and do next to nothing (by the start of their names): gone round, disarmed only where one bars the way, and
 /// nobody is held back by them. The spikes in the hag's wetlands, two points of damage at a tread: twelve were gone up to one after the other, five to
@@ -424,8 +441,20 @@ const SEEN_TO_FROM: (f64, f64) = (14.0, 20.0);
 const BESIDE_IT: (f64, Duration) = (2.0, Duration::from_millis(1500));
 
 /// Whether the trap is one of [`HURLING`].
-fn hurls(trap: &str) -> bool {
+pub(in crate::play::story) fn hurls(trap: &str) -> bool {
     HURLING.iter().any(|start| trap.starts_with(start))
+}
+
+/// How many kits one of [`HURLING`] is given: there is no way round it, and left armed it throws somebody into the chasm.
+const HURLED_TRIES: u32 = 3;
+
+/// How many rolls `trap` is given before it is left.
+fn tries_of(trap: &str) -> u32 {
+    if hurls(trap) {
+        HURLED_TRIES
+    } else {
+        TRIES
+    }
 }
 
 /// Whether one who stands at `p` is before the trap at `at`, turned `yaw` degrees, and thrown by its blast.
@@ -448,7 +477,7 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
         }
     }
     let traps = &player.story.loot.traps;
-    let armed: Vec<(String, Pos)> = traps.armed.iter().filter(|(name, _)| hurls(name) && !traps.waits(name) && traps.tries.get(name).is_none_or(|lost| *lost < TRIES)).cloned().collect();
+    let armed: Vec<(String, Pos)> = traps.armed.iter().filter(|(name, _)| hurls(name) && !traps.waits(name) && traps.tries.get(name).is_none_or(|lost| *lost < tries_of(name))).cloned().collect();
     if armed.is_empty() {
         return Ok(None);
     }
@@ -457,11 +486,27 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
     let Some((trap, at)) = near.min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))) else { return Ok(None) };
     let yaw = player.story.loot.traps.shapes.get(&trap).map_or(0.0, |(_, yaw)| *yaw);
     let beside = |p: Pos| (BESIDE_IT.0..=STAND_OFF.1).contains(&flat_distance(p, at)) && (p[1] - at[1]).abs() <= IN_PASSING && !blasted(p, at, yaw);
+    // (With all of the party on this side first: the host went to the second Dawnbreaker with the others behind a gap yet, the surest hand among them, threw at +1, and Gale and Astarion were
+    // thrown into the chasm, one after the other, a load of the game and the whole corridor each time, 2026-12-29.)
+    if !beside(here) && !blasted(here, at, yaw) && !travel::strays(player, host, GATHERED.0, true)?.is_empty() {
+        let since = match player.story.loot.traps.gathering.as_ref().filter(|(of, _)| *of == trap) {
+            Some((_, since)) => since.elapsed(),
+            None => {
+                log_info!(LOG, "{trap} throws whoever walks by into the chasm: the party comes together before it is seen to");
+                player.story.loot.traps.gathering = Some((trap.clone(), Instant::now()));
+                Duration::ZERO
+            }
+        };
+        if since < GATHERED.1 {
+            travel::regroup(player, host)?;
+            return Ok(Some(Step::Waited("the party comes together before a trap".into())));
+        }
+    }
     if beside(here) {
         let class = class(player, &trap);
         if class.beyond() {
             log_info!(LOG, "{trap} is left armed: no kit disarms it");
-            player.story.loot.traps.tries.insert(trap, TRIES);
+            player.story.loot.traps.tries.insert(trap, HURLED_TRIES);
             return Ok(None);
         }
         if !super::lock::fetch(player, KIT, host)? {
@@ -469,16 +514,25 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
             player.story.loot.traps.unreached(&trap);
             return Ok(None);
         }
+        let mut by = hand(player, host, &trap)?;
         player.bridge.stand_still(host)?;
         // (Not while the others stand in its blast: the roll takes a few seconds, and the trap fires in them.)
         let waited = player.story.loot.traps.beside.as_ref().filter(|b| b.trap == trap).map_or(Duration::ZERO, |b| b.since.elapsed());
         if shelter(player, host, &trap)? && waited < SHELTERED_IN {
             return Ok(Some(Step::Acted("the others step out of a trap's blast".into())));
         }
-        log_info!(LOG, "{host} sets about disarming {trap} from beside it ({:.1} m)", flat_distance(at, here));
-        player.story.loot.traps.hand = Some((trap.clone(), host.to_string(), Instant::now()));
+        // (The surest hand does it, from beside it as well: the second Dawnbreaker was the host's to disarm, at +1, with Astarion four metres off, and it threw Gale into the chasm, 2026-12-29.)
+        if !same(&by, host) && !player.bridge.position(&by)?.is_some_and(beside) {
+            if let Some(step) = steps_beside(player, &by, host, &trap, &beside)? {
+                return Ok(Some(step));
+            }
+            by = host.to_string();
+            super::lock::fetch(player, KIT, host)?;
+        }
+        log_info!(LOG, "{by} sets about disarming {trap} from beside it ({:.1} m)", flat_distance(at, here));
+        player.story.loot.traps.hand = Some((trap.clone(), by.clone(), Instant::now()));
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
-        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class.id()), json!(0), json!(ROLL)])?;
+        player.bridge.call("RequestActiveRoll", &[json!(by), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class.id()), json!(0), json!(ROLL)])?;
         return Ok(Some(Step::Acted("disarming a trap from beside it".into())));
     }
     let known = player.story.loot.traps.beside.clone().filter(|b| b.trap == trap && b.since.elapsed() < if b.spot.is_some() { WALK_TIME } else { LOOK_EVERY });
@@ -520,6 +574,30 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
     Ok(Some(Step::Acted("walking to beside a trap".into())))
 }
 
+/// Has `by`, called to a trap that throws whoever stands before it, walk to a spot `beside` it, clear of the `host` there: the step meanwhile, or None where they do not come in [`SHELTERED_IN`],
+/// or no walk leads there.
+fn steps_beside(player: &mut Player, by: &str, host: &str, trap: &str, beside: &dyn Fn(Pos) -> bool) -> Result<Option<Step>, BridgeError> {
+    let since = player.story.loot.traps.hand.as_ref().map_or(Duration::ZERO, |(.., since)| since.elapsed());
+    let (Some(at), Some(stands), Some(taken)) = (player.bridge.position(trap)?, player.bridge.position(by)?, player.bridge.position(host)?) else { return Ok(None) };
+    if since >= SHELTERED_IN {
+        log_info!(LOG, "{by} does not come to beside {trap}: the host disarms it");
+        return Ok(None);
+    }
+    if player.story.loot.traps.sheltered.is_some_and(|t| t.elapsed() < BESIDE_IT.1.div_f64(player.speed.max(1.0))) {
+        return Ok(Some(Step::Waited(format!("{by} comes to beside a trap"))));
+    }
+    let spots: Vec<Pos> = chart::ground_about(player, at, STAND_OFF.1 + 1.0, 0.5).into_iter().filter(|spot| beside(*spot) && flat_distance(*spot, taken) >= APART).collect();
+    let ways = chart::walks_to(player, by, stands, &spots)?.unwrap_or_default();
+    let nearest = spots.iter().zip(ways).filter_map(|(spot, way)| way.filter(|way| *way <= SEEN_TO_FROM.1).map(|way| (way, *spot))).min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((way, spot)) = nearest else { return Ok(None) };
+    log_info!(LOG, "{by} walks {way:.0} m to beside {trap}, at [{:.1}, {:.1}, {:.1}], to disarm it", spot[0], spot[1], spot[2]);
+    player.story.loot.traps.sheltered = Some(Instant::now());
+    travel::walk_to(player, by, spot, "bg3bot_disarm")?;
+    Ok(Some(Step::Acted(format!("{by} walks to beside a trap to disarm it"))))
+}
+
+/// How near the host the others are to be before such a trap is gone to, in metres, and how long that is waited for.
+const GATHERED: (f64, Duration) = (7.0, Duration::from_secs(25));
 /// How long the host, beside a trap that throws whoever stands before it, waits at the most for the others to be out of its blast.
 const SHELTERED_IN: Duration = Duration::from_secs(15);
 /// How far about such a trap those who come along are looked after, and how far from it the spots are they are sent to, in metres.
@@ -569,7 +647,7 @@ fn gone_round(trap: &str) -> bool {
 }
 
 /// Whether the trap is one of [`LET_BE`].
-fn let_be(trap: &str) -> bool {
+pub(super) fn let_be(trap: &str) -> bool {
     LET_BE.iter().any(|start| trap.starts_with(start))
 }
 
@@ -609,7 +687,7 @@ fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 spend(player, &who, KIT)?;
             }
             log_info!(LOG, "{who} failed to disarm {trap}, and the kit broke on it: it is kept off");
-            if lost >= TRIES {
+            if lost >= tries_of(&trap) {
                 player.story.loot.traps.left.insert(trap.clone());
                 (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
             }
@@ -641,7 +719,7 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
                 && !let_be(name)
                 && flat_distance(*at, here) <= STAND_OFF.1
                 && (at[1] - here[1]).abs() <= SAME_FLOOR
-                && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES)
+                && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < tries_of(name))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -691,6 +769,11 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
             return Ok(Some(step));
         }
         let by = player.story.loot.traps.hand.as_ref().map_or(host, |(_, by, _)| by.as_str()).to_string();
+        let adds = modifier(player, &by, SLEIGHT)?.unwrap_or(0);
+        if hopeless(class.dc, adds) {
+            leave(player, &format!("a throw of {} is asked of the surest hand about, {by}'s", class.dc - adds));
+            return Ok(None);
+        }
         log_info!(LOG, "{by} sets about disarming {trap} (difficulty {}, {d:.1} m from the host)", class.dc);
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
         // (In the dice's window on the screen, as a player sees it done.)
@@ -731,6 +814,17 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     Ok(Some(Step::Acted("walking up to a trap".into())))
 }
 
+/// What a trap is disarmed with.
+const SLEIGHT: Check = Check::Skill(Skill::SleightOfHand);
+/// The highest throw of the die a disarming is tried for: one throw in four does it.
+const LAST_HOPE: i64 = 16;
+
+/// Whether a trap of the difficulty `dc` is left as it is by one who adds `adds`: the throw is as good as lost, and the kit with it. (Shadowheart, at +1, tried two gas pits of the hag's lair
+/// at 30, ten seconds and a kit for each, 2026-12-29.)
+fn hopeless(dc: i64, adds: i64) -> bool {
+    dc - adds > LAST_HOPE
+}
+
 /// Whether the party holds a trap disarm toolkit: whoever disarms `trap` holds it (handed it), or, while that is not known yet,
 /// anybody does (else the `host` is handed one where the party has it).
 fn kit_at_hand(player: &mut Player, host: &str, trap: &str) -> Result<bool, BridgeError> {
@@ -758,8 +852,7 @@ fn hand(player: &mut Player, host: &str, trap: &str) -> Result<String, BridgeErr
             about.push(member);
         }
     }
-    let skill = crate::play::dialog::checks::Check::Skill(crate::play::dialog::checks::Skill::SleightOfHand);
-    let (mut by, adds) = crate::play::dialog::checks::best_roller(player, &about, skill, host, SURER)?;
+    let (mut by, adds) = best_roller(player, &about, SLEIGHT, host, SURER)?;
     if !super::lock::fetch(player, KIT, &by)? {
         by = host.to_string();
     }
@@ -800,6 +893,12 @@ mod tests {
     /// An answer of the game's with `value` as its second argument.
     fn is(value: i64) -> Value {
         json!({ "ok": true, "args": ["x", value] })
+    }
+
+    #[test]
+    fn a_throw_as_good_as_lost_is_not_made() {
+        assert!(hopeless(30, 1), "Shadowheart at the hag's gas pits");
+        assert!(!hopeless(30, 14) && !hopeless(10, 1), "Astarion there, and anybody at a mine");
     }
 
     #[test]

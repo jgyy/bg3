@@ -38,6 +38,8 @@ const REACH: (f64, f64) = (60.0, 12.0);
 const THROUGH: f64 = 90.0;
 /// How near where a passage sets one down the party has been to have been behind it.
 const BEEN: f64 = 9.0;
+/// How near a piece of equipment the map's way to it must end for the party to be led there, in metres.
+const LED_TO: f64 = 7.5;
 /// How long the walk to one may take before it is left.
 const WALK: Duration = Duration::from_secs(60);
 /// How many times that the walk to one of the best pieces of equipment may take.
@@ -215,6 +217,20 @@ impl Finds {
         self.seen_to.insert(guid(what).to_string(), now());
     }
 
+    /// Takes down that the container `what` did not open to the party: the second time for good. (Two travelling chests of Moonrise's trader were walked to again after every start of the bot,
+    /// 2026-12-29.)
+    pub(super) fn keeps_shut(&mut self, what: &str) {
+        log_info!(LOG, "leaving {what}: it does not open");
+        if self.seen_to.insert(format!("shut once {}", guid(what)), now()).is_some() {
+            self.seen_to.insert(format!("shut {}", guid(what)), now());
+        }
+    }
+
+    /// Whether the container `what` is known to stay shut.
+    pub(super) fn stays_shut(&self, what: &str) -> bool {
+        self.seen_to.contains_key(&format!("shut {}", guid(what)))
+    }
+
     /// Leaves `what` for a while from `now`; false once it was left often enough, and is done with.
     fn put_off(&mut self, what: &str, now: Instant) -> bool {
         let Some(find) = self.open.iter_mut().find(|f| f.what == what) else { return false };
@@ -272,7 +288,7 @@ fn kind(name: &str, look: &Look) -> Kind {
 /// What the game says of each of `things`.
 fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
     /// The questions asked of each, its place last.
-    const ASKED: [&str; 13] = [
+    const ASKED: [&str; 14] = [
         "IsOnStage",
         "GetInventoryOwner",
         "GetDirectInventoryOwner",
@@ -286,6 +302,7 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
         "GetTeleportTarget",
         "GetOwner",
         "IsOpened",
+        "IsDestroyed",
     ];
     let mut asks = Vec::new();
     for thing in things {
@@ -300,7 +317,8 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
     Ok((0..things.len())
         .map(|i| Look {
             at: (1..4).map(|k| arg(i, ASKED.len(), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|p| [p[0], p[1], p[2]]),
-            staged: yes(i, 0),
+            // (What is broken down already is done with: the monastery's barricade, struck to pieces on the way up, was stood at for six seconds, and its cracked wall walked back to, 2026-12-29.)
+            staged: yes(i, 0) && !yes(i, 13),
             packed: named(i, 1) || named(i, 2),
             container: yes(i, 3),
             full: arg(i, 4, 1).and_then(Value::as_i64) == Some(0) || about::sealed(player, &things[i]),
@@ -352,6 +370,10 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
     let mut near = Vec::new();
     for (what, look) in due.into_iter().zip(looks) {
         let kind = kind(&what, &look);
+        if super::traps::let_be(&what) {
+            player.story.loot.finds.done(&what);
+            continue;
+        }
         if kind == Kind::Trap {
             // (Five gas vents of a temple's cellar, one after another, were half a minute there and back for nothing, 2026-12-28.)
             if !player.story.lead.grown_up() {
@@ -408,6 +430,13 @@ fn not_through(player: &mut Player, host: &str, level: &str, (what, from): (&str
     Ok(None)
 }
 
+/// Whether the map still leads `host` to a piece of equipment at `at`. (The way to the goblins' hoard goes three hundred metres away from it to the temple's door: it got "no nearer" for as long,
+/// and was left halfway there, 2026-12-29.)
+fn led_to(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError> {
+    let Some(here) = player.bridge.position(host)? else { return Ok(false) };
+    Ok(chart::walk_there(player, host, here, at)?.is_some_and(|(short, _)| short <= LED_TO))
+}
+
 /// Walks to the find and does with it what its kind asks: the step, or None where it is left.
 fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, at): (f64, &str, &Look, Kind, Pos)) -> Result<Option<Step>, BridgeError> {
     let since = player.story.loot.finds.open.iter().find(|f| f.what == what).and_then(|f| f.since);
@@ -424,7 +453,8 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         }
         return Ok(Some(Step::Acted(format!("{NAME}: turning to it"))));
     };
-    if since.elapsed() > WALK * if prize { FARTHER } else { 1 } || (if prize { travel::walk_up_stalled(player, host, what) } else { travel::in_vain(player, host, what) }) {
+    if since.elapsed() > WALK * if prize { FARTHER } else { 1 } || (if prize { travel::walk_up_stalled(player, host, what) && !led_to(player, host, at)? } else { travel::in_vain(player, host, what) })
+    {
         log_info!(LOG, "{what}: the party does not get to it: left");
         player.story.loot.finds.put_off(what, Instant::now());
         return Ok(None);
@@ -453,11 +483,25 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         return Ok(Some(Step::Acted(format!("{NAME}: going through it"))));
     }
     // (Made safe by those who see to traps, from a few steps off; it is a container like any other then.)
+    // (A trap nobody of the party has spotted is none anybody undoes: to them it is a chest like another, and opened like one while all are hale, as a player would who sees nothing amiss. The
+    // masons' treasure, a best helmet in it, was walked up to three times over and left each time "made safe first", 210 m for nothing, 2026-12-29.)
+    let unspotted = kind == Kind::Trapped && player.story.loot.traps.bites(what) && !player.story.loot.traps.armed_list().iter().any(|(name, _)| crate::bridge::osi::same(name, what));
+    if unspotted && !travel::harm::hale(player)? {
+        player.story.loot.finds.put_off(what, Instant::now());
+        return Ok(None);
+    }
+    let kind = if unspotted { Kind::Holds } else { kind };
     if kind == Kind::Trapped {
         // (Its trap was not to be undone: gone back to every ten seconds all the same, from wherever the party had come to, the beach was walked up and down for a minute and a half. "Help to
         // remove the walking back and forth", the user, 2026-12-27.)
         if player.story.loot.traps.is_let_be(what) {
             log_info!(LOG, "{what}: the trap on it stays: let be");
+            player.story.loot.finds.done(what);
+            return Ok(None);
+        }
+        // (Nor is one the story springs by itself, which no kit undoes: the masons' bait chest was gone back to twice, 22 m each time, for a trap nobody set about, 2026-12-29.)
+        if !player.story.loot.traps.bites(what) {
+            log_info!(LOG, "{what}: its trap is none that can be undone: let be");
             player.story.loot.finds.done(what);
             return Ok(None);
         }
@@ -475,7 +519,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         }
         return Ok(None);
     }
-    if !travel::walk_up(player, host, what, BY_IT.0, BY_IT.1, NAME)? {
+    if !travel::walk_up(player, host, what, BY_IT.0, BY_IT.1.max(super::about::opened_from(what)), NAME)? {
         return Ok(Some(Step::Acted(format!("{NAME}: walking up to it"))));
     }
     if look.owned && lock::looked_at(player, what, host)? {
@@ -518,6 +562,17 @@ mod tests {
     /// What stands in the open and can be used.
     fn standing() -> Look {
         Look { at: Some([0.0; 3]), staged: true, usable: true, ..Look::default() }
+    }
+
+    #[test]
+    fn a_container_that_stays_shut_is_let_be_the_second_time() {
+        let (mut finds, chest) = (Finds::default(), "S_MOO_ZhentTravelChest_001_b3995121-1ccd-4d3d-83aa-ca2a30a2301c");
+        finds.keeps_shut(chest);
+        assert!(!finds.stays_shut(chest), "it may have been the moment");
+        finds.keeps_shut(chest);
+        assert!(finds.stays_shut(chest));
+        finds.loaded();
+        assert!(finds.stays_shut(chest), "nor after a save is loaded");
     }
 
     #[test]

@@ -93,6 +93,37 @@ pub(super) struct Loose {
     going: Option<(String, Instant)>,
     /// the nearest the walk got to it, and when it got that near
     best: Option<(f64, Instant)>,
+    /// the one the host was told to pick up, when, and whether that was its second telling: nothing else is ordered till it has it
+    taking: Option<(String, Instant, bool)>,
+}
+
+/// How long one told to pick a thing up is given to have it, in the bot's time.
+const TAKES: Duration = Duration::from_millis(2500);
+
+/// Notes that the host was told to pick up `thing` now: see [`taking`].
+fn told_to_take(player: &mut Player, thing: &str) {
+    player.story.loot.loose.taking = Some((thing.to_string(), Instant::now(), false));
+}
+
+/// Whether the host is picking something up still: the order after it, given a fifth of a second later, took it back. (Seven of ninety things so ordered lay where they had been, the
+/// Ever-Seeing Eye of the hag's lair among them, and the poem that opens the Arcane Tower's hidden floor, 2026-12-29.) One not had in time is ordered once more.
+pub(in crate::play::story) fn taking(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some((thing, since, again)) = player.story.loot.loose.taking.take() else { return Ok(false) };
+    if player.state.in_combat() || player.state.in_dialog() || super::jars::holder(player, &thing)?.is_some() || !player.bridge.is("IsOnStage", &thing)? {
+        return Ok(false);
+    }
+    if since.elapsed() < TAKES {
+        player.story.loot.loose.taking = Some((thing, since, again));
+        return Ok(true);
+    }
+    if again || player.bridge.distance(host, &thing)?.is_none_or(|d| d > 2.0 * REACH) {
+        log_info!(LOG, "{thing} was not to be picked up: it lies where it lay");
+        return Ok(false);
+    }
+    log_info!(LOG, "{host} has not got {thing} yet: told to pick it up once more");
+    player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
+    player.story.loot.loose.taking = Some((thing, Instant::now(), true));
+    Ok(true)
 }
 
 impl Loose {
@@ -281,6 +312,11 @@ pub(super) enum Reach {
     Afield,
 }
 
+/// Leaves `thing` where it lies from now on, whatever it is worth: the party laid it there itself.
+pub(in crate::play::story) fn leave_lying(player: &mut Player, thing: &str) {
+    player.story.loot.loose.done.push(thing.to_string());
+}
+
 /// Picks up the nearest thing worth it within `reach` of the host: at hand or by the way being walked, unless the party
 /// is free to go anywhere for it (`anywhere`: a hunt); the step, or None when there is none.
 pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f64, anywhere: bool) -> Result<Option<Step>, BridgeError> {
@@ -346,6 +382,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         player.travel.got_something();
         player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
         player.story.gear.check = true;
+        told_to_take(player, &thing);
         done(player, thing);
         return Ok(Some(Step::Acted("picked something up".into())));
     }

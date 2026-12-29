@@ -294,6 +294,9 @@ fn interrupted(player: &mut Player) {
     player.story.tadpoles.found = Instant::now().checked_sub(GATHERED);
 }
 
+/// How long after something was used for the step pursued the screen is not opened.
+const USED: Duration = Duration::from_secs(15);
+
 /// The step of the tadpoles' spending, if one is under way or due; None otherwise.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let up = screen.widget(WIDGET).cloned();
@@ -318,7 +321,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // lost: pressed as the fade lifted, the screen did not open three times in an evening, each waited on for six
             // seconds, and the tadpoles were left half an hour more.)
             let deaf = super::faded(screen) || player.story.waypoints.busy() || player.saved_at.is_some_and(|t| t.elapsed() < crate::play::story::waypoint::AFTER_SAVE);
-            if !free || deaf || !due(player, screen) {
+            // (Nor in the moment something was used for the story, which may have the game ask whether the party is ready: opened over that question it had the game take "no" for the answer,
+            // and the way out of the astral plane was used over and over for a minute, 2026-12-29.)
+            let used = player.story.current().is_some_and(|o| player.story.just_used(o.name, USED));
+            if !free || deaf || used || !due(player, screen) {
                 return Ok(None);
             }
             let host = player.story.host.clone().unwrap_or_default();

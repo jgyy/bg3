@@ -3,6 +3,14 @@
 
 use super::grove::{HAS_IRON, HEART_MENDED};
 use super::*;
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::Player;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.story");
 
 /// Set once the story has brought the cub, sent out of its cave, to the goblins' camp in the chicken's place (Act1_GOB_ChickenChase.txt:
 /// 84-130): the goblins who would claim it were not all dead then, and it waits there to be asked along.
@@ -25,6 +33,27 @@ const RUNEPOWDER_VIAL: &str = "S_UND_Runepowder_Vial_9e5ca2ed-e305-44b7-a65f-35d
 /// secret door it opens in that wall: the corridor behind it, with two more iron doors, is the way to her (primagames.com, "How to find Philomeen's hiding spot";
 /// Act1_UND_KethericCity_Environment.txt:81-89, its other button on the inner side).
 const REFECTORY: (&str, &str) = ("S_UND_KethericCity_NightFall_Button_001_b3fcc599-93c9-44e7-8eb3-1bdf49c0aa77", "S_UND_KethericCity_NightFall_SecretDoor_7a557400-ca26-4421-ab48-8a99c59ae81f");
+/// The step that opens the way to her room, and the one that hears her out.
+const TO_HER_ROOM: &str = "press the hidden button in Grymforge's old refectory";
+/// See [`TO_HER_ROOM`].
+const ASKS_PHILOMEEN: &str = "talk the runaway gnome Philomeen out of her runepowder";
+/// How near her the party has been when no walk leads up to her for the talk to be waited for no longer, in metres.
+const BY_HER: f64 = 250.0;
+
+/// Gives up the word with Philomeen, which the rubble over Nere waits for, where it is waited for in vain, `here`: her secret door stands open, and still no walk leads up to her from near by, as
+/// the steps `cut` off tell. Whether it was given up now. (With two satchels of smokepowder in its packs the party left Grymforge for the goblins' camp, Nere behind his rubble and Grym in his forge, for the gnome it could not get to, 2026-12-29.)
+pub(super) fn waits_in_vain(player: &mut Player, here: Option<Pos>, cut: &[&str]) -> Result<bool, BridgeError> {
+    if !cut.contains(&ASKS_PHILOMEEN) || player.story.given_up.contains_key(ASKS_PHILOMEEN) || !player.bridge.is("IsOpened", REFECTORY.1)? {
+        return Ok(false);
+    }
+    if here.zip(player.bridge.position(PHILOMEEN)?).is_none_or(|(here, at)| flat_distance(here, at) > BY_HER) {
+        return Ok(false);
+    }
+    log_info!(LOG, "{ASKS_PHILOMEEN}: her door stands open and no walk leads up to her: what waits for her word goes on without it");
+    player.story.give_up(ASKS_PHILOMEEN);
+    Ok(true)
+}
+
 /// Her errand is over: the vial had, she herself saved, or nothing left for it to break.
 const POWDER_OVER: Done = Done::Either(&Done::Held(RUNEPOWDER_VIAL), &Done::Either(&Done::Flag(PHILOMEEN_SAVED), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED)));
 /// The button that slides open the wall of the hidden smokepowder stash in Grymforge's lower docks (bg3.wiki, Find the Explosives: a Perception
@@ -348,7 +377,7 @@ pub(crate) const B2: &[Objective] = &[
     },
     // (The way to her goes by the secret door. With none known the party was ordered across the shelves beside it, which no walk leads over, and the engine set it down
     // behind them: the user, 2026-12-22, "characters teleporting through bookshelf fix it".)
-    Objective { optional: true, ..plain("press the hidden button in Grymforge's old refectory", "WLD_Main_A", Goal::Use(REFECTORY.0), Done::Either(&Done::Opened(REFECTORY.1), &POWDER_OVER)) },
+    Objective { optional: true, ..plain(TO_HER_ROOM, "WLD_Main_A", Goal::Use(REFECTORY.0), Done::Either(&Done::Opened(REFECTORY.1), &POWDER_OVER)) },
     // Philomeen and her runepowder (bg3.wiki, Find the Explosives; dialog UND_PanicRoom_HiddenGnome): the way the game gives to break the cave-in
     // over Nere, which no spell of this party's harms (thunder was cast at it and given up, 2026-12-18). She is talked down and spares a vial.
     // (Laying the vial at the cave-in and setting it off is not done yet: the party has no throw, and a blow struck beside it is the striker's
@@ -359,7 +388,7 @@ pub(crate) const B2: &[Objective] = &[
         prefer: PHILOMEEN_HEARD.0,
         avoid: PHILOMEEN_HEARD.1,
         undo: &[PHILOMEEN_BLOWN],
-        ..plain("talk the runaway gnome Philomeen out of her runepowder", "WLD_Main_A", Goal::Talk(PHILOMEEN), POWDER_OVER)
+        ..plain(ASKS_PHILOMEEN, "WLD_Main_A", Goal::Talk(PHILOMEEN), POWDER_OVER)
     },
     // Find the Explosives, the way that needs nobody's leave (bg3.wiki; the explorer found the stash and its wall stands open): the satchels lie free
     // behind it, two of them, and the party's `strikes::blast` lays one at the rubble.
@@ -485,6 +514,21 @@ pub(crate) const C2: &[Objective] = &[
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
 ];
+
+/// Set as Lae'zel runs off to the patrol of her people on the road to the mountain pass (`Act1_PLA_GithChokepoint.txt`): whatever she is told, she leaves the party for it...
+pub(crate) const RAN_AHEAD: &str = "PLA_GithChokepoint_Event_LaezelRunsToKnight_5f5d15e8-ecbb-4b3f-8ac8-da29ef763d92";
+/// ... and set as the party walks into the patrol's sight, the story putting her in its free place again before a word is said.
+pub(crate) const PATROL_MET: &str = "PLA_GithChokepoint_Event_ConfrontationStarts_81a6ce09-a457-4eb8-aacc-676778a6d9e7";
+
+/// Lae'zel gone after to the patrol, before all else and with nobody fetched in her stead: her place filled from the camp, she would have none to come back to. (With three left the party went to
+/// camp for Karlach, she was taken for lost, and a save was loaded, 2026-12-29.)
+pub(crate) const PATROL: &[Objective] = &[Objective {
+    optional: true,
+    held: true,
+    stays: true,
+    needs: Some(&Done::Both(&Done::Flag(RAN_AHEAD), &Done::Unset(PATROL_MET))),
+    ..plain("follow Lae'zel to the patrol of her people", "WLD_Main_A", Goal::Reach("S_GLO_GithKnight_2adce2df-0799-49dc-b867-ba7ca21e9aea", 4.0), Done::Flag(PATROL_MET))
+}];
 
 #[cfg(test)]
 mod tests {

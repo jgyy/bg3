@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{passing_by, pick, story, verdicts_mut, waypoint, Picked, Stage, Want, Ware, LOG};
+use super::{passing_by, pick, sale, story, tour, verdicts, verdicts_mut, waypoint, Picked, Stage, Want, Ware, LOG};
 use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -42,6 +42,12 @@ pub(super) fn reserve(level: i64) -> i64 {
 }
 /// The most one piece of a fight's kit may be worth to be bought.
 const KIT_DEAREST: i64 = 900;
+/// How many things for a fight the packs hold for no dear one to be bought beside them, by a party that means to be rich (`Lead::everywhere`), and what part of its purse one may cost then.
+/// (Four scrolls of four hundred gold apiece and as much again in lesser ones went in with the eighty the party carried, every fight of the day won with nobody down: 2,200 gold of 3,400,
+/// 2026-12-29; "be as rich as possible", the user.)
+const PLENTY: i64 = 40;
+/// See [`PLENTY`].
+const DEAR_PART: i64 = 40;
 /// How long what the party holds of a fight's kit is taken to be as counted.
 const HELD_AGE: Duration = Duration::from_secs(120);
 /// How long after one journey for a fight's needs the party makes another (a trader passed by is bought from at any time).
@@ -69,6 +75,8 @@ const ARMS_DEAREST: i64 = 400;
 pub(super) struct Held {
     /// how many of each, in the order of the shopping list
     each: Vec<i64>,
+    /// the most one of them may be worth to be bought ([`KIT_DEAREST`] where nothing else is told)
+    dearest: Option<i64>,
     /// when they were counted
     at: Option<Instant>,
     /// when a journey for a fight's needs was last begun
@@ -87,9 +95,27 @@ impl Held {
 
     /// The place among the wares of the one to buy for a fight (the first of the list the party lacks), and its worth.
     pub(super) fn choose(&self, wares: &[Ware]) -> Option<(usize, i64)> {
-        let fit = wares.iter().enumerate().filter(|(_, w)| w.worth > 0 && w.worth <= KIT_DEAREST).filter_map(|(i, w)| w.kit.filter(|k| self.lacking(*k)).map(|k| (k, w.worth, i)));
+        let fit = wares
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.worth > 0 && w.worth <= if raises(w) { KIT_DEAREST } else { self.dearest.unwrap_or(KIT_DEAREST) })
+            .filter_map(|(i, w)| w.kit.filter(|k| self.lacking(*k)).map(|k| (k, w.worth, i)));
         fit.min().map(|(_, worth, i)| (i, worth))
     }
+}
+
+/// The most one thing for a fight may be worth, with `have` of them in the packs and such a purse, for a party that `saves` its gold or not.
+fn dearest(saves: bool, have: i64, purse: i64) -> i64 {
+    if saves && have >= PLENTY {
+        purse / DEAR_PART
+    } else {
+        KIT_DEAREST
+    }
+}
+
+/// Notes what one thing for a fight may cost now: see [`dearest`].
+pub(super) fn set_dearest(player: &mut Player, have: i64, purse: i64) {
+    player.trade.held.dearest = Some(dearest(player.story.lead.everywhere, have, purse));
 }
 
 /// The place of `template` among the tools ([`TOOLS`]).
@@ -270,8 +296,32 @@ pub(super) fn more(player: &mut Player, have: i64, purse: i64) -> Result<bool, B
     Ok(match player.trade.want {
         Want::Potions => have < potions_wanted(story::party(player)?.len(), purse) && purse >= POTION_PURSE,
         Want::Tools => purse >= TOOL_PURSE,
+        Want::Kit => {
+            set_dearest(player, have, purse);
+            purse > reserve(player.bridge.level(&player.story.host.clone().unwrap_or_default())?.unwrap_or(1))
+        }
         _ => purse > reserve(player.bridge.level(&player.story.host.clone().unwrap_or_default())?.unwrap_or(1)),
     })
+}
+
+/// What `trader`, its window open and the errand there done, is asked for next with such a `purse`: healing potions, then a fight's kit, where the party wants them and the trader is not known
+/// to hold none. Whether there is anything; it is what the trade is for then. (Each want had its own visit: the same window was opened three times running, 2026-12-29.)
+pub(super) fn next(player: &mut Player, trader: &str, purse: i64) -> Result<bool, BridgeError> {
+    let sought = |player: &Player, want: Want| verdicts(&player.trade, want).get(trader).is_none_or(|(_, holds)| *holds);
+    if tour::touring(player) || purse < POTION_PURSE {
+        return Ok(false);
+    }
+    if sought(player, Want::Potions) && potions(player)? < potions_wanted(story::party(player)?.len(), purse) {
+        player.trade.want = Want::Potions;
+        return Ok(true);
+    }
+    if !sought(player, Want::Kit) || purse <= reserve(player.bridge.level(&player.story.host.clone().unwrap_or_default())?.unwrap_or(1)) {
+        return Ok(false);
+    }
+    let have = count(player, false)?;
+    set_dearest(player, have, purse);
+    player.trade.want = Want::Kit;
+    Ok(true)
 }
 
 /// The place among the wares of the healing potion to buy (the best one not too dear), and its worth.
@@ -312,6 +362,7 @@ pub(super) fn errand(player: &mut Player, host: &str, region: &str, purse: i64, 
         return Ok(None);
     }
     let have = count(player, false)?;
+    set_dearest(player, have, purse);
     let step = go(player, host, region, free, Want::Kit, purse >= RICH && !player.story.lead.quests)?;
     if step.is_some() {
         log_info!(LOG, "the party carries {have} things for a hard fight and has {purse} gold");
@@ -347,6 +398,7 @@ fn go(player: &mut Player, host: &str, region: &str, free: bool, want: Want, pre
         player.trade.held.trip = Some(Instant::now());
     }
     log_info!(LOG, "to {trader} for {}", want.name());
+    sale::along(player, host, &trader)?;
     player.trade.with = Some(trader.clone());
     player.trade.place = place;
     player.trade.stage = Stage::Going(Instant::now());
@@ -378,6 +430,13 @@ mod tests {
         held.each[0] = 99;
         assert_eq!(held.choose(&[ware(5, 40), ware(0, 300)]), Some((0, 40)), "enough of the first");
         assert_eq!(held.choose(&[ware(5, KIT_DEAREST + 1)]), None, "too dear");
+    }
+
+    #[test]
+    fn a_party_that_saves_its_gold_buys_no_dear_scroll_beside_plenty() {
+        assert_eq!(dearest(true, 80, 3_400), 85, "a scroll of four hundred stays with the trader");
+        assert_eq!(dearest(true, 12, 3_400), KIT_DEAREST, "short of things for a fight, it buys them");
+        assert_eq!(dearest(false, 80, 3_400), KIT_DEAREST);
     }
 
     #[test]
