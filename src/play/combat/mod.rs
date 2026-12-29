@@ -184,6 +184,8 @@ pub struct Turn {
     held: Option<Instant>,
     /// since when a spell is held back for the others' walks (see `acting`)
     waits: Option<Instant>,
+    /// what the turn of one slowed began with: its action or its bonus action, not both (see `classes::either`)
+    slowed: Option<(u32, u32)>,
     /// whether a spot with an enemy in sight, and one out of their sight, was looked for this turn (see `closing::sight`)
     sought: bool,
     /// where the enemies stood that were to be seen from there, till that is looked at
@@ -294,6 +296,8 @@ pub struct Combat {
     laid: classes::Laid,
     /// who (by GUID) has cast in this fight what it keeps its mind on
     concentrating: BTreeSet<String>,
+    /// whether a turn was taken up since the bot began: the first may have been played half before that
+    met_a_turn: bool,
     /// whether each character met in this fight is the party's to play, and when that was asked
     ours: BTreeMap<String, (bool, Instant)>,
     /// when the party members out of the fight were last looked for
@@ -449,13 +453,22 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
     Ok(budget::payable(player, who, spell, &cost, keep)?.filter(|paid| tactics::worth(spell, paid.slot)))
 }
 
+/// How far a bless reaches, in metres.
+const BLESSES: f64 = 9.0;
+
+/// Whether the party's fighter is one `who` may bless beside another: in the party, within the spell's reach and in sight.
+fn blessed_too(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let other = story::walkthrough::LAEZEL;
+    Ok(player.bridge.in_party(other)? && player.bridge.distance(who, other)?.is_some_and(|d| d <= BLESSES) && player.bridge.sees(who, other)?)
+}
+
 /// Orders `who` to cast `spell` on `target`, and writes down what it costs: the turn's action or bonus action, what
 /// a rest brings back.
 fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, target: &str) -> Result<(), BridgeError> {
     let paid = book(player, who, t, spell, cost)?;
     // (A spell with a choice in it, or cast from a higher slot, goes by another name: the game's events name it so too.)
     let order = player.combat.costs.ordered(spell, cost.slot);
-    if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && player.bridge.in_party(story::walkthrough::LAEZEL)? {
+    if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && blessed_too(player, who)? {
         // (A bless takes more than one: the party's fighter with whoever it was meant for.)
         player.bridge.call("UseSpell", &[json!(who), json!(order), json!(target), json!(story::walkthrough::LAEZEL), json!(0)])?;
     } else if t.walk_up {
@@ -513,6 +526,7 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
         Some(t) => t,
         None => classes::begun(player, who)?,
     };
+    player.combat.met_a_turn = true;
     let step = play(player, who, &mut t);
     player.combat.turn.insert(who.to_string(), t);
     step
@@ -540,11 +554,12 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         // theirs, for the game waits for its End Turn like anybody's. (Or an enemy plays it.)
         return Ok(None);
     }
+    classes::either(t);
     moves::slayer::learn(player, who, t)?;
     // (Silenced: one steps out of the sphere first, as far as its walk goes; whoever stays fights with what takes no words.)
     t.silenced = player.bridge.silenced(who)?;
     if t.silenced {
-        let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
+        let movement = arts::metres(player, who, t)?;
         if closing::out_of_silence(player, who, t, movement)? {
             return Ok(Some(Step::Acted("stepped out of a silence".into())));
         }

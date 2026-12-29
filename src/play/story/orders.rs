@@ -5,7 +5,7 @@ use super::strikes::blows::strike;
 use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::walkthrough::urge;
 use super::*;
-use crate::bridge::osi::{guid, Pos};
+use crate::bridge::osi::guid;
 
 /// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
 const NO_WAY_GIVE_UP: u32 = 12;
@@ -17,36 +17,6 @@ const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-4
 const SOFT_STEP_REACH: f64 = 10.0;
 /// The level's teleporter to the Mountain Pass (the plains' road to it): what a way the map does not show falls back on.
 const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a";
-
-/// What the way to the objective is weighed by: what it is after, or the hunt's prey; for a platform ride, the call
-/// stone nearest `who` (the lever lies on the platform, which may stand at the other end of its shaft: the Gauntlet's
-/// disc, and every step below it, was given up so).
-fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
-    if let Goal::Ride(_, calls) = o.goal {
-        if let Some(call) = travel::call_stone(player, who, calls)? {
-            return Ok(Some(call));
-        }
-    }
-    Ok(target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string)))
-}
-
-/// How far what an objective walks to goes from where it stood for the way to it to be weighed anew, in metres.
-const GONE_ELSEWHERE: f64 = 150.0;
-
-/// What the objective walks to, where the way to it is to be weighed now (a walk, a journey first, or no way): once as the
-/// objective is taken up, and again when it has gone elsewhere since. (Halsin stood by the shore as his talk was taken up and
-/// went to camp with Thaniel a moment later: the party stood five minutes asking for a walk to a camp no walk leads to,
-/// 2026-12-15.)
-pub(super) fn bound_anew(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
-    let Some(bound) = bound_of(player, who, o)? else { return Ok(None) };
-    let at = player.bridge.position(&bound)?;
-    let stays = |was: &Option<Pos>| was.zip(at).is_none_or(|(was, at)| crate::bridge::osi::flat_distance(was, at) < GONE_ELSEWHERE);
-    if player.story.reach_asked.as_ref().is_some_and(|(name, asked, was)| *name == o.name && *asked == bound && stays(was)) {
-        return Ok(None);
-    }
-    player.story.reach_asked = Some((o.name, bound.clone(), at));
-    Ok(Some(bound))
-}
 
 /// How long the way to camp, once asked, is given before it is asked again.
 const CAMP_VISIT_EVERY: Duration = Duration::from_secs(10);
@@ -101,7 +71,7 @@ pub(super) fn from_the_camp(player: &mut Player, screen: &Screen, host: &str, o:
     }
     if player.state.in_camp(host) {
         log_info!(LOG, "{}: {host} takes {item} out of the camp's chest", o.name);
-        player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(host), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
+        player.bridge.call("ToInventory", &[item.into(), host.into(), 1.into(), 1.into(), 0.into()])?;
         return Ok(Some(Step::Acted(format!("{}: taken out of the camp's chest", o.name))));
     }
     if player.story.camp_visit.is_some_and(|t| t.elapsed() < CAMP_VISIT_EVERY) {
@@ -332,6 +302,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     travel::look_again(player);
                     return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
                 }
+                if let Some(step) = super::loot::touch::unnoticed(player, item, o.name)? {
+                    return Ok(step);
+                }
                 if let Some(step) = super::chart::unlock_to_use(player, who, item, o.name)? {
                     return Ok(step);
                 }
@@ -354,6 +327,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // had the party walk out of it, 2026-12-25.)
                 player.asked = Some(Instant::now());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
+                player.travel.chart.lever_pulled();
                 // (What a mound hides is emptied once it is dug up: the chest by the monastery's ferry was dug up and left, 2026-12-27.)
                 if let Some(under) = super::explore::treasure::under(item) {
                     player.story.loot.finds.expect(under);
@@ -501,8 +475,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             };
             player.story.sequence = Some((o.name, used, since));
             if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
+                if let Some(step) = super::loot::touch::unnoticed(player, item, o.name)? {
+                    return Ok(step);
+                }
                 log_info!(LOG, "{}: {who} uses {item} ({} of {})", o.name, used + 1, items.len());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
+                player.travel.chart.lever_pulled();
                 player.story.sequence = Some((o.name, used + 1, Instant::now()));
                 // (A use is no standing still: the moon disks' turns were given up at the fourth of seven, the host "stood" at them.)
                 player.story.used_at = Some(Instant::now());
@@ -533,6 +511,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // (Whoever's try it is walks right up to it first.)
             if !travel::walk_up(player, member, item, USE_NEAR, USE_RANGE, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
+            }
+            if let Some(step) = super::loot::touch::unnoticed(player, item, o.name)? {
+                return Ok(step);
             }
             if let Some(guide) = guidance(player, member, &members)? {
                 // (A cleric's guidance first: a die more on the roll.)
@@ -582,11 +563,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 Some(holder) if player.bridge.in_party(&holder)? => return Ok(waiting_for_it(player, o, "the party has it")),
                 Some(holder) if !travel::walk_up(player, who, &holder, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 Some(holder) => {
-                    if let Some(step) = super::loot::jars::unlocked(player, who, &holder, o.name)? {
+                    if let Some(step) = super::loot::jars::may_take(player, who, &holder, o.name)? {
                         return Ok(step);
                     }
                     log_info!(LOG, "{}: {who} takes {item} out of {holder}", o.name);
-                    player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
+                    player.bridge.call("ToInventory", &[item.into(), who.into(), 1.into(), 1.into(), 0.into()])?;
                 }
                 // (What is not there to see is not there to take: a prize the story has yet to bring forth.)
                 None if !player.bridge.is("IsOnStage", item)? => return Ok(waiting_for_it(player, o, "it is not there")),

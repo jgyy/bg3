@@ -461,16 +461,20 @@ fn standing(player: &mut Player, land: &str, here: Pos, open: bool) -> Result<Ve
         .iter()
         .flat_map(|p| {
             let one = |query: &str| json!({ "query": query, "args": [p.held, null] });
-            [one("IsOnStage"), one("GetDirectInventoryOwner"), one("GetOwner"), json!({ "query": "GetPosition", "args": [p.held, null, null, null] })]
+            [one("IsOnStage"), one("GetDirectInventoryOwner"), one("GetOwner"), json!({ "query": "GetPosition", "args": [p.held, null, null, null] }), one("IsInvisible")]
         })
         .collect();
     let answers = player.bridge.batch(&asks)?;
-    let arg = |i: usize, k: usize, at: usize| answers.get(4 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
+    let arg = |i: usize, k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
     let named = |i: usize, k: usize| arg(i, k, 1).and_then(Value::as_str).filter(|n| !n.is_empty() && !n.starts_with("NULL_"));
     let mut out = Vec::new();
     for (i, prize) in of.into_iter().enumerate() {
         let at = (1..4).map(|k| arg(i, 3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|p| [p[0], p[1], p[2]]);
         let (Some(at), Some(1), None) = (at, arg(i, 0, 1).and_then(Value::as_i64), named(i, 1)) else { continue };
+        // (Buried, or behind what nobody has seen through yet: there once somebody of the party notices it.)
+        if arg(i, 4, 1).and_then(Value::as_i64) == Some(1) {
+            continue;
+        }
         if let Some(owner) = named(i, 2) {
             if minds(player, owner)? {
                 continue;

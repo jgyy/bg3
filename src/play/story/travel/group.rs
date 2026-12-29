@@ -46,6 +46,20 @@ const STEP_OVER: f64 = 2.0;
 /// How near the host somebody is with it, whatever they are still said to have to come over, in metres.
 const BESIDE: f64 = 3.0;
 
+/// How far on from its landing the host walks while the others come over the gap behind it, no enemies being about, in metres: farther on it holds for them, as it does before the next jump,
+/// ladder or door. (It stood at each landing until the last of the three was over, 4.8 s at the middle one of fifteen crossings and 8.7 s at the longest, for jumps of half a second each: "jumping
+/// party still quite slow fix it", the user, 2026-12-29.)
+const WALKS_ON: f64 = 12.0;
+/// How long those linked to the host are left to follow it over a gap by themselves, as the game has them do, before they are called over it (the game's time).
+const FOLLOWS_OVER: Duration = Duration::from_millis(2400);
+
+/// Whether the host may walk on from where it landed while others have yet to come over the gap behind it: a little way, and with no enemies about.
+fn walks_on(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(gap) = player.travel.across else { return Ok(false) };
+    let near = player.bridge.position(host)?.is_some_and(|at| apart(at, gap.landing) < WALKS_ON);
+    Ok(near && !foes_near(player, host)?)
+}
+
 /// How far apart two spots are, height counted.
 fn apart(a: Pos, b: Pos) -> f64 {
     (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
@@ -119,6 +133,11 @@ const BY_THE_LIP: f64 = 6.0;
 /// last was gone back for as it jumped, and stood alone where the host had been: "jumping is very wonky", the user, 2026-12-24.)
 pub(super) fn let_be(player: &mut Player, host: &str, member: &str, stands: Pos) -> Result<bool, BridgeError> {
     let called = player.travel.recalls.get(member).is_some_and(|r| r.left.is_none());
+    // (Linked, it comes after the host by itself, all three at once: told one after another to walk up to the one lip and jump, each took two seconds and a half.)
+    let fresh = player.travel.across.is_some_and(|gap| gap.since.elapsed() < FOLLOWS_OVER.div_f64(player.speed.max(1.0)));
+    if !called && fresh && beyond(player, stands) && super::linked(player, member, host)? {
+        return Ok(true);
+    }
     let flies = called && chart::mid_jump(player, member);
     let waits = !flies && !left_behind(player, member) && beyond(player, stands) && {
         let lip = player.travel.across.map_or(stands, |gap| gap.from);
@@ -166,6 +185,10 @@ fn turn_at_the_gap(player: &mut Player, host: &str) -> Result<Option<String>, Br
             continue;
         }
         if chart::mid_jump(player, &member) {
+            // (Off the ground, it leaves the lip to the next.)
+            if chart::off_the_lip(player, &member) {
+                continue;
+            }
             return Ok(Some(member));
         }
         if left_behind(player, &member) || player.bridge.hitpoints(&member)? == Some(0) || player.bridge.is("IsInCombat", &member)? {
@@ -198,20 +221,20 @@ pub(crate) fn before_the_gap(player: &Player, p: Pos) -> bool {
 }
 
 /// Whether the host holds where it landed until the others have come over the gap it jumped (not in a fight, nor on its way
-/// back for one of them).
-pub(crate) fn holds_for_others(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+/// back for one of them). With a walk ahead (`on_foot`) it walks on a little meanwhile ([`walks_on`]).
+pub(crate) fn holds_for_others(player: &mut Player, who: &str, on_foot: bool) -> Result<bool, BridgeError> {
     // (Nor in the camp, where nobody follows: nineteen seconds at a ledge on the way to its trader, 2026-12-27.)
     if player.state.in_combat() || player.state.in_camp(who) || player.travel.fetch.is_some() || player.story.host().is_none_or(|host| !same(host, who)) {
         return Ok(false);
     }
-    yet_to_cross(player, who)
+    Ok(yet_to_cross(player, who)? && !(on_foot && walks_on(player, who)?))
 }
 
 /// What a hurried step `o` still sees to before its order: how the walk goes, and those yet to come over the gap the host has just jumped, who are called over it. (Nobody was: the host held at
 /// each of the three rocks up to the grove passage's forest door for the twenty seconds it holds at the most, the others a jump behind it, "characters idling fix it", the user, 2026-12-28.)
 pub(in crate::play::story) fn hurried(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     super::walking(player, host)?;
-    if holds_for_others(player, host)? {
+    if holds_for_others(player, host, false)? {
         return gather(player, host, o);
     }
     Ok(None)
@@ -226,6 +249,10 @@ pub(crate) fn make_room(player: &mut Player, from: Pos, ahead: &[Pos]) -> Option
     let gap = player.travel.across.as_mut().filter(|gap| !gap.cleared)?;
     gap.cleared = true;
     let (landing, lip) = (gap.landing, gap.from);
+    // (Walked on from it already, at the next jump's lip or a ladder's foot: it stands in nobody's way.)
+    if apart(from, landing) > BESIDE {
+        return None;
+    }
     // (With no walk ahead, another jump or a door next, to any open ground by it: the host stood on the one spot of the mess hall's wall that takes a jumper, the three after it were
     // sent to spots the game refused, and the party stood there for nineteen seconds: "fix the idling", the user, 2026-12-26.)
     let found = room_from(landing, from, ahead).or_else(|| spots_aside(landing, lip).into_iter().find_map(|p| ground_aside(player, from, p)));
@@ -653,6 +680,11 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     }
     // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on. By the forge its own step calls them.)
     if super::ladder::in_the_way(player, host)? || crate::play::story::gear::forge::sees_to(player, host, o)? {
+        return Ok(None);
+    }
+    // (Those yet to come over a gap are seen to while the host walks on.)
+    if yet_to_cross(player, host)? && walks_on(player, host)? {
+        regroup(player, host)?;
         return Ok(None);
     }
     // (A trap the party has spotted holds back those who follow: they walk through none they have seen. The host, across it

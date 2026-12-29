@@ -15,6 +15,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::super::closing::LEAP_TAKES;
 use super::super::{acting, arts, budget, can_cast, cast, kit, tactics, under_fire, walk_nearer, Foe, Turn, BESIDE, MELEE_REACH, TOO_FAR};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -211,12 +212,14 @@ fn aim(player: &mut Player, enemy: &str) {
 fn claws(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64, shape: Shape) -> Result<Option<Step>, BridgeError> {
     let whole = t.blows == 0;
     if whole {
-        if let Some(cost) = can_cast(player, who, t, shape.leap, 0.0)? {
+        // (Three metres of the turn's walk go with it, as with any jump.)
+        if let Some(cost) = can_cast(player, who, t, shape.leap, 0.0)?.filter(|_| movement >= LEAP_TAKES) {
             let onto = tactics::blast_at(player, who, foes, LANDS_ON, LEAP.1, Some(LEAPT_ON))?;
             if let Some(enemy) = foes.iter().find(|e| onto.as_ref() == Some(&e.name) && e.distance >= LEAP.0) {
                 log_info!(LOG, "{who} leaps onto {} ({:.0} m off)", enemy.name, enemy.distance);
                 aim(player, &enemy.name);
                 cast(player, who, t, shape.leap, &cost, &enemy.name)?;
+                t.flown += LEAP_TAKES;
                 return Ok(Some(Step::Acted(format!("leapt onto {}", enemy.name))));
             }
         }

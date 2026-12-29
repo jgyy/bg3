@@ -36,6 +36,8 @@ use crate::play::{Player, Step};
 const REACH: (f64, f64) = (60.0, 12.0);
 /// How long a way leads through a passage noticed at the most, in metres, to where it sets the party down.
 const THROUGH: f64 = 90.0;
+/// The longest way still walked to something noticed, once it is turned to, in metres: at most, and for one of the best pieces of the land.
+const ROUND_BY: (f64, f64) = (70.0, 120.0);
 /// How near where a passage sets one down the party has been to have been behind it.
 const BEEN: f64 = 9.0;
 /// How near a piece of equipment the map's way to it must end for the party to be led there, in metres.
@@ -134,6 +136,8 @@ pub(crate) struct Finds {
     pub(crate) seen_to: BTreeMap<String, u64>,
     /// the level those not yet seen to were found in
     level: String,
+    /// what is looked for that nobody of the party has noticed, and since when (see [`super::touch::unnoticed`])
+    pub(super) looked_for: Option<(String, Instant)>,
 }
 
 impl Finds {
@@ -520,6 +524,14 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         return Ok(None);
     }
     if !travel::walk_up(player, host, what, BY_IT.0, BY_IT.1.max(super::about::opened_from(what)), NAME)? {
+        // (Not by a long way round, which the way becomes where the short one turns out shut: a wardrobe noticed 16 m off was gone to by 305 m, out of the cellar it stood in, 2026-12-29.)
+        let left = player.bridge.position(host)?.and_then(|here| player.travel.chart.left(what, here));
+        if left.is_some_and(|left| left > if prize { ROUND_BY.1 } else { ROUND_BY.0 }) {
+            log_info!(LOG, "{what}: only a long way round leads to it now ({:.0} m): left for now", left.unwrap_or_default());
+            player.story.loot.finds.put_off(what, Instant::now());
+            player.travel.walk = None;
+            return Ok(None);
+        }
         return Ok(Some(Step::Acted(format!("{NAME}: walking up to it"))));
     }
     if look.owned && lock::looked_at(player, what, host)? {
@@ -549,6 +561,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         _ => {
             log_info!(LOG, "{NAME}: {host} uses {what}");
             player.bridge.use_item(host, what, "bg3bot_tinker")?;
+            player.travel.chart.lever_pulled();
             player.story.explore.stood_by.entry(level.to_string()).or_default().insert(what.to_string());
             Ok(Some(Step::Acted(format!("{NAME}: used it"))))
         }

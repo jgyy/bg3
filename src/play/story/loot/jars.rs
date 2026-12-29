@@ -48,7 +48,7 @@ pub(super) fn lift(player: &mut Player, who: &str, holder: &str) -> Result<bool,
         let Some(item) = found.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|i| !i.is_empty() && !i.starts_with("NULL_")) else { continue };
         log_info!(LOG, "{who} takes the parasite {item} out of {holder}");
         // (One at a time: each that comes into the pack is one power, however many lay in a heap.)
-        player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(1), json!(1)])?;
+        player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(1), json!(0)])?;
         return Ok(true);
     }
     Ok(false)
@@ -134,6 +134,25 @@ pub(crate) fn unlocked(player: &mut Player, who: &str, holder: &str, name: &str)
             Step::Acted(format!("gave up on {name}"))
         }
     }))
+}
+
+/// Whether `who` may put a hand into `holder` now, as anybody could: nobody alive carries it (what they have on them is theirs, or a pocket to pick), nobody looks on where it is somebody's,
+/// and its lock is open. The step meanwhile, None once it may. (Things were taken off whoever held them, alive or not and before anybody's eyes, and were nobody's from then on, 2026-12-29.)
+pub(crate) fn may_take(player: &mut Player, who: &str, holder: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    let somebody = player.bridge.is("IsCharacter", holder)?;
+    if somebody && !player.bridge.is("IsDead", holder)? {
+        log_info!(LOG, "{name}: {holder}, who has it, is alive: it is not taken off them: given up");
+        if let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) {
+            player.story.give_up(o.name);
+        }
+        return Ok(Some(Step::Acted(format!("gave up on {name}"))));
+    }
+    if if somebody { mourned(player, who, holder)? } else { lock::owned(player, holder)? } {
+        if let Some(step) = lock::unseen(player, who, holder, name)? {
+            return Ok(Some(step));
+        }
+    }
+    unlocked(player, who, holder, name)
 }
 
 /// Takes the specimens out of `holder` (a crate, a chest), one a step, its lock picked first: the step.
@@ -252,6 +271,11 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
     let aside = player.story.current().is_some_and(|o| o.optional);
     if (aside || item.contains("Tadpole")) && lock::owned(player, item)? {
         if let Some(step) = lock::unseen(player, who, item, name)? {
+            // (Who stands and looks on for good is not stood before: a step of the side is let go at once. Fifteen seconds before Tara and the posthouse's letter, 2026-12-29.)
+            if let Some(o) = player.story.current().filter(|o| o.optional && o.name == name && !player.story.loot.locks.may_pick(item)) {
+                log_info!(LOG, "{name}: whoever looks on stays there: given up");
+                player.story.give_up(o.name);
+            }
             return Ok(Some(step));
         }
     }

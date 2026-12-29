@@ -20,6 +20,7 @@ use crate::map::LevelMap;
 
 use super::jumps::FOLLOWER_SPARE;
 use super::LOG;
+use crate::play::story::travel::{Walk, HOP};
 use crate::play::Player;
 
 /// For a way that ends where the host stands, at `from`, `short` metres from its target: where walks that came to nothing had the
@@ -67,6 +68,29 @@ pub(crate) fn unpen(player: &mut Player, from: Pos) -> bool {
         player.travel.forget_ways();
     }
     gone > 0
+}
+
+/// How long after a walk was ordered it is still finished as it was ordered (see [`on_as_ordered`]), and how much nearer the target than the way found now its end must lie, in metres.
+const AS_ORDERED: (Duration, f64) = (Duration::from_secs(8), 3.0);
+
+/// Has `who` (the host) at `from` finish the walk it was ordered last, where the way to `to` found from where it stands now ends `short` metres off and that walk's end lies nearer; whether it does.
+/// The engine walks by ground the map does not hold, and found there halfway, with the way asked for afresh, no way leads on: between the barrels of the Elfsong's cellar the party stood for a
+/// quarter of a minute, then left by the map and came back on foot, 2026-12-29. (Only halfway of a walk under way, which the engine has a path for. Not through what hurts.)
+pub(super) fn on_as_ordered(player: &mut Player, who: &str, (from, to): (Pos, Pos), short: f64) -> Result<bool, BridgeError> {
+    let Some((spot, when)) = player.travel.chart.orders.back().copied() else { return Ok(false) };
+    let left = flat_distance(from, spot);
+    if when.elapsed() > AS_ORDERED.0 || flat_distance(spot, to) + AS_ORDERED.1 > short || !(AS_ORDERED.1..=HOP).contains(&left) {
+        return Ok(false);
+    }
+    if player.story.ground.between(from, spot) {
+        return Ok(false);
+    }
+    log_info!(LOG, "no way is found from [{:.0}, {:.0}, {:.0}], halfway of a walk to [{:.0}, {:.0}, {:.0}]: it is finished as ordered", from[0], from[1], from[2], spot[0], spot[1], spot[2]);
+    if !crate::play::story::travel::walk_to(player, who, spot, "bg3bot_walk")? {
+        return Ok(false);
+    }
+    player.travel.walk = Some(Walk { to: spot, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
+    Ok(true)
 }
 
 /// For a way of `who`'s from `from` to `to` that ends too far short of its target, at whatever distance from the host it is cut: where

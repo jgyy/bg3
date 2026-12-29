@@ -567,7 +567,7 @@ pub(crate) fn ways_anew(player: &mut Player) {
 }
 
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
-const TIRED: Duration = Duration::from_secs(12 * 3600);
+pub(super) const TIRED: Duration = Duration::from_secs(12 * 3600);
 /// How long a ladder whose climb the game did not take up is (something stood on it, perhaps).
 pub(super) const LADDER_TIRED: Duration = Duration::from_secs(300);
 
@@ -609,9 +609,11 @@ pub(crate) fn came_open(player: &mut Player) {
     let at = |thing: &String| player.bridge.position(thing).ok().flatten();
     let by_a_gap = |at: Pos| chart.fixtures.gaps.0.iter().any(|gap| flat_distance(at, gap.low).min(flat_distance(at, gap.high)) < OPENED_BY);
     let door = opened.iter().any(|thing| chart.survey.bars(thing));
+    let spots: Vec<Pos> = opened.iter().filter_map(at).collect();
     if door || opened.iter().filter(|thing| !thing.starts_with("CONT_")).filter_map(at).any(by_a_gap) {
         player.travel.chart.survey.anew();
         gaps_anew(player);
+        player.travel.chart.let_in_again(&spots);
         player.travel.chart.forget_way();
         player.story.waypoints.forget_walks();
     }
@@ -803,8 +805,7 @@ pub(crate) fn unlock_to_use(player: &mut Player, who: &str, thing: &str, name: &
         return Ok(None);
     }
     if !keyed(player, &BTreeSet::from([thing.to_string()]))?.is_empty() {
-        log_info!(LOG, "{name}: {who} unlocks {thing} with its key");
-        player.bridge.call("Unlock", &[json!(thing), json!(who)])?;
+        crate::play::story::loot::keys::turn(player, who, thing, name)?;
         return Ok(Some(Step::Acted(format!("{name}: unlocked"))));
     }
     if thing.to_ascii_lowercase().contains("door") {
@@ -843,8 +844,7 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
     }
     // (With its key in the party's hands it is simply opened, whoever looks on.)
     if player.travel.chart.fixtures.keyed.contains(door) {
-        log_info!(LOG, "{name}: {who} unlocks {door} with its key");
-        player.bridge.call("Unlock", &[json!(door), json!(who)])?;
+        crate::play::story::loot::keys::turn(player, who, door, name)?;
         return Ok(Some(true));
     }
     Ok(match lock::pick(player, who, door)? {

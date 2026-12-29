@@ -102,6 +102,13 @@ pub(crate) fn nothing_to_see(level: &str, key: [i32; 3]) -> bool {
     NOTHING.get_or_init(|| of_kinds(&["entrance", "npc", "fight"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
 }
 
+/// Whether the guide's place of `level` that a spot with this `key` stands for is a quest's: its steps go there themselves.
+pub(crate) fn a_quest_s(level: &str, key: [i32; 3]) -> bool {
+    /// The quests' places, by level, by the first two numbers of their spots' keys.
+    static QUESTS: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    QUESTS.get_or_init(|| of_kinds(&["quest"])).get(level).is_some_and(|spots| spots.contains(&(key[0], key[1])))
+}
+
 /// Whether the guide's place of `level` that a spot with this `key` stands for is a secret or a lever: it is looked for close by.
 pub(crate) fn hidden(level: &str, key: [i32; 3]) -> bool {
     /// The secrets and levers, by level, by the first two numbers of their spots' keys.

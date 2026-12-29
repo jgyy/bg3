@@ -16,7 +16,7 @@ use super::LOG;
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::story::orders;
+use crate::play::story::sides;
 use crate::play::story::walkthrough::{Goal, Objective};
 use crate::play::{Player, Step};
 
@@ -187,7 +187,7 @@ pub(in crate::play::story) fn before_the_company(player: &mut Player, host: &str
     if player.travel.solo || !o.unseen.is_empty() || !waits(player, o) {
         return Ok(None);
     }
-    let bound = orders::bound_anew(player, host, o)?;
+    let bound = sides::bound_anew(player, host, o)?;
     // (The way is weighed again by whoever goes.)
     player.story.reach_asked = None;
     let Some(bound) = bound else { return Ok(None) };

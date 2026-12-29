@@ -28,8 +28,8 @@ pub(crate) mod treasure;
 mod walled;
 
 use extras::{bring, extras, quests};
-pub(crate) use limits::{barred, door_held, guarded, not_yet, off_limits};
-use limits::{closed_off, within, within_flat};
+pub(crate) use limits::{barred, door_held, guarded, not_yet, off_limits, within};
+use limits::{closed_off, within_flat};
 use report::{clusters, picture};
 use tinker::{look_again, tinker, TOOL_NEAR};
 use treasure::MOUND_NEAR;
@@ -116,9 +116,6 @@ const NO_TRIP: f64 = 60.0;
 /// Where a guide tells what a level holds, how far at most the walk is to a lone patch of bare ground: it is swept in
 /// passing. Rafters, pit floors and ledges walked to one by one, up to 190 m off, was roaming about doing nothing.
 const GROUND_TRIP: f64 = 40.0;
-/// How far the walk is to a lone patch of it where all of a land is to be seen. (With 150 patches left, scattered over the land, the party walked 559 m to one in the swamp, was brought back by the
-/// map for another on the Risen Road, and set off on 448 m for the next: "try to reduce all the wasted walking around", the user, 2026-12-29.)
-const STRAY_TRIP: f64 = 60.0;
 /// The longest walk made from a waypoint to the place the journey there was made for, in metres.
 const BOUND_WALK: f64 = 450.0;
 /// How many places of bare ground are worth a journey what one of a guide's places is.
@@ -839,25 +836,28 @@ fn with_their_chests(player: &mut Player, level: &str, open: Vec<Tile>) -> Resul
 
 /// How long a walk each place at its end is worth, in metres: one that brings experience, another of a guide's, and a patch of bare ground or a mere way in.
 const WORTH_WALKING: (f64, f64, f64) = (250.0, 100.0, 25.0);
-/// The same of a patch of bare ground where all of a land is to be seen.
-const PATCH_WORTH: f64 = 40.0;
+/// How far the walk is to a patch of bare ground (none of a guide's places, nothing to be had there), where all of a land is to be seen, for it to be looked at still: a few steps on from where
+/// the party stands. (Told to see every corner of Wyrm's Crossing, it walked and leapt six minutes over the fortress's roofs from one bare patch to the next, eighteen of them, for two herbs:
+/// "still quite a lot of roaming around not doing much fix it", the user, 2026-12-29. What lies by the way of an errand is looked at in passing, by [`areas::aside`].)
+const BARE_TRIP: f64 = 22.0;
 
 /// Whether a walk of `walk` metres to a place is worth what of `open` lies together at its end (as each of [`WORTH_WALKING`]): one longer than [`TRIP`] is made for no lone leftover. (The last sixty
 /// spots of Rivington were four and five hundred metres apart, and the party crossed the land and back for each: "still a lot of wasted movements help fix it", the user, 2026-12-27. What lies so
 /// is had when the party comes by.)
 fn worth_walking(level: Option<&str>, open: &[Tile], to: &Tile, walk: f64, everywhere: bool) -> bool {
+    if everywhere && !guide::guided(to.key) {
+        return walk <= BARE_TRIP;
+    }
     let worth = |t: &Tile| match () {
         () if level.is_some_and(|level| guide::pays(level, t.key)) => WORTH_WALKING.0,
         () if level.is_some_and(|level| guide::a_way_in(level, t.key)) => WORTH_WALKING.2,
         () if guide::guided(t.key) => WORTH_WALKING.1,
-        () if everywhere => PATCH_WORTH,
         () => WORTH_WALKING.2,
     };
     let together = open.iter().filter(|t| flat_distance(t.spot, to.spot) <= GROUP && (t.spot[1] - to.spot[1]).abs() <= NEIGHBOUR_HEIGHT);
     // (A way in is only a way: ninety metres were walked to the foot of a climb, a hundred to a dock's doors, and off again, 2026-12-28.)
     let trip = match () {
         () if level.is_some_and(|level| guide::a_way_in(level, to.key)) => GROUND_TRIP,
-        () if everywhere && !guide::guided(to.key) => STRAY_TRIP,
         () => TRIP,
     };
     // (The floors of one of a guide's places are one place.)

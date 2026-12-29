@@ -9,10 +9,13 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::Player;
 
-/// In camp, takes plain things nobody wears worth `worth` gold together out of the camp's chest into `host`'s pack, the dearest
-/// first: how many (none out of camp, or where the chest is not known).
+/// By the camp's chest, takes plain things nobody wears worth `worth` gold together out of it into `host`'s pack, the dearest
+/// first: how many (none out of camp or away from the chest, or where the chest is not known).
 pub(crate) fn from_the_chest(player: &mut Player, host: &str, worth: i64) -> Result<usize, BridgeError> {
-    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(0) };
+    if !crate::play::story::gear::by_the_chest(player, host)? {
+        return Ok(0);
+    }
+    let Some(chest) = player.pack.chest.clone() else { return Ok(0) };
     let mut priced = priced(player, &chest, Thing::sellable)?;
     priced.sort_by_key(|(gold, _)| -gold);
     let (mut taken, mut sum) = (0, 0);

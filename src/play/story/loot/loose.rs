@@ -213,12 +213,13 @@ fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, Bri
                 json!({ "query": "IsOnStage", "args": [n, null] }),
                 json!({ "query": "GetInventoryOwner", "args": [n, null] }),
                 json!({ "query": "GetCanPickUp", "args": [n, null] }),
+                json!({ "query": "IsInvisible", "args": [n, null] }),
             ]
         })
         .collect();
     let answers = player.bridge.batch(&asks)?;
     let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
-    lying.extend(names.iter().enumerate().filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && nobody(answers.get(4 * i + 2)) && yes(4 * i + 3)).map(|(_, n)| n.clone()));
+    lying.extend(names.iter().enumerate().filter(|(i, _)| yes(5 * i) && yes(5 * i + 1) && nobody(answers.get(5 * i + 2)) && yes(5 * i + 3) && !yes(5 * i + 4)).map(|(_, n)| n.clone()));
 
     Ok(lying)
 }
@@ -383,6 +384,9 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
         player.story.gear.check = true;
         told_to_take(player, &thing);
+        // (One copy of a text is enough: three of the same pamphlet were picked up in the street one after another, ten seconds, 2026-12-29.)
+        let copies = all.iter().filter(|(n, ..)| *n != thing && super::books::a_copy(n, &thing)).map(|(n, ..)| n.clone()).collect::<Vec<_>>();
+        player.story.loot.loose.done.extend(copies);
         done(player, thing);
         return Ok(Some(Step::Acted("picked something up".into())));
     }

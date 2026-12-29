@@ -2,11 +2,12 @@
 //! dead on their feet among them, and all that a long rest gives back is back (`Shout_DivineIntervention_Healing`; the story takes
 //! the spell away once it is cast, and marks the cleric). Kept for a hard fight that is being lost.
 
+use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::kit;
 use crate::play::combat::tactics::{self, Foe};
-use crate::play::combat::{can_cast, cast, Turn, LOG};
+use crate::play::combat::{can_cast, cast, Doing, Turn, LOG};
 use crate::play::{story, Player, Step};
 
 /// The plea for healing.
@@ -41,10 +42,21 @@ pub(in crate::play::combat) fn plea(player: &mut Player, who: &str, t: &mut Turn
     }
     log_info!(LOG, "{who} asks its god for help: the fight goes badly ({} of the party about, with {:.0}% of their life)", near.len(), 100.0 * near.iter().sum::<f64>() / near.len().max(1) as f64);
     cast(player, who, t, PLEA, &cost, who)?;
-    for member in &members {
-        player.combat.ledger.restored(member, true);
-    }
     Ok(Some(Step::Acted("asked a god for help".into())))
+}
+
+/// Writes down as whole again whom the plea of `who`, just made (`doing`), reached, where its god has answered it. (The whole party's slots were back as soon as it was asked, wherever they
+/// stood and whether or not the game cast it, 2026-12-29.)
+pub(in crate::play::combat) fn answered(player: &mut Player, who: &str, doing: &Doing) -> Result<(), BridgeError> {
+    if !doing.deed.is(PLEA) || !player.bridge.tagged(who, ANSWERED)? {
+        return Ok(());
+    }
+    for member in story::party(player)? {
+        if same(&member, who) || player.bridge.distance(who, &member)?.is_some_and(|d| d <= REACH) {
+            player.combat.ledger.restored(&member, true);
+        }
+    }
+    Ok(())
 }
 
 /// A cleric of the trickster's double, called up among the enemies: whoever of the party strikes at one within three metres of it strikes far truer, for ten

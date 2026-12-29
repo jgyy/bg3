@@ -560,10 +560,11 @@ pub(super) const SHOPS_ON: &[Objective] = &[
     // jars are broken, and what the party wears is for the city's fights.)
     // (Only with gold for it: twelve shops were gone round with 575 gold for two potions, and the party was off to the thirteenth, 825 m away, with 60, 2026-12-25. Put off, the round is
     // gone on with where it was left once the purse is filled again.)
-    // (And once the party is of the eleventh level: a round of twelve shops, none of which pays in experience.)
+    // (And once the party is of the eleventh level: a round of twelve shops, none of which pays in experience. Nor with a purse that buys nothing over what is kept back for the road: with 1188
+    // gold in it the party set out from shop to shop for a handful of potions, 2026-12-29: "still a lot of back and forth".)
     Objective {
         optional: true,
-        needs: Some(&Done::Both(&Done::Purse(1_000, 300), &Done::PartyLevel(11))),
+        needs: Some(&Done::Both(&Done::Purse(1_500, 300), &Done::PartyLevel(11))),
         ..plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops"))
     },
     // What pays at level 10 and no hunt comes to: each begins with a talk, or lies behind a hidden door. (The hunts had found nothing more

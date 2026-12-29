@@ -604,6 +604,11 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
     };
     if let Some((cell, at, there)) = cell {
         if player.bridge.distance(who, cell.at())?.is_some_and(|d| d <= AT_HAND) {
+            // (A hand given is an action, which a dash there has taken: in the next turn, then.)
+            if matches!(cell.way, Way::Hand(_)) && t.actions == 0 {
+                t.ready = Some(" (by a captive, its action spent)");
+                return Ok(None);
+            }
             log_info!(LOG, "{who} lets {} out ({left} rounds left)", cell.of);
             player.combat.rescue.pulled.insert(cell.at(), Instant::now());
             match cell.way {

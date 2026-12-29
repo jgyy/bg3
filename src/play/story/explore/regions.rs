@@ -94,7 +94,9 @@ fn next(left: &[Left], at: Option<&str>) -> Next {
 /// left is worth it. A region nothing more is walked to in is left for the pass, and not come back to.
 pub(super) fn chosen(player: &mut Player, who: &str, name: &str, open: &[Tile], walks: &[Option<f64>]) -> Result<Option<(usize, Option<String>)>, BridgeError> {
     loop {
-        let of: Vec<usize> = (0..open.len()).filter(|&i| !player.story.explore.unreached.1.contains(&open[i].key)).collect();
+        // (Bare ground is no end of a walk nor of a journey where a guide tells what the land holds: it is seen in passing, or not.)
+        let explore = &player.story.explore;
+        let of: Vec<usize> = (0..open.len()).filter(|&i| !explore.unreached.1.contains(&open[i].key) && (explore.route.is_empty() || guide::guided(open[i].key))).collect();
         let homes = homes(player, who, &of.iter().map(|&i| open[i].spot).collect::<Vec<_>>())?;
         let mut left: Vec<Left> = Vec::new();
         for (&i, home) in of.iter().zip(homes) {

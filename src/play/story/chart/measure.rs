@@ -1,21 +1,19 @@
 //! How far the map's way leads: whether it gets to a target, and how long a walk it is.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::{end, kept_off, leap, ready, shut_bars, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, LEAST_ORDER, SAME_FLOOR};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
+use crate::logging::Logger;
 use crate::map::grid::Grid;
 use crate::map::route::{route_for, Avoid, Costs, Kept, Leg, Link, Route, KEEP_OFF};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
-
-/// How far short of its target a way on the map may end and still be walked (beyond it the map leads nowhere near).
-use crate::{log_info, logging::Logger};
 
 /// The logger of the chart's measures.
 static LOG: Logger = Logger::new("bg3bot.chart");
@@ -36,62 +34,6 @@ const TURNED_BERTH: i32 = 5;
 pub(super) fn around(at: Pos) -> impl Iterator<Item = Pos> {
     (-TURNED_BERTH..=TURNED_BERTH).flat_map(move |east| {
         (-TURNED_BERTH..=TURNED_BERTH).filter(move |north| east * east + north * north <= TURNED_BERTH * TURNED_BERTH).map(move |north| [at[0] + f64::from(east), at[1], at[2] + f64::from(north)])
-    })
-}
-
-/// The ground guards watch who jail or fight whoever steps on it, until the story lets the party through: the level, the box
-/// (east and west, north and south, low and high, in metres: the triggers of the story's checkpoint), and the global flag that
-/// lifts it; and the guard whose death lifts it too, and whom an objective of the walkthrough's own goes in to fight.
-const WATCHED: [(&str, [f64; 6], &str, Option<&str>); 4] = [
-    // (The South Span checkpoint.)
-    ("BGO_Main_A", [-22.0, 27.0, 27.0, 62.0, 41.0, 66.0], crate::play::story::walkthrough::SOUTH_PASSED, None),
-    // (The yard behind the circus's gate.)
-    ("BGO_Main_A", [-32.0, -25.0, -81.0, -71.0, 46.0, 51.0], crate::play::story::walkthrough::CIRCUS_ENTERED, None),
-    // (Below the stairs of the Counting House, and before its vaults: its guards draw on who has no pass, 2026-12-16.)
-    ("CTY_Main_A", [-126.0, -78.0, -196.6, -160.0, -5.0, 10.5], crate::play::story::walkthrough::BANK_STAIRS, Some(BANK_GUARD)),
-    ("CTY_Main_A", [-111.7, -84.6, -180.8, -163.0, -5.0, 10.5], crate::play::story::walkthrough::BANK_VAULTS, Some(BANK_GUARD)),
-];
-/// The guard before the Counting House's vaults.
-const BANK_GUARD: &str = crate::play::story::walkthrough::BANK_GUARDS[1];
-/// How often the flags that lift it are asked for.
-const WATCHED_EVERY: Duration = Duration::from_secs(2);
-/// How far apart the spots that keep the ways off it lie, in metres (each keeps a metre and a half about it clear).
-const WATCHED_STEP: f64 = 2.0;
-
-/// Learns which of the grounds in [`WATCHED`] are watched still in `level`.
-pub(super) fn learn_watched(player: &mut Player, level: &str) -> Result<(), BridgeError> {
-    if player.travel.chart.watched.0.is_some_and(|t| t.elapsed() < WATCHED_EVERY) {
-        return Ok(());
-    }
-    let mut watched = Vec::new();
-    for (of, ground, until, guard) in &WATCHED {
-        if *of != level || player.bridge.flag(until, crate::play::story::NULL_GUID)? {
-            continue;
-        }
-        let met = |guard: &str| player.story.current().is_some_and(|o| matches!(o.goal, Goal::Attack(foe) if foe == guard));
-        if match guard {
-            Some(guard) => !met(guard) && !player.bridge.is("IsDead", guard)?,
-            None => true,
-        } {
-            watched.push(*ground);
-        }
-    }
-    if player.travel.chart.watched.1 != watched {
-        log_info!(LOG, "{level}: {} grounds are watched by guards who would jail the party: every way keeps off them", watched.len());
-        player.travel.chart.way = None;
-    }
-    player.travel.chart.watched = (Some(Instant::now()), watched);
-    Ok(())
-}
-
-/// The spots that keep a way off the grounds guards watch, on every floor of theirs.
-pub(super) fn watched_spots<'a>(grounds: &'a [[f64; 6]], grid: &'a Grid) -> impl Iterator<Item = Pos> + 'a {
-    let steps = |from: f64, to: f64| (0..((to - from) / WATCHED_STEP).ceil() as i32).map(move |k| from + WATCHED_STEP * (f64::from(k) + 0.5));
-    grounds.iter().flat_map(move |&[west, east, south, north, low, high]| {
-        steps(west, east).flat_map(move |x| steps(south, north).map(move |z| (x, z))).flat_map(move |(x, z)| {
-            let (e, n) = crate::map::grid::place_of(x, z);
-            grid.floors(e, n).iter().map(move |&h| [x, f64::from(h), z]).filter(move |p| p[1] >= low && p[1] <= high)
-        })
     })
 }
 
@@ -122,6 +64,15 @@ pub(super) fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<
 /// entered through a door that is no walk). None when the level has no map or the walker stands off it.
 pub fn short_of(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
     Ok(way(player, who, from, to)?.map(|way| way.short))
+}
+
+/// The first spot of the map's way from `from` to `to` that comes by `at`, within so many metres across and in height; None where it keeps clear of it, or there is no map.
+pub(crate) fn comes_by(player: &mut Player, who: &str, (from, to): (Pos, Pos), at: Pos, (across, height): (f64, f64)) -> Result<Option<Pos>, BridgeError> {
+    let near = |p: &Pos| flat_distance(*p, at) <= across && (p[1] - at[1]).abs() <= height;
+    let spot = |leg: &Leg| match leg {
+        Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+    };
+    Ok(way(player, who, from, to)?.and_then(|way| std::iter::once(from).chain(way.legs.iter().map(spot)).find(near)))
 }
 
 /// Whether a spot lies in, or right by, one of the deadly spaces of the level read last (the ground the map took off is the

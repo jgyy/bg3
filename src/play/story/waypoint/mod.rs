@@ -123,6 +123,8 @@ pub struct Waypoints {
     target: String,
     /// a target no waypoint near it leads to, and when that was found
     fruitless: Option<(String, Instant)>,
+    /// the walks that ended short of their targets with no way on (see [`walks::DeadEnd`])
+    dead: Vec<walks::DeadEnd>,
     /// waypoints tried for it
     tried: Vec<String>,
     /// when a travel was last started for it
@@ -205,6 +207,9 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
     }
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(false) };
     let Some(here) = super::chart::short_of(player, host, from, to)? else { return Ok(start(player, target)) };
+    if here > GETS_THERE && super::travel::stranded_now(player) {
+        walks::note_dead_end(player, from, to);
+    }
     let w = &mut player.story.waypoints;
     if w.target != target || w.started.is_some_and(|t| t.elapsed() > FORGET) {
         w.target = target.to_string();
@@ -225,7 +230,7 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
         }
         // (Only to one whose way ends nearer than the way from here: the party went to the Blighted Village and on to the Roadside
         // Cliffs by the map, and back, for a statue's switch 13 m off that no way of the map comes nearer, 2026-12-18.)
-        if super::chart::short_of(player, host, at, to)?.is_some_and(|short| helps(here, short)) && travel(player, &name) {
+        if super::chart::short_of(player, host, at, to)?.is_some_and(|short| helps(here, short)) && !walks::leads_back(player, host, at, to)? && travel(player, &name) {
             log_info!(LOG, "{target}: the way from {name} ends nearer it than the way from here ({here:.0} m short)");
             player.story.waypoints.started = Some(Instant::now());
             return Ok(true);
@@ -256,6 +261,7 @@ impl Waypoints {
     /// Forgets the walks searched from the waypoints: they are searched afresh when next asked for.
     pub(crate) fn forget_walks(&mut self) {
         self.walks.clear();
+        self.dead.clear();
         self.fruitless = None;
     }
 
@@ -290,7 +296,7 @@ impl Waypoints {
         self.out_to_rest = None;
         self.last = None;
         // (A save has its doors as they were: searched afresh.)
-        self.walks.clear();
+        self.forget_walks();
         // (Nor is anything owed from where the party stood: it stands where the save has it.)
         self.owed.loaded();
     }

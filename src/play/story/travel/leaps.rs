@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::super::chart;
-use super::{Recall, LEFT_BEHIND};
+use super::{Recall, Walk, LEFT_BEHIND};
 use serde_json::json;
 
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
@@ -315,6 +315,12 @@ fn led_round(closing: &mut Option<Closing>, at: Pos, to: Pos) -> Option<Pos> {
             None
         }
     }
+}
+
+/// Whether the walk `w` of `who` was broken off by a spell of its own: one cast to its end since the walk was ordered, or since the walker was last seen to move. (The engine does one thing
+/// after the other, and drops the walk for the spell: with each of the day's spells called on the way the party stood five seconds until the walk was taken for stalled, 2026-12-29.)
+pub(super) fn cut_by_a_cast(player: &Player, who: &str, w: &Walk) -> bool {
+    player.state.casts.get(guid(who)).and_then(|casts| casts.last()).is_some_and(|cast| cast.at > w.ordered && w.moved.elapsed() >= Duration::from_millis(250))
 }
 
 /// Whether the host, `who`, now at `at`, was led away from the end of its walk, `to` (see [`led_round`]): it is stopped where it

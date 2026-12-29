@@ -128,8 +128,7 @@ pub(crate) struct Boost {
     seq: i64,
 }
 
-/// Who of the party can pay for a jump spell now (whatever a rest brings back once is cast once, as a player casts it): the
-/// caster, the spell and what it takes; the one nearest to `weak` first.
+/// Who of the party can pay for a jump spell now (whatever a rest brings back once is cast once, as a player casts it): the caster, the spell and what it takes; the one nearest to `weak` first.
 fn caster(player: &mut Player, weak: &str) -> Result<Option<(String, &'static str, Cost)>, BridgeError> {
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     let mut best: Option<(f64, String, &'static str, Cost)> = None;
@@ -177,7 +176,7 @@ fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
             return Ok(last.tries <= SPELL_TRIES);
         }
         // (One that did not take cost nothing.)
-        if let Some(paid) = last.paid.as_ref().filter(|_| refused || last.at.elapsed() < SPELL_TAKES * 2) {
+        if let Some(paid) = last.paid.as_ref().filter(|_| refused || !player.state.has_cast(&last.by, last.seq, last.spell)) {
             if !player.bridge.has_status(weak, LONG_JUMP.0)? {
                 player.combat.ledger.refund(&last.by, paid, last.spell);
                 if let Some(last) = player.travel.boosted.iter_mut().find(|b| same(&b.on, weak)) {
@@ -363,7 +362,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     let unheard = !still_walking && unheard(player, who, &jump);
     let word = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump");
     let told = word == Some(true);
-    let refused = told || unheard;
+    let about = word.is_none() && jump.sent_about(at);
+    let refused = told || unheard || about;
     log_debug!(
         LOG,
         "{name}: jump to {:?} from {:?}: now at [{:.2}, {:.2}, {:.2}], {:.1} m from the landing, {:.1} s ago{}",
@@ -377,6 +377,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         match (told, unheard) {
             (true, _) => ", refused",
             (_, true) => ", passed over",
+            _ if about => ", sent round on foot",
             _ => "",
         }
     );
@@ -410,7 +411,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         return false;
     }
     // (Of a walker at rest not one of 35 was made, ordered again to the same spot; told no, it is ordered to another beside it: made 1 m on.)
-    if refused && (still_walking || told) && player.travel.chart.once_more(jump.from, jump.landing) {
+    if refused && !about && (still_walking || told) && player.travel.chart.once_more(jump.from, jump.landing) {
         log_info!(LOG, "{name}: the game refused the jump to {:?}: ordered again from where {who} stands", jump.landing);
         (player.travel.chart.jumping, player.travel.chart.way) = (None, None);
         return false;
@@ -423,8 +424,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.shut.insert(key, (spot, Instant::now()));
     }
     // (And no jump about them: the next spot along the wall that was taken for a gap fares no better.)
-    player.travel.chart.missed_jump(&[jump.landing, jump.from], told);
-    if told {
+    player.travel.chart.missed_jump(&[jump.landing, jump.from], told || about);
+    if told || about {
         // (Refused time after time, it counts for two: kept over a restart, too. Forgotten at each, the railing by the Basilisk Gate's manhole was jumped at three times over, 2026-12-28.)
         player.travel.chart.missed_jump(&[jump.landing, jump.from], false);
         player.travel.chart.give_up_jump(&super::climbing::along_the_wall(jump.from, jump.landing));
@@ -915,8 +916,7 @@ impl Chart {
     }
 }
 
-/// The landing of the jump right after the walk at the head of `legs`, when every step of that walk lies within a
-/// take-off of `from`: one standing there makes the jump, it does not walk.
+/// The landing of the jump right after the walk at the head of `legs`, when every step of that walk lies within a take-off of `from`: one standing there makes the jump, it does not walk.
 pub(super) fn lip_of_a_jump(legs: &[Leg], from: Pos) -> Option<Pos> {
     let walks = legs.iter().take_while(|leg| matches!(leg, Leg::Walk(_))).count();
     let Some(Leg::Jump(landing)) = legs.get(walks) else { return None };

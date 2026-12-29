@@ -505,7 +505,7 @@ dens' creatures too, never hunted) are kept clear of until the party is stronger
 **Traps** (`loot/traps.rs`, `chart/measure.rs`, `map/route.rs`). Whatever harms the party out of a fight is told in the log, with what did it and where. Each
 kind of trap is kept off by its own berth, from the game's data and bg3.wiki/wiki/Trap: a tripwire along its whole length, a plate by a metre, a mine by 1.2, a
 glyph by the reach of its burst, a vent by its mouth; the ways go wide of it where there is room and close by where there is not, so
-that no trap shuts a corridor a player walks through. Seen traps are disarmed (up to four rolls; a failed one does not set it off, which is kinder than the game's own), and a disarmed
+that no trap shuts a corridor a player walks through. Seen traps are disarmed (one roll; a failed one sets the trap off, as the game has it), and a disarmed
 wire is taken off the stage, as it is when a player cuts it. What the level's files do not call a trap and bites all the same (the orbs in the cellar of
 Jaheira's house) is in a list of its own, and ground that burns, freezes or poisons is gone round, or left at once by whoever stands on it.
 

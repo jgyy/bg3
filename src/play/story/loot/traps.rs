@@ -6,6 +6,8 @@
 //! sets it off, and a trapped chest stays shut. What sets each kind off, and how far it reaches, is the game's own data (the tripwires'
 //! and plates' bounds, a glyph's burst) and the wiki's (bg3.wiki/wiki/Trap).
 
+mod slip;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -44,7 +46,7 @@ const SAME_FLOOR: f64 = 4.0;
 /// another, before the Bhaalists' fight, 2026-12-22.)
 const IN_PASSING: f64 = 1.5;
 /// How near the host walks up to a trap, and how near it may be to reach it: never onto it.
-const STAND_OFF: (f64, f64) = (3.5, 5.0);
+const STAND_OFF: (f64, f64) = (3.0, 4.0);
 /// How near the walks come to what sets a trap off, in metres, by its kind: to a tripwire (from end to end), a plate, a mine (its weight's
 /// scale is a metre wide), a glyph (it goes off within 4 m: "GlyphRadius" in the game's scripts), to an explosive set off by who comes near, to
 /// what is no more than the mouth of a trap set off elsewhere (a vent, a turret's head), and to anything else.
@@ -130,6 +132,8 @@ pub(crate) struct Traps {
     bars: Option<(String, &'static str)>,
     /// the one walked up to now, and since when
     going: Option<(String, Instant)>,
+    /// the trap whoever failed to disarm it sets off now, and since when
+    slipped: Option<(String, Instant)>,
     /// the roll in the air: the trap, the newest event when it was asked for, and when
     asked: Option<(String, i64, Instant)>,
     /// who disarms the trap the host came to, and since when they were called to it
@@ -660,6 +664,9 @@ fn class(player: &Player, trap: &str) -> Class {
 
 /// Takes in the answer to the roll in the air: Some while it is waited for.
 fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = slip::goes_off(player)? {
+        return Ok(Some(step));
+    }
     let Some((trap, since, at)) = player.story.loot.traps.asked.clone() else { return Ok(None) };
     let who = player.story.loot.traps.hand.as_ref().filter(|(of, ..)| *of == trap).map_or(host, |(_, by, _)| by.as_str()).to_string();
     let answer = player.state.rolls.get(ROLL).filter(|(seq, target, _)| *seq > since && same(target, &trap)).map(|(_, _, success)| *success);
@@ -686,7 +693,10 @@ fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             if answer.is_some() {
                 spend(player, &who, KIT)?;
             }
-            log_info!(LOG, "{who} failed to disarm {trap}, and the kit broke on it: it is kept off");
+            log_info!(LOG, "{who} failed to disarm {trap}, and the kit broke on it: it goes off");
+            if answer.is_some() {
+                slip::sets_off(player, &who, &trap)?;
+            }
             if lost >= tries_of(&trap) {
                 player.story.loot.traps.left.insert(trap.clone());
                 (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);

@@ -773,10 +773,12 @@ fn scrolls_held(player: &mut Player) -> Result<i64, BridgeError> {
     Ok(answers.iter().map(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0)).sum())
 }
 
-/// A raising done with: the scroll is spent once the dead stands again (the story's call does not take it).
+/// A raising done with: the scroll is spent once it was read (the story's call does not take it), whether or not the dead stands again.
 pub(super) fn spend_scroll(player: &mut Player, who: &str, doing: &Doing) {
-    let Some(dead) = doing.at.as_ref().filter(|_| doing.deed.is(REVIVIFY)) else { return };
-    if !player.bridge.is("IsDead", dead).unwrap_or(true) {
+    if !doing.deed.is(REVIVIFY) {
+        return;
+    }
+    if doing.done.is_some() {
         let _ = player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(who), json!(1)]);
     }
 }

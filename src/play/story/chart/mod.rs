@@ -21,7 +21,7 @@ mod bridges;
 mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH};
 use climbing::jump_led;
-pub(crate) use climbing::{climb, look_for_the_landing, mid_jump, stalled as climb_stalled, LIFT_RING};
+pub(crate) use climbing::{climb, look_for_the_landing, mid_jump, off_the_lip, stalled as climb_stalled, LIFT_RING};
 mod diag;
 mod doors;
 mod jumps;
@@ -51,7 +51,7 @@ pub(crate) use ladders::CHAMBER_LIP;
 use ladders::{doorways, foot, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub(crate) use measure::{afoot, approach_anyhow, approach_within, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
-pub(crate) use measure::{ahead, as_walked, gets_there, walk_there};
+pub(crate) use measure::{ahead, as_walked, comes_by, gets_there, walk_there};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use passages::{a_hole, doors_into, keys_to, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew, TOWER_ABOVE};
 use passages::{party_at, passages, usable};
@@ -212,8 +212,8 @@ pub struct Chart {
     pub(crate) tired: BTreeMap<String, Instant>,
     /// where the spots kept off were last let go of to get out, how often in a row, and when (see `diag::penned_in`)
     let_go: Option<(Pos, u32, Instant)>,
-    /// the grounds guards watch who would jail the party (see [`measure::learn_watched`]), and when they were last asked for
-    watched: (Option<Instant>, Vec<[f64; 6]>),
+    /// the grounds guards watch who would jail the party (see [`watch::learn_watched`]), and when they were last asked for
+    watched: watch::Watched,
     /// doors seen open, and when
     open: HashMap<String, Instant>,
     /// how often each closed door was tried, and when last
@@ -232,6 +232,8 @@ pub struct Chart {
     jumping: Option<jumps::Jumping>,
     /// the ladders taken of late: who took which, and when
     climbs: Vec<(String, String, Instant)>,
+    /// when something that may work a door or a wall was last used (see [`Chart::lever_pulled`])
+    worked: Option<Instant>,
     /// where each walker stood as it was last ordered over a climb or gap without an item, and that one's other end (by its guid)
     climbed_from: HashMap<String, (Pos, Pos)>,
     /// who must not see the host on the walk under way (none: nobody)
@@ -241,7 +243,7 @@ pub struct Chart {
     pub bold: bool,
     /// the lit spots between the host and the target it walks to past watchers (the target, then the spots)
     lit: Option<(String, Vec<Pos>)>,
-    /// how far each walker asked about jumps now, and when it was asked
+    /// how far each walker asked about jumps now, and when
     leaps: HashMap<String, (Instant, f64)>,
     /// the target the way goes to by jumps all of the party can make, how far those are, and since when
     together: Option<(String, f64, Instant)>,
@@ -509,7 +511,7 @@ fn ready(player: &mut Player, who: &str) -> Result<Option<Arc<LevelMap>>, Bridge
         since.elapsed() < age
     });
     doors::survey(player)?;
-    measure::learn_watched(player, &level)?;
+    watch::learn_watched(player, &level)?;
     Ok(Some(map))
 }
 
@@ -544,7 +546,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
             off.push(doors::floor_under(grid, *at));
         }
     }
-    off.extend(measure::watched_spots(&chart.watched.1, grid));
+    off.extend(watch::watched_spots(&chart.watched, grid));
     off.extend(player.travel.walls.iter().flat_map(|stretch| barrier::along(*stretch)));
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
     // (Not for an objective of the story's line that goes to one place: its way leads through the harm, if there is no other.)
@@ -647,6 +649,11 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
                 return Ok(Some(true));
             }
             log_debug!(LOG, "{who} is led from [{:.1}, {:.1}] to {:?} (a way of {} cells, ending {:.1} m short)", from[0], from[2], spot.map(|p| [p[0], p[2]]), found.legs.len(), found.short);
+            // (A way that ends no nearer than where the walker stands is none: under the posthouse's roof three were led off from the host above them, further with every call, 2026-12-29.)
+            let nearer = found.legs.last().is_none_or(|l| flat_distance(end(l), to) < flat_distance(from, to));
+            if found.short > LED_SHORT && !nearer && !map.grid.perilous(from) {
+                return Ok(Some(false));
+            }
             let used_up = found.legs.last().is_none_or(|l| flat_distance(end(l), from) <= WAY_USED_UP);
             if found.short > LED_SHORT && used_up && !map.grid.perilous(from) {
                 // The map's way ends here, short (the walker stands where the map has no way out: by a table the
@@ -711,8 +718,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         let off = in_the_dark(player, &map.grid, from, to, target, name)?;
         let reach = jumps::planned(player, who, target)?;
         let dark = way_to(player, who, &map, from, to, &off, &danger, reach)?;
-        // (Where no way leads there in the dark, the way through the light it is: crossed in one go, when no
-        // watcher is near or looks.)
+        // (Where no way leads there in the dark, the way through the light it is: crossed in one go, when no watcher is near or looks.)
         let found = match dark {
             Some(way) if way.short <= DARK_SHORT || player.travel.chart.watchers.is_empty() => Some(way),
             _ => way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &danger, reach)?,
@@ -725,6 +731,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             return diag::cut_off(player, who, &map, (from, to), reach).map(Some);
         }
         player.travel.chart.searched_with_luck(target);
+        if diag::on_as_ordered(player, who, (from, to), found.short)? {
+            return Ok(Some(true));
+        }
         let length = measure::on_the_ground(from, &found.legs);
         log_info!(LOG, "{name}: a way of {length:.0} m on the map, ending {:.0} m from {target}", found.short);
         log_debug!(LOG, "{name}: that way ends at {:?}; its first legs: {:?}", found.legs.last().map(end), found.legs.iter().take(4).collect::<Vec<_>>());
@@ -732,7 +741,6 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     }
     let Some(way) = player.travel.chart.way.clone() else { return Ok(None) };
     if way.legs.is_empty() {
-        // (The ground nearest the target is where the host stands: nothing leads nearer.)
         log_info!(LOG, "{name}: the map's way ends here, {:.0} m from {target}", way.short);
         return Ok(Some(diag::penned_in(player, from, way.short)));
     }
@@ -764,7 +772,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     };
     // (Over a gap just jumped: nobody walks on, into whatever waits there, before the others have come over. The host walked on
     // into the fight with Orpheus's royal guard with two of the party on the rock behind, who stood there all through it.)
-    if super::travel::holds_for_others(player, who)? {
+    if super::travel::holds_for_others(player, who, matches!(first, Leg::Walk(_)))? {
         player.travel.say(format!("{name}: holding at the landing until the others are across"));
         // (A few steps on: on a small landing there is no room for those who jump after it, and the game refuses them.)
         let on: Vec<Pos> = ahead.iter().map_while(|leg| if let Leg::Walk(p) = leg { Some(*p) } else { None }).collect();
@@ -860,11 +868,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         if flat_distance(from, at) <= DOOR_REACH {
             return Ok(Some(try_door(player, who, &door, at, name)?));
         }
-        // (Up to the first cell by the door: from there it is within reach.)
         limit = limit.min(first_near + 1);
     }
-    // (Past watchers in short steps: each is looked at afresh. A stretch of light on the way is crossed in one step,
-    // to the first dark cell past it.)
+    // (Past watchers in short steps: each is looked at afresh. A stretch of light on the way is crossed in one step, to the first dark cell past it.)
     let watchers = player.travel.chart.watchers.clone();
     let lit_spots: Vec<Pos> = if watchers.is_empty() { Vec::new() } else { player.travel.chart.lit.iter().flat_map(|(_, spots)| spots.iter().copied()).collect() };
     let lit = |p: Pos| lit_spots.iter().any(|s| flat_distance(*s, p) <= LIT_NEAR);

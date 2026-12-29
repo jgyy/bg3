@@ -59,6 +59,33 @@ const WITH: f64 = 30.0;
 /// is told on meanwhile.
 const OUTSIDE: (Duration, Duration) = (Duration::from_secs(90), Duration::from_millis(900));
 
+/// How many journeys out of camp to whoever was left out of it are asked for within how long, each refused by the map, before a save is loaded instead.
+const JOURNEYS: (usize, Duration) = (2, Duration::from_secs(120));
+/// Under what name the loads for one left out of camp are counted, and how many are made.
+const LEFT_OUT: (&str, u32) = ("one left out of camp", 3);
+
+/// The curses that run on after the fight, each stage of them a harder one that holds whoever has it for a while: the camp gathers nobody it holds.
+const RUN_ON: [&str; 3] = ["LOW_FATHERCARRION_GREATERCURSE_1", "LOW_FATHERCARRION_GREATERCURSE_2", "LOW_FATHERCARRION_GREATERCURSE_3"];
+/// How long the camp waits for such a curse to have run its course, at the most.
+const RUNS_ON: Duration = Duration::from_secs(90);
+
+/// Whether one of the party is under a curse that runs on still: no camp is gone to before it is over. (Mystic Carrion's took hold of Gale in the half second in which the night was asked for:
+/// the three others stood in camp, the night begun for him alone outside, and nothing led out again, twice, 2026-12-29.)
+pub(super) fn cursed(player: &mut Player) -> Result<bool, BridgeError> {
+    let members = crate::play::story::party(player)?;
+    let asks: Vec<serde_json::Value> = members.iter().flat_map(|who| RUN_ON.iter().map(move |curse| json!({ "query": "HasActiveStatus", "args": [who, curse, null] }))).collect();
+    let on = player.bridge.batch(&asks)?.iter().position(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64) == Some(1));
+    let camp = &mut player.story.upkeep.camp;
+    let Some(who) = on.and_then(|at| members.get(at / RUN_ON.len())) else {
+        camp.cursed = None;
+        return Ok(false);
+    };
+    if camp.cursed.is_none() {
+        log_info!(LOG, "to camp: not before the curse on {who} has run its course");
+    }
+    Ok(camp.cursed.get_or_insert_with(Instant::now).elapsed() < RUNS_ON)
+}
+
 /// Leaves the camp at once where one of the party is not in it with the others: from where the game allows no travel nobody is brought to camp
 /// (the colony under Moonrise), and without them the game rests no night and travels nowhere by the map ("cannot fast travel right now"). Out
 /// in the world again the one left is walked over to the host ([`travel::gather`]). Where the camp does not let the host out (a journey by the
@@ -131,7 +158,23 @@ pub(in crate::play::story) fn fetch_the_absent(player: &mut Player, screen: &cra
     }
     // (To the waypoint the walk from which to them is the shortest: the journey takes along whoever of them is linked to the host.)
     let Some((place, _, _)) = crate::play::story::waypoint::shortest_from(player, host, &[at])? else { return Ok(None) };
+    // (The map refuses the journey too, the night half begun: every second it was opened for another, "cannot fast travel" each time, till a save was loaded by hand, 2026-12-29.)
+    let tried = &mut player.story.upkeep.camp.journeys;
+    tried.retain(|at| at.elapsed() < JOURNEYS.1);
+    if tried.len() >= JOURNEYS.0 {
+        let loads = player.story.explore.visits.reloads.entry(LEFT_OUT.0.to_string()).or_insert(0);
+        if *loads >= LEFT_OUT.1 {
+            return Ok(Some(Step::Waited(format!("no journey out of camp to {absent} for a while: the map allows none"))));
+        }
+        *loads += 1;
+        let back = i64::from(*loads) - 1;
+        crate::log_warning!(LOG, "neither the camp nor the map lets the party out to {absent}: loading a save from before it ({back} before the newest)");
+        player.story.upkeep.camp.journeys.clear();
+        player.load_back(back);
+        return Ok(Some(Step::Acted("loading a save: one of the party was left out of camp".into())));
+    }
     if crate::play::story::waypoint::out_of_camp(player, &place) {
+        player.story.upkeep.camp.journeys.push(now);
         return Ok(Some(Step::Acted(format!("fast travel out of camp to {place}, to gather the party"))));
     }
     Ok(Some(Step::Waited(format!("a journey out of camp to {place} is under way or was refused"))))
@@ -146,6 +189,9 @@ pub(super) fn linked_for_camp(player: &mut Player) -> Result<bool, BridgeError> 
     let Some(host) = crate::play::story::host(player)? else { return Ok(true) };
     if player.state.in_camp(&host) {
         return Ok(true);
+    }
+    if cursed(player)? {
+        return Ok(false);
     }
     let mut loose = Vec::new();
     for member in crate::play::story::party(player)? {
@@ -210,6 +256,10 @@ pub(super) struct Camp {
     absent: Option<(String, Instant)>,
     /// since when one of the party is seen far from a host in camp, and when it last was
     seen: Option<(Instant, Instant)>,
+    /// when the journeys out of camp to one left out of it were asked for
+    journeys: Vec<Instant>,
+    /// since when going to camp waits for a curse on one of the party to run its course
+    cursed: Option<Instant>,
     /// since when going to camp waits for one of the party not linked to the host
     loose: Option<Instant>,
     /// how often leaving the camp was asked for one not in it, since when those out of it are brought together, and when they were last told on

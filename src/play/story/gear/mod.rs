@@ -50,6 +50,7 @@ use crate::logging::Logger;
 use crate::map::stats;
 use crate::play::trade::wishes;
 use crate::play::{Player, Step};
+pub(crate) use chest::by_the_chest;
 pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
 use kinds::{load, weapons, Armour, Weapon};
@@ -121,6 +122,8 @@ pub struct Gear {
     dressed: (Vec<String>, u32),
     /// since when the party is in its camp
     camped: Option<Instant>,
+    /// since when the host walks up to the camp's chest in this stay
+    to_chest: Option<Instant>,
     /// what was sent to the camp's chest to learn which chest it is
     sent: Option<String>,
     /// when the party's weapons were last seen to

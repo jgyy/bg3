@@ -43,7 +43,7 @@ pub(crate) use leaps::{came_back, leave_behind, led_ones_turned_away, may_be_a_w
 pub use nearing::{in_vain, on_its_own_way, walk_up_stalled};
 pub(crate) mod ride;
 
-pub use cut_off::{burns_out, by_nearest, by_the_next, look_afresh, still_cut_off, stranded, to_the_ablest};
+pub use cut_off::{burns_out, by_nearest, by_the_next, look_afresh, still_cut_off, stranded, stranded_now, to_the_ablest};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_worth};
@@ -427,12 +427,10 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     let step = flat_distance(at, w.last);
     // (Height counts: the engine may put a walker on a floor far below, as well as far off.)
     let jump = distance3(at, w.last);
-    // (Since the walker was last seen to move: where it stands may be a moment old, and two looks close together
-    // then show a run as a leap.)
+    // (Since the walker was last seen to move: where it stands may be a moment old, and two looks close together then show a run as a leap.)
     let speed = jump / (w.moved.elapsed().as_secs_f64() + STALE).max(0.05);
     w.looked = Instant::now();
-    // (Not judged when the game's clock changed since the walker was last seen to move: a run at the quicker clock, looked at
-    // after a talk at the slower one, reads as a leap.)
+    // (Not judged when the game's clock changed since the walker was last seen to move: a run at the quicker clock, looked at after a talk at the slower one, reads as a leap.)
     let clock_changed = player.speed_changed.is_some_and(|t| t > w.moved);
     if !w.leap && !clock_changed && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP && !player.travel.chart.watchers.is_empty() {
         // (Set back by a watcher that saw the walker: the story's doing, and nothing against the spot.)
@@ -489,17 +487,19 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(if near { Walking::Nearing } else { Walking::Underway });
     }
     player.travel.walk = Some(w);
-    // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk. A climber
-    // goes up, not across: taken for stalled half a second up a ladder, its climb was cut off half way, and up and down
-    // the same ladder the host went three times; only one on it longer than a climb takes is one the engine loops.)
+    if !w.leap && leaps::cut_by_a_cast(player, who, &w) {
+        player.travel.walk = None;
+        return Ok(Walking::Idle);
+    }
+    // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk. A climber goes up, not across: taken for stalled half a second up a ladder, its
+    // climb was cut off half way, and up and down the same ladder the host went three times; only one on it longer than a climb takes is one the engine loops.)
     let landing = player.travel.landed.is_some_and(|t| t.elapsed() < LANDING);
     let climbing = ladder::climbing(player, who, at)?;
     if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || landing || climbing || super::chart::jumping(player) || super::chart::opening(player) {
         return Ok(Walking::Underway);
     }
     if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {
-        // (The game stood still to write its save, and the walker with it: nothing is wrong with its way. Sent on
-        // as soon as the game goes on: the order did not outlast the save.)
+        // (The game stood still to write its save, and the walker with it: nothing is wrong with its way. Sent on as soon as the game goes on: the order did not outlast the save.)
         player.travel.walk = None;
         return Ok(Walking::Idle);
     }

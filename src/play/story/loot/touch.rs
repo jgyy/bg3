@@ -5,6 +5,40 @@
 //! the acid maw, the mind-drain machine's lever that kills its captives and the one that makes a mind flayer of a captive (those that free
 //! them and set them on the party are the walkthrough's), and what is no thing to a hand (helpers, points and effects).
 
+use std::time::{Duration, Instant};
+
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::story::walkthrough::MAIN_LINE;
+use crate::play::{Player, Step};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.touch");
+
+/// How long the party stands by what none of it has noticed before it is left, in the game's time: the game throws for each of them as they come near.
+const LOOKS: Duration = Duration::from_secs(8);
+
+/// Whether `what` is hidden from the party still: a lever behind a loose brick, a mound, a hatch under straw. The step while one of them may notice it yet, or as `name` is given up for it;
+/// None where it is there for all to see. (Every such thing the guides tell of was used whether or not anybody had noticed it, which no player's hand can do, 2026-12-29.)
+pub(crate) fn unnoticed(player: &mut Player, what: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if !player.bridge.is("IsInvisible", what)? {
+        player.story.loot.finds.looked_for = None;
+        return Ok(None);
+    }
+    let since = player.story.loot.finds.looked_for.as_ref().filter(|(of, _)| of == what).map_or_else(Instant::now, |(_, since)| *since);
+    if since.elapsed() < LOOKS.div_f64(player.speed.max(1.0)) {
+        player.story.loot.finds.looked_for = Some((what.to_string(), since));
+        return Ok(Some(Step::Waited(format!("{name}: looking about for what is hidden there"))));
+    }
+    log_info!(LOG, "{name}: nobody of the party notices {what}: given up");
+    player.story.loot.finds.looked_for = None;
+    if let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) {
+        player.story.give_up(o.name);
+    }
+    Ok(Some(Step::Acted(format!("gave up on {name}"))))
+}
+
 /// The level where everything is touched.
 const SHIP: &str = "TUT_Avernus_C";
 /// What the names of its things that are used begin with (or hold).

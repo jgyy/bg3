@@ -79,6 +79,11 @@ pub(crate) fn pick(player: &mut Player, who: &str, o: &Objective, owner: &'stati
     if player.story.pocket.after.as_ref().is_some_and(|(after, _)| *after != thing) {
         player.story.pocket = Pocket::default();
     }
+    // (What was on the screen where the window did not come: looked into three times, Akabi's never did, 2026-12-29, though it had the day before.)
+    if player.story.pocket.asked.take_if(|_| player.story.pocket.tries > 0).is_some() && player.story.pocket.up.is_none() {
+        let screen = Screen::new(player.bridge.ui()?);
+        log_info!(LOG, "{}: no window of the pocket came: on the screen {}; its menu: {}", o.name, screen.widgets().join(", "), menu_of(&screen).join(" / "));
+    }
     let most = if o.retries > 0 { o.retries } else { TRIES };
     if player.story.pocket.tries >= most || !player.bridge.is("CanBePickpocketed", owner)? {
         log_info!(LOG, "{}: {thing} stays where it is ({} looks into the pocket): given up", o.name, player.story.pocket.tries);
@@ -153,6 +158,7 @@ pub(crate) fn pick(player: &mut Player, who: &str, o: &Objective, owner: &'stati
         return Ok(Step::Acted(format!("{}: no pocket in the menu", o.name)));
     };
     let scale = crate::play::trade::screen_scale(player, &screen)?;
+    log_info!(LOG, "{}: the menu's entry at [{x:.0}, {y:.0}] is clicked, of {}", o.name, menu_of(&screen).join(" / "));
     player.bridge.input(&json!([{ "click": [(x * scale).round() as i64, (y * scale).round() as i64] }]))?;
     player.story.pocket.asked = Some(Instant::now());
     Ok(Step::Acted(format!("{}: looking into the pocket", o.name)))

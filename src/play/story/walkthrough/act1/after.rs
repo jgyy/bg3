@@ -530,6 +530,27 @@ pub(crate) const PATROL: &[Objective] = &[Objective {
     ..plain("follow Lae'zel to the patrol of her people", "WLD_Main_A", Goal::Reach("S_GLO_GithKnight_2adce2df-0799-49dc-b867-ba7ca21e9aea", 4.0), Done::Flag(PATROL_MET))
 }];
 
+/// What is owed to the party for a quest seen through, and pays by the party's own level, twice as much from the fifth on (60 points for 120, 100 for 200: the game's `ExperienceRewards`), while a
+/// foe pays the same whenever it falls: none of these is gone to before that level while anything else is left to do. ("it is possible to level 7 by end of act 1", the user, 2026-12-28.)
+pub(super) const PAY_DOUBLE: (i64, [&str; 7]) = (
+    5,
+    [
+        super::grove::PARENTS_THANKS,
+        // (The Zhentarim's hideout is gone down into once, by either of its ways, with its trader, its artist and Zarys in it.)
+        "go down the hatch in the barn at Waukeen's Rest",
+        "slide the Zhentarim's wardrobe aside",
+        "go down the stairs behind the wardrobe to the Zhentarim's hideout",
+        "report to Zarys in the Zhentarim's hideout",
+        "read the Necromancy of Thay to its last page",
+        super::fights::unfought::TRUE_SOULS,
+    ],
+);
+
+/// Whether the step called `name` is put off by a party of this `level` for what it pays more later on.
+pub(super) fn waits_to_pay_more(name: &str, level: i64) -> bool {
+    level < PAY_DOUBLE.0 && PAY_DOUBLE.1.contains(&name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -103,6 +103,11 @@ pub fn stranded(player: &Player, name: &str) -> bool {
     player.travel.purpose == name && player.travel.stranded >= STRANDED
 }
 
+/// Whether the walk under way is cut off, whatever it is for (see [`stranded`]).
+pub fn stranded_now(player: &Player) -> bool {
+    player.travel.stranded >= STRANDED
+}
+
 /// Where the walk for `name` is cut off by what may be the fires of the fight just won: the step, the ways found anew as they burn out, and nothing given up or gone round by the map for them.
 pub fn burns_out(player: &mut Player, name: &str) -> Option<Step> {
     if !stranded(player, name) || !player.story.lava.doubted() {
@@ -216,6 +221,9 @@ fn by_member(player: &mut Player, member: &str, item: &str, name: &str, why: &st
     let (Some(at), Some(here)) = (player.bridge.position(item)?, player.bridge.position(member)?) else { return Ok(None) };
     let d = super::distance3(here, at);
     if d <= AT_HAND {
+        if player.bridge.is("IsInvisible", item)? {
+            return Ok(None);
+        }
         log_info!(super::LOG, "{name}: {member} uses {item}, {why}");
         player.bridge.use_item(member, item, "bg3bot_use")?;
         return Ok(Some((Step::Acted(format!("{name}: a companion used it")), true)));

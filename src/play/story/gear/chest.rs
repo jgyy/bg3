@@ -7,16 +7,40 @@ use serde_json::json;
 use super::{arms, gifts_known, numbers, stat_names, step, wear, wearable_by_name, Gear, LOG};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::story::{party, walkthrough};
+use crate::play::story::{party, travel, walkthrough};
 use crate::play::{Player, Step};
 
 /// How long what the camp's chest was seen to hold is taken to lie in it.
 const HOARD_AGE: Duration = Duration::from_secs(180);
 
+/// How near the camp's chest the host walks to take things out of it, from how far it does where no walk leads nearer, and how far off a chest is the one of another camp, in metres.
+const BY: (f64, f64, f64) = (2.5, 5.0, 80.0);
+/// How long the walk up to it may take.
+const WALK: Duration = Duration::from_secs(12);
+
+/// Whether `host` stands by the camp's chest: what lies in it is out of reach otherwise. (Dressed and armed out of it from anywhere in the camp, which no player's hand can do, 2026-12-29. The
+/// chest the bot knows may be the one of the camp before, which holds the same things: from another camp nothing can be told of where its own stands.)
+pub(crate) fn by_the_chest(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(false) };
+    Ok(player.bridge.distance(host, &chest)?.is_none_or(|d| d <= BY.1 || d > BY.2))
+}
+
+/// Has `host` walk up to the camp's chest: the step on the way, None once it stands by it (or no walk leads there in time).
+fn up_to_it(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(None) };
+    if by_the_chest(player, host)? || player.story.gear.to_chest.get_or_insert_with(Instant::now).elapsed() >= WALK {
+        return Ok(None);
+    }
+    Ok((!travel::walk_up(player, host, &chest, BY.0, BY.1, "the camp's chest")?).then(|| Step::Acted("walking up to the camp's chest".into())))
+}
+
 /// What lies in the camp's chest to wear and to fight with, each with its name in the data: nothing out of camp, where nobody has a
-/// hand in it, or where the chest is not known yet.
+/// hand in it, away from it ([`by_the_chest`]), or where the chest is not known yet.
 pub(super) fn hoard(player: &mut Player, host: &str) -> Result<Vec<(String, String)>, BridgeError> {
-    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(Vec::new()) };
+    if !by_the_chest(player, host)? {
+        return Ok(Vec::new());
+    }
+    let Some(chest) = player.pack.chest.clone() else { return Ok(Vec::new()) };
     if let Some((at, held)) = &player.story.gear.hoard {
         if at.elapsed() < HOARD_AGE {
             return Ok(held.clone());
@@ -65,8 +89,15 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
             }
         }
     }
+    let members = party(player)?;
+    if player.story.gear.dressed.0 != members && player.story.gear.dressed.1 < DRESSINGS {
+        if let Some(step) = up_to_it(player, host)? {
+            return Ok(Some(step));
+        }
+    }
+    let at_hand = by_the_chest(player, host)?;
     // (A weapon the monastery's stands wait for, sent here before it was kept in the packs, is taken out again.)
-    if let Some(chest) = player.pack.chest.clone() {
+    if let Some(chest) = player.pack.chest.clone().filter(|_| at_hand) {
         for kind in crate::play::trade::arms_wanted(player)? {
             if super::kind_held(player, kind)?.is_none() {
                 if let Some(item) = player.bridge.inventory(&chest)?.into_iter().find(|item| item.contains(kind)) {
@@ -79,7 +110,7 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
         }
     }
     // (So are the smokepowder bombs, every one, while the cave-in over Nere stands: it takes two, one laid to warn the gnomes off and one thrown.)
-    if let Some(chest) = player.pack.chest.clone() {
+    if let Some(chest) = player.pack.chest.clone().filter(|_| at_hand) {
         if super::super::bombs_owed(player)? {
             if let Some(item) = player.bridge.inventory(&chest)?.into_iter().find(|item| item.contains(super::super::BOMB_KIND)) {
                 log_info!(LOG, "{item} is taken out of the camp's chest for the cave-in over Nere");
@@ -88,7 +119,6 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
             }
         }
     }
-    let members = party(player)?;
     if player.story.gear.dressed.0 != members {
         if player.story.gear.dressed.1 >= DRESSINGS {
             return Ok(None);
@@ -107,6 +137,7 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
 impl Gear {
     /// The party is out of its camp: the next time it comes there everybody is looked over once more.
     fn left_camp(&mut self) {
+        self.to_chest = None;
         if self.dressed.1 > 0 {
             self.dressed = (Vec::new(), 0);
             self.hoard = None;

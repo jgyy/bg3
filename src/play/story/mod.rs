@@ -129,7 +129,7 @@ const GUIDANCE_TIME: Duration = Duration::from_secs(3);
 /// How long one party member's try at something is given before the next member's.
 const TRY_STEP: Duration = Duration::from_secs(8);
 /// How far from an item, or from what holds it, the character may take it at most, where no walk leads nearer.
-const TAKE_RANGE: f64 = 6.0;
+const TAKE_RANGE: f64 = 4.0;
 /// How close the character walks before attacking an object (a cantrip reaches 18 m).
 const ATTACK_RANGE: f64 = 15.0;
 
@@ -792,7 +792,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (A long walk is begun from the waypoint nearest its end, a hunt's to its prey too, one kept to no part of the
     // level, and a side matter no walk comes near is left.)
     if !player.travel.solo && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
-        if let Some(bound) = orders::bound_anew(player, &host, o)? {
+        if let Some(bound) = sides::bound_anew(player, &host, o)? {
             match waypoint::reach(player, &host, &bound, o.optional)? {
                 waypoint::Reach::Walk => {}
                 waypoint::Reach::Travel(place) => {

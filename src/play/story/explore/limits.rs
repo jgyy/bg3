@@ -216,7 +216,7 @@ pub(crate) struct Warned(Vec<(String, String, [f64; 6])>);
 
 impl Warned {
     /// The boxes of `level` the party was warned off.
-    fn boxes<'a>(&'a self, level: &'a str) -> impl Iterator<Item = [f64; 6]> + 'a {
+    pub(crate) fn boxes<'a>(&'a self, level: &'a str) -> impl Iterator<Item = [f64; 6]> + 'a {
         self.0.iter().filter(move |(of, _, _)| of == level).map(|(_, _, boxed)| *boxed)
     }
 

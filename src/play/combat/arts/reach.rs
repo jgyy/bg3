@@ -108,12 +108,15 @@ const DOWN: f64 = 5.0;
 /// How many footholds on the way are asked about at most.
 const STONES: usize = 6;
 
+/// How far one has gone from where a flight or a jump began for it to have been made, in metres: it takes the metres it takes, however short it was.
+const SHUFFLED: f64 = 1.2;
+
 /// What is left to `who` of its turn's metres: what the game says, less what its flights took and the game did not count.
 pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) -> Result<f64, BridgeError> {
     let left = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
     if let Some((from, had, takes)) = t.flight.take() {
         // (One the game refused takes nothing, though the walker may have shuffled a step for it.)
-        if player.bridge.position(who)?.is_some_and(|at| apart(from, at) > takes.max(1.0)) {
+        if player.bridge.position(who)?.is_some_and(|at| apart(from, at) > SHUFFLED) {
             t.flown += (takes - (had - left).max(0.0)).max(0.0);
             log_info!(LOG, "{who} flew over ({takes:.1} of its metres; the game says {left:.1} are left, of {had:.1})");
         }

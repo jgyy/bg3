@@ -51,7 +51,7 @@ const FAR_SHOP: f64 = 350.0;
 /// How far off a shop is gone to in a campaign played for its quests: for want of healing, and for want of nothing (one passed by). What is wished for by name is gone to wherever it is sold.
 /// (Of the 13 km walked in a morning nearly 3 were from shop to shop, for a flask of fire here and there with eighteen healing potions in the packs, 2026-12-26: "help to be more efficient in
 /// walking around", the user.)
-const WALKS: (f64, f64) = (150.0, 30.0);
+const WALKS: (f64, f64) = (80.0, 30.0);
 /// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
 /// Last Light, is not walked to from it).
 const CAMP_WIDE: f64 = 80.0;

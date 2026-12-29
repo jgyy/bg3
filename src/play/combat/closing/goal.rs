@@ -166,6 +166,8 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         if !player.bridge.use_spell(who, "Target_MainHandAttack", item)? {
             log_warning!(LOG, "the engine refused the attack");
         }
+        // (The turn's action, as a blow at anybody is: it was struck for nothing, and the enemy after it, 2026-12-29.)
+        t.actions = t.actions.saturating_sub(1);
         // (One blow a turn: the game tells nothing of a blow at a thing, and the Nightsong was ordered a hundred at the High Hall's
         // statue in eighty seconds, none of which took off a hit point, 2026-12-17.)
         t.out_of_reach.push(item.to_string());

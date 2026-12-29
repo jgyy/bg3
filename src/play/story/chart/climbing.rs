@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::doors::{closed, try_door};
+use super::doors::{barred, closed, try_door};
 use super::jumps::{SHORT_JUMP, TAKEN_UP};
 use super::ladders::GATES;
 use super::{jumps, passages, take, LOG};
@@ -32,6 +32,10 @@ const NOT_STIRRED: f64 = 0.6;
 const CLIMB_TIME: Duration = Duration::from_secs(5);
 /// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
 const GAP_ORDERS: usize = 2;
+/// How near what came open a climb or a gap begins or ends that may be tried again, in metres.
+const CAME_OPEN_BY: f64 = 8.0;
+/// How long a wall or a gate is given to open once its lever is pulled, before what lies behind it is taken for shut off.
+const LEVER_TAKES: Duration = Duration::from_secs(4);
 /// How many times one walker takes one ladder within [`CLIMBS_WITHIN`].
 const CLIMBS_MOST: usize = 3;
 /// How long a ladder taken counts against [`CLIMBS_MOST`].
@@ -99,7 +103,18 @@ impl Jumping {
     pub(super) fn under_way(&self, time: Duration) -> bool {
         self.since.elapsed() < time || self.moved.1 > self.since && self.moved.1.elapsed() < ON_ITS_WAY.0 && self.since.elapsed() < ON_ITS_WAY.1
     }
+
+    /// Whether the game has the jumper, at `at` now, walk round for a place to jump from instead of jumping.
+    pub(super) fn sent_about(&self, at: Pos) -> bool {
+        let farther = flat_distance(at, self.landing) - flat_distance(self.from, self.landing);
+        farther > SENT_ABOUT.0 || farther > SENT_ABOUT.1 && self.since.elapsed() > SENT_ABOUT.2
+    }
 }
+
+/// How much farther from its landing than where it was ordered a jumper is for the game to have sent it round on foot, in metres: at once, and once the jump was ordered so long ago. (Told to
+/// jump a railing of Crimson Draughts, Shadowheart was walked forty metres round and down a rope ladder, the others standing where she had left them for sixteen seconds, 2026-12-29. Of 269
+/// jumps made that day none had gone back five metres, and what had gone back four for five seconds made none.)
+const SENT_ABOUT: (f64, f64, Duration) = (6.0, 4.0, Duration::from_secs(5));
 
 /// The ring by which the two buttons of the Arcane Tower's lift are seen that lead to its hidden floor (`Act1_UND_ArcaneTower.txt`: they are there only while its wearer stands on the lift).
 pub(crate) const LIFT_RING: &str = "S_UND_ArcaneTower_SecretRing_a5903973-28eb-4d41-a0b9-478680492145";
@@ -252,6 +267,16 @@ pub(crate) fn mid_jump(player: &Player, who: &str) -> bool {
     aloft(last.at.elapsed(), word, player.state.unanswered(who, last.seq, last.at, TAKEN_UP))
 }
 
+/// Whether `who`, in the middle of a jump, is off the ground it jumped from: the game has told that the jump's cast is over.
+pub(crate) fn off_the_lip(player: &Player, who: &str) -> bool {
+    let Some((seq, ..)) = player.state.begun.get(guid(who)).filter(|(_, spell, _)| spell == JUMP) else { return false };
+    // (Told to jump again since, it stands at a lip once more.)
+    if player.travel.chart.ordered.get(guid(who)).is_some_and(|last| last.seq > *seq) {
+        return false;
+    }
+    player.state.casts.get(guid(who)).is_some_and(|casts| casts.iter().any(|cast| cast.seq > *seq && cast.spell == JUMP && !cast.refused))
+}
+
 /// The jump every character has.
 const JUMP: &str = "Projectile_Jump";
 /// How long after the game has told that a jump's cast is over the jumper is held to be in the air still, in the game's time. (Measured, 2026-12-27: it lands within 60 ms of it, jumps a
@@ -289,6 +314,23 @@ pub(super) fn on_its_way_up(player: &mut Player, who: &str, at: Pos) -> Result<b
 /// What a climb without an item to `far` is noted under.
 fn over_to(far: Pos) -> String {
     format!("{:.0},{:.0}", far[0], far[2])
+}
+
+impl super::Chart {
+    /// Something that may work a door, a wall or a gate was just used.
+    pub(crate) fn lever_pulled(&mut self) {
+        self.worked = Some(Instant::now());
+    }
+
+    /// Lets the climbs and gaps by `spots`, where something came open, in to the ways again, whatever was tried there in vain before.
+    pub(super) fn let_in_again(&mut self, spots: &[Pos]) {
+        let by = |key: &str| {
+            let at = key.split_once(',').and_then(|(x, z)| Some((x.parse::<f64>().ok()?, z.parse::<f64>().ok()?)));
+            at.is_some_and(|(x, z)| spots.iter().any(|spot| (spot[0] - x).hypot(spot[2] - z) <= CAME_OPEN_BY))
+        };
+        self.tired.retain(|key, _| !by(key));
+        self.climbs.retain(|(_, key, _)| !by(key));
+    }
 }
 
 /// Ends the wait on the climbs without an item `who` was ordered over of late, its walk stalled: the walker is not on its way over
@@ -353,6 +395,18 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
                 return try_door(player, who, &door, spot, name);
             }
         }
+        // (What stands shut in between is no climb tried in vain, and the wall whose lever was just pulled is waited for: the Knights of the Shield's secret wall counted as two tries within six
+        // seconds, the gap in it was left out of the ways for hours though it stood open by then, and the party went 500 m through the city and the sewers for a wardrobe 16 m off, 2026-12-29.)
+        if let Some(shut) = player.bridge.position(who)?.map(|at| barred(player, at, far)).transpose()?.flatten() {
+            if player.travel.chart.worked.is_some_and(|at| at.elapsed() < LEVER_TAKES) {
+                return Ok(true);
+            }
+            log_info!(LOG, "{name}: {shut} stands shut before the climb to [{key}]: left out of the ways until it opens");
+            let now = Instant::now();
+            player.travel.chart.tired.insert(key, now.checked_sub(passages::TIRED.saturating_sub(BEHIND_A_DOOR)).unwrap_or(now));
+            player.travel.chart.way = None;
+            return Ok(false);
+        }
         log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
         if let Some(at) = player.bridge.position(who)? {
             player.travel.chart.climbed_from.insert(guid(who).to_string(), (at, far));
@@ -411,7 +465,7 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         log_info!(LOG, "{name}: {ladder} leads {who} nowhere (too small for it, perhaps): not taken again");
         return Ok(false);
     }
-    if mine.len() >= CLIMBS_MOST {
+    if mine.len() >= CLIMBS_MOST && !only_way_out(player, who, ladder)? {
         log_info!(LOG, "{name}: {who} has taken the {ladder} {} times of late: not again for now (no going up and down it)", mine.len());
         // (One sent up and down so climbs on of itself, by the orders the game still holds: cut off. A companion led stood
         // at a ladder's head for seven minutes, climbing, and the party waited for it.)
@@ -442,6 +496,23 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         player.arrival.order(foot, far, Instant::now());
     }
     take(player, who, ladder, far)
+}
+
+/// Whether nothing but `ladder` leads `who` out of where it stands: it is taken then however often it was of late. (Up in the temple's belfry for the fourth time in three minutes, the party had the
+/// one ladder down shut to it for going up and down it, and stood there: "now characters paused fix it", the user, 2026-12-29.)
+fn only_way_out(player: &mut Player, who: &str, ladder: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    let before = player.travel.chart.tired.insert(ladder.to_string(), Instant::now());
+    let shut_in = super::cramped(player, who, at);
+    match before {
+        Some(before) => player.travel.chart.tired.insert(ladder.to_string(), before),
+        None => player.travel.chart.tired.remove(ladder),
+    };
+    let shut_in = shut_in?;
+    if shut_in {
+        log_info!(LOG, "the {ladder} is the only way out of where {who} stands: taken once more");
+    }
+    Ok(shut_in)
 }
 
 /// How far apart the ground under a jump's line is asked about, in metres; how many such spots in a row with none make the jump one

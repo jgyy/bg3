@@ -47,6 +47,56 @@ pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Resu
     Ok(walks.into_iter().take(ASKED).find(|(_, walks)| walks.gap(to, within).is_some()).map(|(name, _)| name))
 }
 
+/// A walk that ended short of its target with no way on: where the target lies, where the walk ended, and when.
+#[derive(Debug, Clone)]
+pub(super) struct DeadEnd {
+    /// where the target lies
+    to: Pos,
+    /// where the walk to it ended
+    end: Pos,
+    /// when
+    at: Instant,
+}
+
+/// How long a walk that came to a dead end is held to end there, and how soon after it the same step may look at it afresh.
+const DEAD: (Duration, Duration) = (Duration::from_secs(1800), Duration::from_secs(60));
+/// How far short of its target a walk may end for its end to tell of the ways to the target, in metres.
+const DEAD_NEAR: f64 = 60.0;
+/// How near a target that came to a dead end another lies for the ways to it to end there too, in metres.
+const SAME_PLACE: f64 = 12.0;
+/// How near a dead end a way comes by that leads up to it, across and in height, and how long a walk joins the two at the most, in metres. (A ledge beside the way, shut off from it, is none.)
+const COMES_BY: (f64, f64, f64) = (10.0, 8.0, 40.0);
+
+/// Notes that the walk to `to` ended at `end` with no way on.
+pub(super) fn note_dead_end(player: &mut Player, end: Pos, to: Pos) {
+    if flat_distance(end, to) > DEAD_NEAR {
+        return;
+    }
+    let dead = &mut player.story.waypoints.dead;
+    dead.retain(|d| d.at.elapsed() < DEAD.0 && (flat_distance(d.to, to) > 1.0 || flat_distance(d.end, end) > SAME_PLACE));
+    dead.push(DeadEnd { to, end, at: Instant::now() });
+}
+
+/// Whether the way from `from` to `to` only leads up to where a walk to it ended with no way on at least `ago` before. (The map took the walled belfry of the Open Hand Temple for the way to the
+/// tressym's nest on its roof: the party stood in it, went off to two waypoints and walked back into it from each, and a third time for the letters beside her: 600 m in three minutes, 2026-12-29.)
+fn into_a_dead_end(player: &mut Player, host: &str, from: Pos, to: Pos, ago: Duration) -> Result<bool, BridgeError> {
+    let of_it = |d: &&DeadEnd| (ago..DEAD.0).contains(&d.at.elapsed()) && flat_distance(d.to, to) <= SAME_PLACE;
+    let ends: Vec<Pos> = player.story.waypoints.dead.iter().filter(of_it).map(|d| d.end).collect();
+    for end in ends {
+        let Some(by) = chart::comes_by(player, host, (from, to), end, (COMES_BY.0, COMES_BY.1))? else { continue };
+        if flat_distance(by, end) < 1.0 || chart::walk_length(player, host, end, by)?.is_some_and(|walk| walk <= COMES_BY.2) {
+            crate::log_info!(super::LOG, "the way to [{:.0}, {:.0}, {:.0}] leads to the dead end at [{:.0}, {:.0}, {:.0}] again: not taken", to[0], to[1], to[2], end[0], end[1], end[2]);
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a journey to the waypoint at `at` only leads up to a dead end the party has just come to on its way to `to`.
+pub(super) fn leads_back(player: &mut Player, host: &str, at: Pos, to: Pos) -> Result<bool, BridgeError> {
+    into_a_dead_end(player, host, at, to, Duration::ZERO)
+}
+
 /// How a target is come to.
 pub enum Reach {
     /// by a walk from where the party stands (or the map cannot tell)
@@ -220,6 +270,9 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(Reach::Walk) };
     // (A side matter whose target stands in another land (a companion left behind in the last one) is not walked to.)
     if side && matches!((player.bridge.region(host)?, player.bridge.region(target)?), (Some(here), Some(there)) if here != there) {
+        return Ok(Reach::Nowhere);
+    }
+    if side && into_a_dead_end(player, host, from, to, DEAD.1)? {
         return Ok(Reach::Nowhere);
     }
     let here = chart::walk_length(player, host, from, to)?;

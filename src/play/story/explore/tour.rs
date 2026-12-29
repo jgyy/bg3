@@ -213,6 +213,7 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
         Stop::Tool(_) if quests && !ship => walk <= super::tinker::TOOL_TRIP,
         Stop::Thing(Had::Loose, _) if quests && !ship => walk <= LOOSE_TRIP,
         // (Bare ground far off is no trip of its own where a guide tells what the land holds, nor is a mere way in: what it leads into has places of its own.)
+        Stop::Ground(t) if explorer.everywhere && !ship && !explorer.route.is_empty() && !guide::guided(t.key) => walk <= BARE_TRIP,
         Stop::Ground(t) => {
             ship || walk <= TRIP
                 && (explorer.everywhere && worth_walking(Some(level), open, t, walk, true)
@@ -305,7 +306,9 @@ impl Explorer {
         if let Some((_, tile, walk)) = pick {
             return Some((tile, walk));
         }
-        let swept = |t: &Tile, walk: f64| self.everywhere && worth_walking(level, open, t, walk, true) || self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
+        let swept = |t: &Tile, walk: f64| {
+            self.everywhere && worth_walking(level, open, t, walk, true) || self.route.is_empty() || guide::guided(t.key) || walk <= if self.everywhere { BARE_TRIP } else { GROUND_TRIP }
+        };
         let walks: &[Option<f64>] = &open.iter().zip(walks).map(|(t, w)| w.filter(|w| swept(t, *w))).collect::<Vec<_>>();
         let only = |keep: &dyn Fn(&Tile) -> bool| -> Vec<Option<f64>> { open.iter().zip(walks).map(|(t, w)| w.filter(|_| keep(t))).collect() };
         let here = only(&|t| self.area.is_some() && self.area_of(t.key) == self.area.as_deref());

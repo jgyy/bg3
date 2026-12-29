@@ -19,8 +19,17 @@ use crate::play::{Player, Step};
 /// How far off unseen ground may lie to be looked at in passing, in metres, and how far above or below.
 const ASIDE: (f64, f64) = (80.0, 8.0);
 /// How many more metres, at most, are walked for a lone piece of it, how many more for each other piece about it, and up to what in all. (Seventeen pieces about Oliver's house and twenty-six
-/// north of the battlefield were left by the way for a journey of their own, one piece after the other a little too far off: "be more efficient when roaming", the user, 2026-12-29.)
-const MORE: (f64, f64, f64) = (45.0, 6.0, 120.0);
+/// north of the battlefield were left by the way for a journey of their own, one piece after the other a little too far off: "be more efficient when roaming", the user, 2026-12-29. But 115 metres more for two scrolls on a table, on the way to the fight that gave the eleventh level, that evening: a step out of the way, and no
+/// walk of its own.)
+const MORE: (f64, f64, f64) = (20.0, 4.0, 45.0);
+/// How many more metres, at most, are walked for a piece of bare ground, with none of a guide's places on it: a step out of the way. ("still quite a lot of roaming around not doing much fix it",
+/// the user, 2026-12-29: up to forty-five were, and there was nothing there.)
+const BARE_MORE: f64 = 12.0;
+/// How many more metres, at most, are walked aside on the way of one objective, all its looks aside taken together. (Each was measured from where the last had led: 115, 58, 46, 103, 27, 52 and 50
+/// metres more, one after another, made a way of 193 m to the Elfsong one of over five hundred: "a lot of back and forth fix it", the user, 2026-12-29.)
+const IN_ALL: f64 = 40.0;
+/// The level at which the Lower City's fights no longer go before all else there: till then nothing is looked at aside (see `nearest`'s fights first).
+const FIGHTS_OVER: (&str, i64) = ("CTY_Main_A", 12);
 /// How far from a piece of ground another counts as being about it, in metres, and how far above or below.
 const ABOUT: (f64, f64) = (40.0, 10.0);
 /// How near the end of the way one of the round's stops is the one walked to, in metres.
@@ -46,6 +55,8 @@ pub(in crate::play::story::explore) struct Aside {
     going: Option<(Tile, Instant, Instant)>,
     /// those tried, and those found too long a walk, of this level
     tried: (String, BTreeSet<[i32; 3]>),
+    /// how many metres more were walked for them on the way of which objective
+    spent: (&'static str, f64),
 }
 
 impl Aside {
@@ -101,7 +112,8 @@ fn aside_of(a: Pos, b: Pos, spot: Pos) -> f64 {
 pub(crate) fn leaves_room(player: &Player, o: &Objective, level: &str, round: Goal) -> bool {
     let lead = player.story.lead;
     let waits = !(o.held || o.stays || o.sleepless || o.guided || o.alone || o.apart || o.hurried || o.unsaved) && o.unseen.is_empty() && o.wards.is_empty();
-    lead.everywhere && !lead.urge && waits && o.level == level && o.goal != round && !player.travel.solo && to_come(player, level, round).is_some()
+    let fights = level == FIGHTS_OVER.0 && lead.level < FIGHTS_OVER.1;
+    lead.everywhere && !lead.urge && !fights && waits && o.level == level && o.goal != round && !player.travel.solo && to_come(player, level, round).is_some()
 }
 
 /// The first of the land's own rounds of the kind `round` that is still to come.
@@ -159,7 +171,9 @@ pub(crate) fn step(player: &mut Player, who: &str, o: &Objective) -> Result<Opti
         // (Nor away from somebody who is being walked up to: between Father Lorgan's body and the circus's fence the party was turned round three times in six seconds, 2026-12-29.)
         None if player.story.talkers.walks_up() => return Ok(None),
         None => {
-            let Some((tile, more)) = chosen(player, who, &level, from)? else { return Ok(None) };
+            let spent = Some(player.story.explore.aside.spent).filter(|(of, _)| *of == o.name).map_or(0.0, |(_, metres)| metres);
+            let Some((tile, more)) = chosen(player, who, &level, from, IN_ALL - spent)? else { return Ok(None) };
+            player.story.explore.aside.spent = (o.name, spent + more);
             let what = guide::name(&level, tile.key).unwrap_or_else(|| "the ground".to_string());
             log_info!(LOG, "{}: a look aside at {what} at [{:.0}, {:.0}, {:.0}], {more:.0} m more of a walk", o.name, tile.spot[0], tile.spot[1], tile.spot[2]);
             player.story.explore.aside.tried.1.insert(tile.key);
@@ -187,7 +201,7 @@ fn worth(unseen: &[Pos], spot: Pos) -> f64 {
 }
 
 /// The unseen ground near the way under way that costs the fewest metres more to look at now, with how many; None when none is worth it, or it is come nearer to farther on.
-fn chosen(player: &mut Player, who: &str, level: &str, from: Pos) -> Result<Option<(Tile, f64)>, BridgeError> {
+fn chosen(player: &mut Player, who: &str, level: &str, from: Pos, left: f64) -> Result<Option<(Tile, f64)>, BridgeError> {
     let Some(ahead) = chart::ahead(player, from) else { return Ok(None) };
     if !open(player, who, level, Goal::Explore)? {
         return Ok(None);
@@ -210,7 +224,9 @@ fn chosen(player: &mut Player, who: &str, level: &str, from: Pos) -> Result<Opti
         .map(|t| {
             let reach = walled::sight(level, &t, false).0;
             let (more, later) = costs(&ahead, from, t.spot, reach);
-            let worth = if from_the_round(end, stops, t.spot, reach) + LATER_ON.0 < more { 0.0 } else { worth(&spots, t.spot) };
+            // (What a quest does is a step of its own, and gone to as such.)
+            let most = if guide::guided(t.key) && !guide::nothing_to_see(level, t.key) && !guide::a_quest_s(level, t.key) { left } else { BARE_MORE.min(left) };
+            let worth = if from_the_round(end, stops, t.spot, reach) + LATER_ON.0 < more { 0.0 } else { worth(&spots, t.spot).min(most) };
             (t, more, later, worth)
         })
         // (What the way itself brings into sight costs nothing, and what it comes nearer to is looked at from there.)

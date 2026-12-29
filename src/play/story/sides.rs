@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::upkeep::busk;
-use super::{gear, loot, Goal, Objective, Player, Step, Story};
+use super::{gear, loot, target, travel, Goal, Ground, Objective, Player, Step, Story};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -76,8 +76,9 @@ struct Stand {
     steps: u32,
 }
 
-/// How long after a deed done unseen a guard who asks is taken to ask about it, and how many times the party is caught for one before it is left.
-const DEED: (Duration, u32) = (Duration::from_secs(150), 2);
+/// How long after a deed done unseen a guard who asks is taken to ask about it, and how many times the party is caught for one before it is left: once, for a save loaded to try one's luck
+/// again is no player's way.
+const DEED: (Duration, u32) = (Duration::from_secs(150), 1);
 
 /// What the guard remembers.
 #[derive(Debug, Clone, Default)]
@@ -135,6 +136,36 @@ impl Sides {
     pub(super) fn loaded(&mut self) {
         *self = Sides { crashing: std::mem::take(&mut self.crashing), caught: std::mem::take(&mut self.caught), ..Sides::default() };
     }
+}
+
+/// What the way to the objective is weighed by: what it is after, or the hunt's prey; for a platform ride, the call
+/// stone nearest `who` (the lever lies on the platform, which may stand at the other end of its shaft: the Gauntlet's
+/// disc, and every step below it, was given up so).
+fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
+    if let Goal::Ride(_, calls) = o.goal {
+        if let Some(call) = travel::call_stone(player, who, calls)? {
+            return Ok(Some(call));
+        }
+    }
+    Ok(target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string)))
+}
+
+/// How far what an objective walks to goes from where it stood for the way to it to be weighed anew, in metres.
+const GONE_ELSEWHERE: f64 = 150.0;
+
+/// What the objective walks to, where the way to it is to be weighed now (a walk, a journey first, or no way): once as the
+/// objective is taken up, and again when it has gone elsewhere since. (Halsin stood by the shore as his talk was taken up and
+/// went to camp with Thaniel a moment later: the party stood five minutes asking for a walk to a camp no walk leads to,
+/// 2026-12-15.)
+pub(super) fn bound_anew(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
+    let Some(bound) = bound_of(player, who, o)? else { return Ok(None) };
+    let at = player.bridge.position(&bound)?;
+    let stays = |was: &Option<Pos>| was.zip(at).is_none_or(|(was, at)| crate::bridge::osi::flat_distance(was, at) < GONE_ELSEWHERE);
+    if player.story.reach_asked.as_ref().is_some_and(|(name, asked, was)| *name == o.name && *asked == bound && stays(was)) {
+        return Ok(None);
+    }
+    player.story.reach_asked = Some((o.name, bound.clone(), at));
+    Ok(Some(bound))
 }
 
 impl Story {
@@ -379,17 +410,16 @@ mod tests {
     }
 
     #[test]
-    fn a_deed_the_party_is_caught_for_twice_is_left() {
+    fn a_deed_the_party_is_caught_for_is_left() {
         let mut story = Story::default();
         assert_eq!(story.caught(), None, "nothing was done");
         let deed = MAIN_LINE.iter().find(|o| o.unwatched && o.optional).expect("there are deeds nobody is to see").name;
         story.sides.did_unseen(deed);
-        assert_eq!(story.caught(), Some((deed, false)));
+        assert_eq!(story.caught(), Some((deed, true)), "the load after it is no second try");
+        assert!(story.given_up().contains_key(deed));
         story.loaded();
         assert_eq!(story.caught(), None, "the save is from before it");
-        story.sides.did_unseen(deed);
-        assert_eq!(story.caught(), Some((deed, true)), "the load does not make it a first time again");
-        assert!(story.given_up().contains_key(deed));
+        assert!(story.given_up().contains_key(deed), "nor does the load take back that it was given up");
     }
 
     #[test]

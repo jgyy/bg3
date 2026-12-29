@@ -30,6 +30,8 @@ const WALK_TIME: Duration = Duration::from_secs(20);
 /// How near the spot of a clear shot one stands who gets no nearer, in metres, and how long after it was chosen that is taken for being there. (Gale stood a step and a half off it, where the
 /// map had the way at its end, and was ordered there again every two seconds till the barrel in the counsellor's way was given up, fifteen seconds of them, 2026-12-28.)
 const THERE: (f64, Duration) = (2.5, Duration::from_secs(4));
+/// How far from the spot of another's clear shot the host stands to go along to it, and how far from the thing itself such a spot is, in metres: no nearer, what is shot at may burst.
+const ALONG: (f64, f64) = (3.0, 6.0);
 /// How much of the line to a thing, at its end, is the thing's own: rubble and doors are walls to the map themselves, in metres.
 const OWN: f64 = 2.0;
 
@@ -79,6 +81,15 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
     let Some(spot) = spot.filter(|spot| flat_distance(from, *spot) > near && since.elapsed() < WALK_TIME) else { return Ok(None) };
     let towards = format!("a clear shot at {obj}");
     player.travel.heading(&towards, o.name);
+    // (The host goes along with one of the others: whoever is linked to it follows it, and was drawn back from half way, every time. Gale went to and fro two metres from where he was to
+    // cast from, the host still behind him, till the doll that hexed Mayrina was given up, 2026-12-29.)
+    if let Some(host) = player.story.host().filter(|host| !same(host, who) && !o.stays && flat_distance(spot, at) > ALONG.1).map(str::to_string) {
+        if let Some(here) = player.bridge.position(&host)?.filter(|here| flat_distance(*here, spot) > ALONG.0) {
+            if chart::hop(player, &host, here, spot, &towards, o.name)? != Some(true) {
+                travel::walk_to(player, &host, spot, "bg3bot_stand")?;
+            }
+        }
+    }
     if chart::hop(player, who, from, spot, &towards, o.name)? != Some(true) {
         travel::walk_to(player, who, spot, "bg3bot_stand")?;
     }

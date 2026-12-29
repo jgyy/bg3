@@ -89,9 +89,13 @@ fn odds(intelligence: i64) -> f64 {
     (((21 + bonus - DIFFICULTY) as f64) / 20.0).clamp(0.05, 0.95)
 }
 
-/// How many turns `metres` of way take, `steps` of them gone by a step through the mists.
+/// How far one gets in a turn on foot alone, in metres.
+const A_WALK: f64 = 9.0;
+
+/// How many turns it takes to be `metres` of way on, `steps` of them gone by a step through the mists, and to have an action left there: the last turn's way is walked, not dashed.
 fn turns_for(metres: f64, steps: f64) -> i64 {
-    (((metres - AT_HAND - steps).max(0.0)) / A_TURN).ceil().max(1.0) as i64
+    let way = (metres - AT_HAND - steps).max(0.0);
+    1 + ((way - A_WALK).max(0.0) / A_TURN).ceil() as i64
 }
 
 /// Which of `hands` takes the switch apart: of those who are there in time the likeliest, the nearest of them where several are; where
@@ -218,10 +222,16 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
     for ((switch, at, hands), chosen) in switches.into_iter().zip(given) {
         let Some(mine) = chosen.filter(|i| same(&party[*i], who)).and_then(|i| hands[i]) else { continue };
         if player.bridge.distance(who, switch)?.is_some_and(|d| d <= AT_HAND) {
+            // (An action, as the game's own list of what its uses cost has it: one who dashed there takes it apart in its next turn. It was free, 2026-12-29.)
+            if t.actions == 0 {
+                t.ready = Some(" (at the switch, its action spent)");
+                return Ok(None);
+            }
+            t.actions -= 1;
             log_info!(LOG, "{who} takes {switch} apart ({:.0}% likely)", 100.0 * mine.odds);
             player.combat.fuses.in_hand = Some((switch, Instant::now()));
             player.bridge.use_item(who, switch, "bg3bot_use")?;
-            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: true, at: None });
             return Ok(Some(Step::Acted(format!("took {switch} in hand"))));
         }
         if let Some(step) = throne::go(player, who, t, switch, at, mine.far, movement, true)? {
@@ -270,7 +280,8 @@ mod tests {
     #[test]
     fn two_lit_at_once_are_two_peoples() {
         let hand = |far: f64, has: i64| Some(Hand { odds: 1.0, takes: turns_for(far, 0.0), has, far });
-        let (near, by_one) = (vec![hand(3.0, 1), hand(12.0, 1), None], vec![hand(5.0, 1), hand(40.0, 1), None]);
+        let (near, by_one) = (vec![hand(3.0, 1), hand(10.0, 1), None], vec![hand(5.0, 1), hand(40.0, 1), None]);
+        assert_eq!(turns_for(12.0, 0.0), 2, "a walk alone leaves an action for the switch, and a dash does not");
         assert_eq!(share(&[near.clone(), by_one.clone()], &[]), [Some(1), Some(0)], "the one only the first gets to is theirs");
         assert_eq!(share(&[near.clone(), by_one.clone()], &[Some(0), None]), [Some(0), Some(1)], "whoever has set out for one keeps it, and the other goes for the second");
         assert_eq!(share(std::slice::from_ref(&near), &[]), [Some(0)], "one alone goes to the nearest");

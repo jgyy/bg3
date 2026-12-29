@@ -20,7 +20,7 @@ use crate::{log_debug, log_info};
 /// By how much the Persuasion of another of the party must be over the host's for them to do the trading.
 const BETTER_BY: i64 = 2;
 /// How near the trader they must have come, in metres.
-const BESIDE: f64 = 9.0;
+const BESIDE: f64 = 5.0;
 /// How long they are waited for, the host standing by the trader.
 const COMES_UP: Duration = Duration::from_secs(4);
 /// What the name of a heap of gold has in it.

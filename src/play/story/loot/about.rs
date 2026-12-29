@@ -149,18 +149,20 @@ pub(super) fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
         asks.push(json!({ "query": "IsLocked", "args": [n, null] }));
         asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
         asks.push(json!({ "query": "IsContainer", "args": [n, null] }));
+        asks.push(json!({ "query": "IsInvisible", "args": [n, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
     let unopened = unopened(player, &names);
     for (i, n) in names.iter().enumerate() {
-        let arg = |k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
+        let arg = |k: usize, at: usize| answers.get(6 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
         let full = arg(0, 1).and_then(Value::as_i64) == Some(0) || unopened.contains(n);
         let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
         let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
         let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
         // (A crate that is scenery holds things and opens for nobody: the ship's two on its platforms were walked
         // to again at every start, down a ladder and back up.)
-        let opens = arg(4, 1).and_then(Value::as_i64) == Some(1);
+        // (Nor is one there that nobody has noticed: what digs one up, or sees it, tells of it: see [`super::Loot::unearthed`] and the finds.)
+        let opens = arg(4, 1).and_then(Value::as_i64) == Some(1) && arg(5, 1).and_then(Value::as_i64) != Some(1);
         if let (true, true, Some(at)) = (full && opens, free, at) {
             found.push((n.clone(), [at[0], at[1], at[2]]));
             // (A locked one is picked, where nobody could see it done: see `lock`.)
@@ -219,6 +221,11 @@ pub(super) fn turn_from(player: &mut Player, cache: String, off: f64) {
     } else {
         player.story.loot.round.insert(cache);
     }
+}
+
+/// Whether the story gives `body` no name of its own: one of the watch, called up for a fight.
+pub(super) fn nameless(body: &str) -> bool {
+    !body.starts_with("S_")
 }
 
 /// How the walk to `thing` goes: a long way round is not made for it (through caves below for something a few steps off),

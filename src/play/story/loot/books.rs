@@ -86,6 +86,15 @@ pub(crate) fn readable(item: &str) -> bool {
     READABLE.iter().any(|w| item.contains(w)) && !NOT_READABLE.iter().any(|w| item.contains(w))
 }
 
+/// Whether `a` and `b` are copies of one text: something to read, called the same but for the number at the end.
+pub(super) fn a_copy(a: &str, b: &str) -> bool {
+    let title = |item: &str| {
+        let named = item.strip_suffix(guid(item)).unwrap_or(item);
+        named.trim_end_matches(|c: char| c == '_' || c.is_ascii_digit()).to_string()
+    };
+    readable(a) && title(a) == title(b)
+}
+
 /// The next unread book the party carries, and who carries it.
 fn unread(player: &mut Player) -> Result<Option<(String, String)>, BridgeError> {
     for member in crate::play::story::party(player)? {
@@ -153,6 +162,13 @@ pub(crate) fn out_of_the_packs(player: &mut Player, up: bool, book: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_copy_of_a_text_is_enough() {
+        let one = "S_LOW_NightsongPamphlet_001_ff7fa76b-a555-4c37-a32a-e4834153a6cf";
+        assert!(a_copy("S_LOW_NightsongPamphlet_000_40ad72cb-ae54-4b45-a4ce-d9c85d61611d", one));
+        assert!(!a_copy("S_LOW_FireworksHouse_AveryNote_40ad72cb-ae54-4b45-a4ce-d9c85d61611d", one));
+    }
 
     #[test]
     fn a_save_loaded_forgets_the_books_read_after_it() {

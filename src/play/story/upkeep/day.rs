@@ -103,6 +103,8 @@ pub(super) struct DayCast {
     left: (&'static [&'static str], String),
     /// what was written down for it
     paid: Cost,
+    /// what was ordered (the spell, or the same from a higher slot), and the newest event then
+    order: (String, i64),
 }
 
 /// Whether `who` bears one of `statuses`.
@@ -149,8 +151,19 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
         if !cast.left.0.is_empty() && !bears(player, &cast.left.1, cast.left.0)? {
             // (Once more in a while: a fight's end or a scene cuts a casting short, and Gale went into the third act without his ward for the whole run, 2026-12-29.)
             let again = player.story.upkeep.day_refused.insert((format!("{} once", cast.caster), cast.spell));
-            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is {}", cast.caster, cast.spell, if again { "cast once more" } else { "left be" });
-            player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
+            // (A spell the game did cast is spent, though a scene ended it a moment later.)
+            let spent = player.state.has_cast(&cast.caster, cast.order.1, &cast.order.0);
+            log_info!(
+                LOG,
+                "{}'s {} did not take hold: its cost is {}, and it is {}",
+                cast.caster,
+                cast.spell,
+                if spent { "spent" } else { "given back" },
+                if again { "cast once more" } else { "left be" }
+            );
+            if !spent {
+                player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
+            }
             if !again {
                 player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
             }
@@ -186,7 +199,7 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
             }
             log_info!(LOG, "{member} casts {order} for the day{}", if target == *member { String::new() } else { format!(", on {target}") });
             player.combat.ledger.charge(member, &paid, day.spell);
-            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, target), paid });
+            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, target), paid, order: (order, player.state.cursor) });
             // (Looked at again soon: whether it took hold, and the next of the day's spells.)
             player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
             return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));

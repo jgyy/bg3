@@ -629,6 +629,8 @@ fn rush(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&st
     let Some(here) = player.bridge.position(who)? else { return Ok(None) };
     for (skill, cost) in payable(player, who, t, |m| matches!(m.kind, Kind::Rush(_)))? {
         let Kind::Rush(range) = skill.kind else { continue };
+        // (One whose way is taken out of the turn's walk goes no farther than that.)
+        let range = if skill.metres > 0.0 { range.min(movement) } else { range };
         let within: Vec<Foe> = foes.iter().filter(|e| e.seen && !e.asleep && (RUN_AT.0..=range).contains(&e.distance) && (e.at[1] - here[1]).abs() <= RUN_AT.1).cloned().collect();
         let Some(enemy) = tactics::target(&within, focus, &t.out_of_reach, range).filter(|enemy| does(skill, odds(player, who, skill, &enemy.name, false), i64::MAX, true) > price(&cost)) else {
             continue;
@@ -637,6 +639,7 @@ fn rush(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&st
         player.combat.foes.insert(enemy.name.clone());
         player.combat.last_target = Some(enemy.name.clone());
         player.combat.strikes(player.state.round);
+        t.flown += skill.metres.min(enemy.distance);
         cast(player, who, t, &skill.spell, &cost, &enemy.name)?;
         return Ok(Some(Step::Acted(format!("ran at {}", enemy.name))));
     }

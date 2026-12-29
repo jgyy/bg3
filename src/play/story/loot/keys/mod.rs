@@ -99,7 +99,7 @@ fn lies(player: &mut Player, host: &str, key: &str) -> Result<Option<(Option<Str
             return Ok(None);
         }
     }
-    if !player.bridge.is("IsOnStage", &place)? {
+    if !player.bridge.is("IsOnStage", &place)? || player.bridge.is("IsInvisible", &place)? {
         return Ok(None);
     }
     Ok(player.bridge.position(&place)?.map(|at| (holder, at)))
@@ -116,6 +116,19 @@ pub(super) fn from_lock(player: &Player, who: &str, what: &str) -> Result<Option
 /// How far `from` is from a thing placed at `at` over the ground, where that lies above it by no more than a gate's height.
 fn past_lintel(from: Pos, at: Pos) -> Option<f64> {
     (0.0..=TALL).contains(&(at[1] - from[1])).then(|| flat_distance(from, at))
+}
+
+/// From how near a lock its key is turned, and from how far at the most where no walk leads nearer (a gate's place is its hinge's or its lintel's), in metres.
+const TURNS: (f64, f64) = (4.0, 6.0);
+
+/// Has `who` open the locked `what` with its key, which the party holds: once at it, as a player's character walks up to what is clicked. Whether the key is turned (else `who` is on the way).
+pub(crate) fn turn(player: &mut Player, who: &str, what: &str, name: &str) -> Result<bool, BridgeError> {
+    if from_lock(player, who, what)?.is_none_or(|d| d > TURNS.0) && !crate::play::story::travel::walk_up(player, who, what, TURNS.0, TURNS.1, name)? {
+        return Ok(false);
+    }
+    log_info!(LOG, "{name}: {who} unlocks {what} with its key");
+    player.bridge.call("Unlock", &[json!(what), json!(who)])?;
+    Ok(true)
 }
 
 /// From how hard on a lock asks for a practised hand, and what such a hand comes to without a roll.
@@ -154,8 +167,17 @@ pub(crate) fn out_of_hand(player: &mut Player, what: &str) -> Result<bool, Bridg
 }
 
 /// Has the lock of `what`, which `who` stands before, opened with its key where one of the party holds it, or its key gone for where it lies near and the lock
-/// is a hard one. Whether the lock is to wait for either.
+/// is a hard one, or walked up to. Whether the lock is to wait for any of it.
 pub(super) fn first(player: &mut Player, who: &str, what: &str) -> Result<bool, BridgeError> {
+    if by_key(player, who, what)? {
+        return Ok(true);
+    }
+    // (And it is picked by a hand at the lock: a door on a way was picked from as far as the way's last step ended.)
+    Ok(from_lock(player, who, what)?.is_some_and(|d| d > TURNS.0) && !crate::play::story::travel::walk_up(player, who, what, TURNS.0, TURNS.1, "a lock")?)
+}
+
+/// Has the lock of `what` opened with its key, or the key gone for (see [`first`]).
+fn by_key(player: &mut Player, who: &str, what: &str) -> Result<bool, BridgeError> {
     // (The four stood a hundred seconds before a door of the House of Hope for a key that nobody was sent for, 2026-12-26.)
     let keys = &mut player.story.loot.keys;
     let halted = |at: Instant| at.elapsed() > HALTED;
@@ -175,8 +197,9 @@ pub(super) fn first(player: &mut Player, who: &str, what: &str) -> Result<bool, 
         let holder = jars::holder(player, &key)?;
         if let Some(holder) = &holder {
             if player.bridge.in_party(holder)? {
-                log_info!(LOG, "{what} is unlocked with its key, {key}");
-                player.bridge.call("Unlock", &[json!(what), json!(who)])?;
+                if !turn(player, who, what, "a lock's key")? {
+                    player.story.loot.keys.asked = None;
+                }
                 return Ok(true);
             }
         }
@@ -271,7 +294,7 @@ pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         }
     }
     log_info!(LOG, "{host} takes {key} out of {place}");
-    player.bridge.call("ToInventory", &[json!(key), json!(host), json!(1), json!(1), json!(1)])?;
+    player.bridge.call("ToInventory", &[json!(key), json!(host), json!(1), json!(1), json!(0)])?;
     Ok(Some(Step::Acted("took a lock's key out of what held it".into())))
 }
 

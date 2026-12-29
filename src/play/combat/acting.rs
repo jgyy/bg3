@@ -287,7 +287,7 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
         }
         if !level && across <= JUMP_UP && up > 1.0 && (!below || t.used.iter().any(|u| u == HELD_UP)) {
             // (Up on a raised spot no walk leads to, as the Nightsong lies: jumped up to, beside it.)
-            if t.bonus > 0 && t.actions > 0 {
+            if t.bonus > 0 && t.actions > 0 && movement >= closing::LEAP_TAKES {
                 let landing = short_of(BESIDE, at[1]);
                 log_info!(LOG, "{who} jumps up beside {kept}, to free it");
                 t.bonus -= 1;

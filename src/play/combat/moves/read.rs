@@ -372,7 +372,8 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
         choosy: conditions.contains("not Ally()") || conditions.contains("Enemy()") && !conditions.contains("not Enemy()"),
         sculpted: conditions.contains("SculptSpells"),
         cast: field("SpellFlags").split(';').any(|f| f.trim() == "IsSpell"),
-        metres: field("UseCosts").split(';').find_map(|part| part.trim().strip_prefix("Movement:")).and_then(|m| m.trim().parse().ok()).unwrap_or(0.0),
+        // (All the way there, by the game's own reckoning ("Movement:Distance"), for what reads as no number: it cost none, 2026-12-29.)
+        metres: field("UseCosts").split(';').find_map(|part| part.trim().strip_prefix("Movement:")).map_or(0.0, |m| m.trim().parse().unwrap_or(f64::INFINITY)),
     };
     // (One that comes of a blow is the blow: "Moonlight Butterflies" strikes with the glaive and leaves its swarm beside whom it struck. Called up at an empty spot, it struck
     // nobody, and Karlach's first action was lost in every fight, 2026-12-24.)

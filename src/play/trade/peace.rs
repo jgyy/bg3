@@ -38,6 +38,10 @@ impl Player {
         self.trade.peace.looked = Some(Instant::now());
         let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
         let Some(keeper) = combat::against(self, &host)?.into_iter().find(|foe| shops::peaceful(foe)) else { return Ok(None) };
+        // (One a lost roll led to stands, as all the dice decide does.)
+        if crate::play::dialog::fate::decided(self) {
+            return Ok(None);
+        }
         let times = self.trade.peace.times.entry(keeper.clone()).or_default();
         *times += 1;
         if *times > TAKEN_BACK {

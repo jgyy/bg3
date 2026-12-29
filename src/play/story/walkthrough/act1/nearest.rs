@@ -461,8 +461,8 @@ pub(in crate::play::story::walkthrough) fn nearest(
         }
     }
     let lead = player.story.lead;
-    if lead.quests && player.state.level.as_deref() == Some(LAND) && free.iter().any(|o| !waits_to_pay_more(o.name, lead.level)) {
-        free.retain(|o| !waits_to_pay_more(o.name, lead.level));
+    if lead.quests && player.state.level.as_deref() == Some(LAND) && free.iter().any(|o| !after::waits_to_pay_more(o.name, lead.level)) {
+        free.retain(|o| !after::waits_to_pay_more(o.name, lead.level));
     }
     let places = places(player, &free)?;
     let talks: Vec<bool> = free.iter().map(|o| o.optional && matches!(o.goal, Goal::Talk(_))).collect();
@@ -521,7 +521,9 @@ pub(in crate::play::story::walkthrough) fn nearest(
     if reached.iter().any(|(o, ..)| o.name != OVER_THE_LAKE) {
         reached.retain(|(o, ..)| o.name != OVER_THE_LAKE);
     }
-    if player.story.lead.quests && player.story.lead.level < FIGHTS_FIRST.0 && reached.iter().any(|(o, ..)| FIGHTS_FIRST.1.contains(&o.name)) {
+    let nearest_of_all = reached.first().map(|(_, walk, _)| *walk);
+    let fights = player.story.lead.quests && player.story.lead.level < FIGHTS_FIRST.0 && reached.iter().any(|(o, ..)| FIGHTS_FIRST.1.contains(&o.name));
+    if fights {
         reached.retain(|(o, ..)| FIGHTS_FIRST.1.contains(&o.name));
     }
     reached.truncate(STOPS);
@@ -540,6 +542,12 @@ pub(in crate::play::story::walkthrough) fn nearest(
         }
     }
     let best = planned.first().map(|&k| (reached[k].0, reached[k].1));
+    // (With nothing left at the party's feet the fight has leave for its journey: four of them were put off behind the errands one after another, a thousand points short of the last level,
+    // 2026-12-29.)
+    if let Some((fight, walk)) = best.filter(|(_, walk)| fights && pays_first(Some(*walk), nearest_of_all)) {
+        log_debug!(LOG, "{}: {walk:.0} m off, it has leave for a journey by the map", fight.name);
+        player.story.waypoints.owed.press(fight.name);
+    }
     // (Nor is what no walk leads to gone for before a way opens: 450 m back from the goblins' camp for a prayer sheet in the owlbear's cave, whose mouth is a step of its own, 2026-12-24.)
     if best.is_none() && !anyhow {
         let placeless = (0..free.len()).find(|&k| places[k].is_none()).map(|k| free[k]);
@@ -574,7 +582,7 @@ fn none_led(player: &Player, host: &str, here: Option<Pos>) -> Option<(Instant, 
 /// The level till which the Lower City's fights go before its errands, and those a party of the level before it can win: the sahuagin on the beach (some 1,400 points), the ambush in the park, the
 /// spirits about Oskar, the hag's spy among the survivors, the mob about Volo, and Mystic Carrion raised again. ("getting close to level 11 faster farm the exp thanks" and, 2,400 points short of
 /// the twelfth, "so close gogo fast farm it", the user, 2026-12-27.)
-const FIGHTS_FIRST: (i64, [&str; 12]) = (
+const FIGHTS_FIRST: (i64, [&str; 14]) = (
     12,
     [
         "break the jar with Carrion's heart",
@@ -589,29 +597,11 @@ const FIGHTS_FIRST: (i64, [&str; 12]) = (
         "break the doll that hexes Mayrina",
         "strike down the hag's spy",
         "free Volo from the mob at the docks",
+        // (Talked down, he pays for himself and all his grease, some four thousand points for one answer; the Bhaalists stand a hundred metres on in the same sewers.)
+        "talk Aelis Siryasius down in the sewers",
+        "stop the Bhaalists who shoot at refugees",
     ],
 );
-
-/// What is owed to the party for a quest seen through, and pays by the party's own level, twice as much from the fifth on (60 points for 120, 100 for 200: the game's `ExperienceRewards`), while a
-/// foe pays the same whenever it falls: none of these is gone to before that level while anything else is left to do. ("it is possible to level 7 by end of act 1", the user, 2026-12-28.)
-const PAY_DOUBLE: (i64, [&str; 7]) = (
-    5,
-    [
-        super::grove::PARENTS_THANKS,
-        // (The Zhentarim's hideout is gone down into once, by either of its ways, with its trader, its artist and Zarys in it.)
-        "go down the hatch in the barn at Waukeen's Rest",
-        "slide the Zhentarim's wardrobe aside",
-        "go down the stairs behind the wardrobe to the Zhentarim's hideout",
-        "report to Zarys in the Zhentarim's hideout",
-        "read the Necromancy of Thay to its last page",
-        unfought::TRUE_SOULS,
-    ],
-);
-
-/// Whether the step called `name` is put off by a party of this `level` for what it pays more later on.
-fn waits_to_pay_more(name: &str, level: i64) -> bool {
-    level < PAY_DOUBLE.0 && PAY_DOUBLE.1.contains(&name)
-}
 
 /// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth seven hundred and fifty points ("so close to
 /// level 6 fast earn exp", the user, 2026-12-25), the goblins' camp with its leaders dead and their temple's last guards seven hundred, and the gnolls the last of the third level. The toll collector of Reithwin pays 1,160.
@@ -764,8 +754,7 @@ pub(in crate::play::story::walkthrough) fn before(
     if candidates.is_empty() {
         return Ok(None);
     }
-    // (What was taken up in the camp is not under way: no walk leads anywhere from there, and the main story's step was taken for want of a nearer one. Started again in the camp, the bot
-    // led the party off to the goblins' temple, the false paladins 130 m from where it came out, 2026-12-24.)
+    // (What was taken up in the camp is not under way: no walk leads anywhere from there, and the main story's step was taken for want of a nearer one, 2026-12-24.)
     let in_camp = player.state.in_camp(host);
     let from_camp = std::mem::replace(&mut player.story.explore.nearness.in_camp, in_camp) && !in_camp;
     player.story.explore.nearness.afresh |= from_camp;
@@ -773,8 +762,7 @@ pub(in crate::play::story::walkthrough) fn before(
     let under_way = !player.story.explore.nearness.afresh && player.story.current().is_some_and(|current| current.name == o.name) || super::super::questing::grows_by(player.story.lead, o);
     if !under_way {
         // (Past the first act's land what no walk leads to is tried all the same before the story goes on, as the line has it: a way by the map leads to most of it.)
-        // (And before that land is left for good. From the first room of the hag's lair, shut in there, no walk and no waypoint led to any of thirty quests, and the party would have
-        // taken the Mountain Pass with all of them undone, 2026-12-25.)
+        // (And before that land is left for good: from the hag's first room no way led to any of thirty quests, and the pass would have been taken with all of them undone, 2026-12-25.)
         let anyhow = !player.story.lead.quests || o.level != LAND || o.done.leaves();
         let found = nearest(player, host, candidates, Some(o), anyhow)?;
         // (Before the land is roamed, or left, what a journey by the map leads to is done. The main story's other steps go first: they open the ways.)
@@ -827,8 +815,7 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     };
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
-    // (A bloom in a pack goes to the tower at once, however far that is: nobody casts beside its bearer. It was picked in passing, six metres from the way, and carried into the bulette's
-    // fight with the tower's step forty steps down the line, 2026-12-25; so none is picked in passing any more either.)
+    // (A bloom in a pack goes to the tower at once, however far that is: nobody casts beside its bearer. One picked in passing was carried into the bulette's fight, 2026-12-25.)
     if let Some(tower) = steps.iter().copied().find(|o| o.name == FOR_THE_TOWER) {
         if open(player, host, land, tower)? {
             if going != Some(tower.name) {
@@ -842,19 +829,22 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     for (step, at) in steps.iter().zip(places(player, &steps)?) {
         let Some(at) = at.filter(|at| going.is_some() || flat_distance(*at, from) <= BY_THE_WAY) else { continue };
         let waits = target(&step.goal).map_or(Ok(false), |what| explore::areas::waits(player, land, step.name, &[what]))?;
-        if !waits && open(player, host, land, step)? && !builds_on(player, host, step)? {
+        // (One gone to is not dropped a few steps from it because the way there leads for a moment off the floor it needs: the wardrobe's, over the flophouse's roof, 2026-12-29.)
+        let at_it = going.is_some() && flat_distance(at, from) < ONE_PLACE / 2.0 && !done(player, host, land, step)?;
+        if at_it || !waits && open(player, host, land, step)? && !builds_on(player, host, step)? {
             about.push((step, at));
         }
     }
     if about.is_empty() {
-        return Ok(None);
+        // (The one gone to is done: what goes on from there is looked for at once. The exploring led the party off the flophouse's top floor before its wardrobe was, four times, 2026-12-29.)
+        player.story.explore.nearness.looked = player.story.explore.nearness.looked.filter(|_| going.is_none());
+        return if going.is_some() { by_the_way(player, host, o) } else { Ok(None) };
     }
     if going.is_some() {
         player.story.explore.nearness.by_the_way = going;
         return Ok(about.first().map(|(step, _)| *step));
     }
-    let places: Vec<Option<Pos>> = about.iter().map(|(_, at)| Some(*at)).collect();
-    let first: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().map(|k| about[k]).collect();
+    let first: Vec<(&'static Objective, Pos)> = first_of_their_place(&about.iter().map(|(_, at)| Some(*at)).collect::<Vec<_>>()).into_iter().map(|k| about[k]).collect();
     let Some(walks) = chart::walks_within(player, host, from, BY_THE_WAY)? else { return Ok(None) };
     let spots: Vec<(Pos, f64)> = first.iter().map(|(o, at)| (*at, reach(o))).collect();
     let best = first.iter().zip(walks.within(&spots)).filter_map(|((step, _), walk)| walk.map(|walk| (*step, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -954,11 +944,11 @@ mod tests {
 
     #[test]
     fn what_pays_twice_as_much_later_waits_for_the_fifth_level() {
-        for name in PAY_DOUBLE.1 {
+        for name in after::PAY_DOUBLE.1 {
             assert!(MAIN_LINE.iter().any(|o| o.name == name && o.level == LAND), "{name}: no step of the land");
-            assert!(waits_to_pay_more(name, 4) && !waits_to_pay_more(name, 5));
+            assert!(after::waits_to_pay_more(name, 4) && !after::waits_to_pay_more(name, 5));
         }
-        assert!(!waits_to_pay_more("recruit Karlach", 1));
+        assert!(!after::waits_to_pay_more("recruit Karlach", 1));
     }
 
     #[test]

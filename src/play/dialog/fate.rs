@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use super::answers::CHECKS;
+use super::checks::Check;
 use super::Answer;
 use crate::log_info;
 use crate::logging::Logger;
@@ -58,7 +59,7 @@ impl Fate {
     pub(super) fn answered(&mut self, text: &str, lost: Option<Instant>) {
         self.heed(lost);
         let said = words(text);
-        self.thrown = CHECKS.iter().any(|check| said.contains(check)).then_some(said);
+        self.thrown = (CHECKS.iter().any(|check| said.contains(check)) || Check::tagged(text).is_some()).then_some(said);
     }
 
     /// A save was loaded, the newest lost roll being the one at `lost`: what lost its roll is not said again.

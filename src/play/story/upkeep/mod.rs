@@ -832,6 +832,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // spends forty supplies where a breather spends none.
         let short_on_offer = screen.named("ShortRestItem").and_then(|n| n.enabled) == Some(true);
         let rest = if in_camp && !(rest == Rest::Short && short_on_offer) { Rest::Long } else { rest };
+        if rest == Rest::Long && !in_camp && camp::cursed(player)? {
+            return raising::patch_up(player, false);
+        }
         // (Lit for the host, who stands clear of it, with others of the party in a place the game lets nobody leave: the night asked for does not begin.)
         let shut = screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false));
         let kept = rest == Rest::Long && !in_camp && !shut && super::waypoint::kept_behind(player, host)?.is_some();

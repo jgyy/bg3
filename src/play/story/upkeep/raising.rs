@@ -345,6 +345,8 @@ pub(super) struct Reviving {
     since: Instant,
     /// what it cost, where it is a spell of the reader's own and no scroll
     paid: Option<Cost>,
+    /// the newest event as it was cast
+    seq: i64,
 }
 
 /// The one of `living` who can raise the dead by a spell of its own now, and what that costs.
@@ -466,7 +468,8 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         if r.since.elapsed() < REVIVE_TIME {
             return Ok(Some(Step::Waited("a scroll of revivify is being read".into())));
         }
-        if let Some(paid) = &r.paid {
+        // (Cast and to no end, it is spent all the same.)
+        if let Some(paid) = r.paid.as_ref().filter(|paid| !player.state.has_cast(&r.reader, r.seq, &player.combat.costs.ordered(RAISES_DEAD, paid.slot))) {
             player.combat.ledger.refund(&r.reader, paid, RAISES_DEAD);
         }
         player.story.upkeep.reviving = None;
@@ -507,7 +510,7 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         for body in &dead {
             let Some(scroll) = player.bridge.item_in_inventory(REVIVIFY_SCROLL, body)? else { continue };
             let Some(taker) = living.first() else { break };
-            if !crate::play::story::travel::walk_up(player, taker, body, REVIVE_REACH.0, REVIVE_REACH.1, "a scroll from the fallen")? {
+            if !crate::play::story::travel::walk_up(player, taker, body, 1.5, crate::play::story::TAKE_RANGE, "a scroll from the fallen")? {
                 let far = player.bridge.distance(taker, body)?.unwrap_or(f64::MAX);
                 note_body(&mut player.story.upkeep.body, body, far);
                 return Ok(Some(Step::Acted(format!("{taker} walks up to {body}, who carries the scrolls"))));
@@ -533,7 +536,7 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
         player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
     }
-    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now(), paid });
+    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now(), paid, seq: player.state.cursor });
     Ok(Some(Step::Acted("read a scroll of revivify".into())))
 }
 

@@ -42,8 +42,8 @@ fn named(answer: Option<Vec<Value>>) -> Option<String> {
 fn lies_at(player: &Player, key: &str) -> Result<Option<String>, BridgeError> {
     match named(player.bridge.query("GetInventoryOwner", &[json!(key), Value::Null])?) {
         Some(holder) if player.bridge.is("IsCharacter", &holder)? && !player.bridge.is("IsDead", &holder)? => Ok(None),
-        Some(holder) => Ok(Some(holder)),
-        None if player.bridge.is("IsOnStage", key)? => Ok(Some(key.to_string())),
+        Some(holder) => Ok(Some(holder).filter(|holder| !player.bridge.is("IsInvisible", holder).unwrap_or(false))),
+        None if player.bridge.is("IsOnStage", key)? && !player.bridge.is("IsInvisible", key)? => Ok(Some(key.to_string())),
         None => Ok(None),
     }
 }
@@ -130,7 +130,7 @@ pub(super) fn under_way(player: &mut Player, who: &str, name: &str) -> Result<Op
     if same(&key, &target) {
         player.bridge.call("Pickup", &[json!(who), json!(key), json!("bg3bot_take"), json!(1)])?;
     } else {
-        player.bridge.call("ToInventory", &[json!(key), json!(who), json!(1), json!(1), json!(1)])?;
+        player.bridge.call("ToInventory", &[json!(key), json!(who), json!(1), json!(1), json!(0)])?;
     }
     Ok(Some(Step::Acted(format!("{name}: taking a key"))))
 }

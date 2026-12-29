@@ -110,7 +110,8 @@ const WALK_PATIENCE: Duration = Duration::from_secs(240);
 const LEAST_PURSE: i64 = 40;
 /// How long a thing put in the offer is given to show in what the offer is worth before the next is put in.
 const OFFER_LAG: Duration = Duration::from_millis(200);
-/// How long a barter may take to go through: one that does takes a fifth of a second. (The party stood twelve seconds before a trader who did not take the offer for a bow, 2026-12-27.)
+/// How long a barter may take to go through, or an offer to be balanced: one that does takes a fifth of a second. (The party stood twelve seconds before a trader who did not take the offer
+/// for a bow, 2026-12-27, and as long before a bottle of ale worth one gold, which no gold balances, 2026-12-29.)
 const BARTER_WITHIN: Duration = Duration::from_secs(4);
 /// How long after the barter was pressed it is pressed once more, no gold having gone.
 const PRESS_AGAIN: Duration = Duration::from_millis(1500);
@@ -893,7 +894,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     Ok(Some(Step::Waited("the price is not right".into())))
                 }
                 _ => {
-                    if since.elapsed() > PATIENCE {
+                    if since.elapsed() > BARTER_WITHIN {
                         leave(player, "the offer was not balanced");
                     }
                     Ok(Some(Step::Waited("the offer is balanced".into())))

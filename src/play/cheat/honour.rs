@@ -45,7 +45,7 @@ pub(crate) struct Kept {
 
 /// Whether the campaign played is one of a single save.
 fn single(player: &Player) -> bool {
-    player.campaign.difficulty == Difficulty::Honour && !player.new_game && player.branches.under.is_none()
+    player.cheat.on && player.campaign.difficulty == Difficulty::Honour && !player.new_game && player.branches.under.is_none()
 }
 
 /// The folder of the copies kept of the campaign played.

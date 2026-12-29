@@ -82,6 +82,8 @@ struct Asked {
     way: &'static str,
     /// what it was charged
     cost: Cost,
+    /// the newest event when it was cast
+    seq: i64,
 }
 
 /// What the bot remembers of the dead it asked (forgotten with a game loaded: the bodies talked to since are not, there).
@@ -149,7 +151,10 @@ fn heard(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         return Ok(None);
     }
     log_info!(LOG, "{who}: {} cast {} and it was asked nothing: that way is left a while", asked.caster, asked.way);
-    player.combat.ledger.refund(&asked.caster, &asked.cost, asked.way);
+    // (A spell the game cast is spent, whatever came of it.)
+    if !player.state.has_cast(&asked.caster, asked.seq, asked.way) {
+        player.combat.ledger.refund(&asked.caster, &asked.cost, asked.way);
+    }
     player.story.talkers.dead.refused.insert((asked.caster.clone(), asked.way), Instant::now());
     missed(player, asked.body, "asked nothing");
     Ok(None)
@@ -199,11 +204,12 @@ fn approach(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     };
     log_info!(LOG, "{}: {caster} casts {way} on it: it tells {}", body.who, body.tells);
+    let seq = player.state.cursor;
     // (The talk is answered with the body's own questions: the cast is ordered now, the talk shows at a later step.)
     player.story.errand = Some(body.ask);
     let dead = &mut player.story.talkers.dead;
     dead.going = None;
-    dead.asked = Some(Asked { body, at: Instant::now(), caster: caster.clone(), way, cost });
+    dead.asked = Some(Asked { body, at: Instant::now(), caster: caster.clone(), way, cost, seq });
     Ok(Some(Step::Acted(format!("{caster} casts speak with dead on {}", body.who))))
 }
 

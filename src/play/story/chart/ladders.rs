@@ -125,12 +125,19 @@ pub(super) fn far_leap(level: &str, landing: Pos) -> bool {
 
 /// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-pub(super) const REFUSING: [(&str, Pos); 10] = [
+pub(super) const REFUSING: [(&str, Pos); 14] = [
+    // (The belfry of the Open Hand Temple, its loft and the room above, walled all about, which the map takes for the way to the tressym's nest on the roof: 17 jumps of the host's refused
+    // there, 2026-12-29. The way up is by the roots outside the kitchen.)
+    ("BGO_Main_A", [-62.75, 51.84, -6.75]),
+    ("BGO_Main_A", [-60.5, 57.65, -2.75]),
     // (Railings of the Lower City, not one jump of 26 made over them, 2026-12-28: under the Basilisk Gate's manhole, down to the graveyard (two), by the tombstone shop.)
     ("CTY_Main_A", [45.75, 23.73, 792.25]),
     ("CTY_Main_A", [-21.75, 35.27, 5.5]),
     ("CTY_Main_A", [-24.75, 35.51, 13.25]),
     ("CTY_Main_A", [-156.75, 27.75, -46.75]),
+    // (The rail over the sewers by the Emperor's hideout, three refused, and the wall between two rooms of Mystic Carrion's ground floor, six: 2026-12-29.)
+    ("CTY_Main_A", [10.25, 22.55, 792.75]),
+    ("CTY_Main_A", [22.75, 8.13, -160.25]),
     // (The wall beside the back door of the Steel Watch's Foundry, up the stair on its south side: six of the host's jumps from the ledge by it were refused, the whole
     // party up there and Enhance Leap cast for it, seven minutes long, 2026-12-26: "now characters not moving". The way in is the front door.)
     ("CTY_Main_A", [-289.25, 6.89, -167.75]),

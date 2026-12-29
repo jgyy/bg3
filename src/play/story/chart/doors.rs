@@ -355,8 +355,8 @@ fn keys_come(player: &mut Player) -> Result<(), BridgeError> {
 fn key_held(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
     let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Ok(false) };
     let Some(word) = map.objects.iter().find(|o| same(&o.guid, door)).and_then(|o| o.key.clone()) else { return Ok(false) };
-    let asks: Vec<Value> =
-        map.objects.iter().filter(|o| o.key.as_ref() == Some(&word) && !same(&o.guid, door)).map(|o| json!({ "query": "GetFirstInventoryOwnerCharacter", "args": [o.id(), null] })).collect();
+    let keys = map.objects.iter().filter(|o| o.is_key() && o.key.as_ref() == Some(&word) && !same(&o.guid, door));
+    let asks: Vec<Value> = keys.map(|o| json!({ "query": "GetFirstInventoryOwnerCharacter", "args": [o.id(), null] })).collect();
     if asks.is_empty() {
         return Ok(false);
     }
@@ -474,8 +474,7 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     }
     // (With its key in the party's hands, a locked door is simply opened, as a player's character does.)
     if player.bridge.is("IsLocked", door)? && key_held(player, door)? {
-        log_info!(LOG, "{name}: {who} unlocks {door} with its key");
-        player.bridge.call("Unlock", &[json!(door), json!(who)])?;
+        crate::play::story::loot::keys::turn(player, who, door, name)?;
         player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
         return Ok(true);
     }

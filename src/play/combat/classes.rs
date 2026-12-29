@@ -3,14 +3,16 @@
 //! vampire's bite, the off hand's strike. Each is used only by whoever the game says knows it, so a party of any classes uses its own.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::budget::Cost;
 use super::tactics::{self, Bonus, Foe};
-use super::{can_cast, kit, moves, Turn, BOWS_HASTE};
+use super::{can_cast, kit, moves, Turn, BOWS_HASTE, LOG};
 use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::play::{story, Player};
 
 /// The passives that add blows to an attack, with how many, the most first (a fighter's eleventh level takes the plain
@@ -43,8 +45,68 @@ pub(super) fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
     if hasted(player, who)? {
         t.actions += 1;
     }
+    let asks: Vec<Value> = BARS.iter().map(|(status, ..)| json!({ "query": "HasActiveStatus", "args": [who, status, null] })).collect();
+    let borne: Vec<bool> = player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).collect();
+    for ((status, action, bonus), _) in BARS.iter().zip(borne).filter(|(_, borne)| *borne) {
+        log_info!(
+            LOG,
+            "{who} bears {status}: it takes the turn's {}",
+            if !bonus {
+                "action"
+            } else if *action {
+                "action and bonus action"
+            } else {
+                "bonus action"
+            }
+        );
+        t.actions = if *action { 0 } else { t.actions };
+        t.bonus = if *bonus { 0 } else { t.bonus };
+    }
+    if player.bridge.has_status(who, SLOW)? {
+        (t.actions, t.bonus) = (t.actions.min(1), t.bonus.min(1));
+        (t.slowed, t.extra) = (Some((t.actions, t.bonus)), Some(0));
+    }
+    // (A turn half played before the bot was started again, or before the save it loads: only what the game says is left of it.)
+    if !player.combat.met_a_turn || player.loaded_at.is_some_and(|at| at.elapsed() < JUST_LOADED) {
+        let left = player.bridge.resource(who, "ActionPoint", 0)?.unwrap_or(1.0).max(0.0) as u32;
+        t.actions = t.actions.min(left);
+    }
     t.shown = Some((t.actions, t.bonus));
     Ok(t)
+}
+
+/// What a turn has of its action and its bonus action under the game's own statuses: which status, and which of the two it takes. (A dance no one resists, a cloud one retches in: the story's
+/// orders go through all the same, and the party struck out of them as if nothing were, 2026-12-29.)
+const BARS: [(&str, bool, bool); 15] = [
+    ("IRRESISTIBLE_DANCE", true, false),
+    ("STINKING_CLOUD", true, false),
+    ("CHEST_TRAUMA", true, false),
+    ("GNOLL_CURSE", false, true),
+    ("SURPRISED", true, true),
+    ("COMMAND_HALT", true, true),
+    ("COMMAND_APPROACH", true, true),
+    ("COMMAND_FLEE", true, true),
+    ("HYPNOTIC_GAZE", true, true),
+    ("LURING_SONG", true, true),
+    ("INCAPACITATED_DND", true, true),
+    ("BLIGHT_CONSTRICT", true, true),
+    ("LOW_OSKARSBELOVED_UNNERVED", true, false),
+    ("LOW_RAPHAEL_OVERCHARGE", false, true),
+    ("LOW_RAPHAEL_OVERCHARGE_EASY", true, false),
+];
+/// The slowing spell's status: an action or a bonus action a turn, not both, and one blow to the action.
+const SLOW: &str = "SLOW";
+/// How long after a load a turn taken up may be one that was half played when the game was saved.
+const JUST_LOADED: Duration = Duration::from_secs(30);
+
+/// Takes from one slowed its bonus action once its action is spent, and its action once the bonus action is.
+pub(super) fn either(t: &mut Turn) {
+    let Some((actions, bonus)) = t.slowed else { return };
+    if t.actions < actions {
+        t.bonus = 0;
+    } else if t.bonus < bonus {
+        t.actions = 0;
+    }
 }
 
 /// Whether `who` has a second action each turn from a haste of any kind.

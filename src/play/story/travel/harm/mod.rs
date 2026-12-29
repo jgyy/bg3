@@ -144,6 +144,13 @@ impl Ground {
         self.passing() && at.is_some_and(|at| self.spots().any(|(spot, wide)| flat_distance(spot, at) <= wide + TREAD && (spot[1] - at[1]).abs() < 2.0))
     }
 
+    /// Whether ground that hurts now lies on the straight line from `from` to `to`.
+    pub(in crate::play::story) fn between(&self, from: Pos, to: Pos) -> bool {
+        let steps = (flat_distance(from, to) / TREAD).ceil().max(1.0);
+        let on = |k: f64| [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * k / steps);
+        self.spots().any(|(spot, wide)| (0..=steps as u32).any(|k| flat_distance(spot, on(f64::from(k))) <= wide))
+    }
+
     /// Keeps the ways off `at` for `long`. Whether that is news.
     fn keep_off(&mut self, at: Pos, long: Duration) -> bool {
         let now = Instant::now();

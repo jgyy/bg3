@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 
 use super::budget::Cost;
 use super::closing::{self, spend_scroll};
-use super::{acting, moves, paced, tactics, Turn, LOG, SURGE, TOO_FAR, WAYS};
+use super::{acting, arts, moves, paced, tactics, Turn, BOWS_HASTE, LOG, SURGE, TOO_FAR, WAYS};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
+use crate::play::state::GameState;
 use crate::play::Player;
 use crate::{log_info, log_warning};
 
@@ -17,6 +18,13 @@ const LANDING: (Duration, Duration) = (Duration::from_millis(200), Duration::fro
 const REFUSAL: Duration = Duration::from_millis(600);
 /// How long after something was cast by another name than the one ordered it is taken for what was ordered, in the game's time.
 const OTHERWISE: Duration = Duration::from_millis(1500);
+
+impl GameState {
+    /// Whether the game told of `who` casting `spell` since the event `seq`, and did not refuse it: what it cost is spent then, whatever came of it.
+    pub(crate) fn has_cast(&self, who: &str, seq: i64, spell: &str) -> bool {
+        self.casts.get(guid(who)).is_some_and(|casts| casts.iter().any(|c| c.seq > seq && !c.refused && c.spell == spell))
+    }
+}
 
 /// Something ordered and not known to be done yet.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +110,7 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     }
     if !refused {
         spend_scroll(player, who, &doing);
+        arts::answered(player, who, &doing)?;
         closing::landed(player, who, &doing)?;
     }
     if refused {
@@ -143,7 +152,8 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
                     player.combat.concentrating.remove(guid(who));
                 }
                 player.combat.used.remove(&(guid(who).to_string(), spell.clone()));
-                if spell == SURGE {
+                // (Nor is the second action there that it was to give.)
+                if spell == SURGE || spell == BOWS_HASTE.0 || spell.ends_with("_Haste") {
                     t.actions = t.actions.saturating_sub(1);
                 }
             }

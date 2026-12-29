@@ -198,8 +198,15 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
         return Ok(Some(Step::Acted(format!("{name}: walking up to something to use"))));
     }
     player.story.explore.cut_off.0 = 0;
+    // (One nobody has noticed is not there to be tried: the finds see to it once somebody does.)
+    if player.bridge.is("IsInvisible", &id)? {
+        player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+        player.story.explore.tool = None;
+        return Ok(None);
+    }
     log_info!(LOG, "{name}: {who} uses {id}");
     player.bridge.use_item(who, &id, "bg3bot_tinker")?;
+    player.travel.chart.lever_pulled();
     player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
     player.story.explore.tool = None;
     Ok(Some(Step::Acted(format!("{name}: used something"))))

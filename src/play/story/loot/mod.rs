@@ -16,7 +16,7 @@ pub(crate) mod books;
 pub(crate) mod finds;
 mod food;
 pub(crate) mod jars;
-pub(super) mod keys;
+pub(crate) mod keys;
 pub(crate) mod lock;
 pub(super) mod loose;
 pub(crate) mod touch;
@@ -157,8 +157,7 @@ const KEEP_EVERY: u32 = 3;
 /// The least time between two saves made for what was looted (a save every half minute while foraging pushed the older
 /// saves out of the game's twenty-five, and "a few saves back" came to a minute).
 const KEEP_GAP: std::time::Duration = std::time::Duration::from_secs(4 * 60);
-/// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in
-/// passing: what is farther off waits for its turn (the exploring's tour), not a walk there and back.
+/// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in passing: what is farther off waits for its turn (the exploring's tour), not a walk there and back.
 pub(super) const AT_HAND: f64 = 6.0;
 /// How far from the host a container may stand to be emptied in passing.
 const IN_PASSING: f64 = 10.0;
@@ -169,8 +168,7 @@ const FAR_AFIELD: f64 = 30.0;
 const ROUND_ABOUT: f64 = 12.0;
 /// How much longer than twice the distance a walk to something to be had may be before it is left.
 const DETOUR: f64 = 20.0;
-/// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is
-/// farther round waits for the exploring's tour.
+/// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is farther round waits for the exploring's tour.
 const IN_STRIDE: (f64, f64) = (1.3, 4.0);
 /// How far off a container known to hold food is walked to when the camp is short of supplies and the party is free to
 /// go, and how many metres of height off.
@@ -433,7 +431,9 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
             player.bridge.call("Use", &[json!(host), json!(what), json!(1), json!(1), json!("bg3bot_open")])?;
             return Ok(Taking::Underway);
         }
-        if walks || player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME * if ajar { 2 } else { 1 } } {
+        // (Told once more, it is given its time again: the second order shuts a lid that was up, and a jewel box just unlocked was left full within a sixth of a second, 2026-12-29.)
+        let longer = ajar || player.story.loot.asked_again;
+        if walks || player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME * if longer { 2 } else { 1 } } {
             return Ok(Taking::Underway);
         }
         how = Taking::Shut;
@@ -928,8 +928,8 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?);
                 tadpoles::searched(player, &body);
             }
-            // (A window that did not come up may not have been taken (a rest's animation under way): once more.)
-            Taking::Shut if player.story.loot.unopened.iter().filter(|b| **b == body).count() + 1 < BODY_OPENINGS => {
+            // (A window that did not come up may not have been taken (a rest's animation under way): once more. Not one of those the story gives no name, where another of them came to nothing: each of three dead guards kept the party five seconds, 2026-12-29.)
+            Taking::Shut if player.story.loot.unopened.iter().filter(|b| **b == body || about::nameless(&body) && about::nameless(b)).count() + 1 < BODY_OPENINGS => {
                 player.story.loot.unopened.push(body.clone());
                 return Ok(Some(Step::Acted("opening a body once more".into())));
             }

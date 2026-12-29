@@ -50,7 +50,7 @@ const LET_BE: [&[Objective]; 23] = [
 ];
 
 /// The steps of the other stretches that pay nothing: shops, errands for a clown, an ox and a postmaster, a vault with its guards about it.
-const TRIFLES: [&str; 53] = [
+const TRIFLES: [&str; 54] = [
     // (A tour of the whole town: what the brain asks for is bought in one go before it. "Help focus more on the 2 steam achievements", the user, 2026-12-24.)
     "buy from the Lower City's shops",
     "rent the Elfsong's upper floor",
@@ -64,6 +64,7 @@ const TRIFLES: [&str; 53] = [
     "buy from the circus's traders",
     "tell the ringmaster of her clown",
     "take on the search for the postmaster's letters",
+    "have Tara leave the posthouse's pigeons be",
     "take the first of the missing letters",
     "take the second of the missing letters",
     "hand the postmaster his letters",

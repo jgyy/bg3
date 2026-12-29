@@ -340,7 +340,7 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     if let Some((by, seq)) = player.story.shot.throwing.take() {
         let told = player.state.casts.get(crate::bridge::osi::guid(&by)).is_some_and(|casts| casts.iter().any(|c| c.seq > seq && c.spell == BOMB.1 && !c.refused));
         if told {
-            if let Some((holder, _, _)) = carried.first() {
+            if let Some((holder, _, _)) = carried.iter().find(|c| same(&c.0, &by)).or(carried.first()) {
                 player.bridge.call("TemplateRemoveFrom", &[serde_json::json!(BOMB.0), serde_json::json!(holder), serde_json::json!(1)])?;
             }
             return Ok(Some(Step::Acted(format!("{}: a bomb has burst", o.name))));
@@ -464,6 +464,13 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     let mut throwers = vec![who.to_string()];
     throwers.extend(members.iter().filter(|m| !same(m, who)).cloned());
     let thrower = throwers[usize::try_from(thrown).unwrap_or(0) % throwers.len()].clone();
+    // (It is thrown out of the thrower's own pack: handed over first, where another has it.)
+    if !carried.iter().any(|c| same(&c.0, &thrower)) {
+        let (holder, item, _) = &carried[0];
+        log_info!(LOG, "{}: {holder} hands {item} to {thrower}, who is to throw it", o.name);
+        player.bridge.call("ToInventory", &[item.as_str().into(), thrower.as_str().into(), 1.into(), 0.into(), 0.into()])?;
+        return Ok(Some(Step::Acted(format!("{}: handed a bomb over", o.name))));
+    }
     log_info!(
         LOG,
         "{}: {thrower} throws a smokepowder bomb at {obj} from {away:.0} m (a blow under {least:.0} does nothing to it; bomb {}; {:?} hit points)",

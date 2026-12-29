@@ -4,11 +4,19 @@
 //! Wulbren Bongle having been brought out of Moonrise's prison (Act3_GLO_Ironhand_Journal.txt, Act3_WYR_South_GoldQuest.txt).
 
 use super::super::act1::side::forge::{MONKS_AMULET, MONK_ASKED};
-use super::super::{plain, Done, Goal, Objective, Quest};
+use super::super::{plain, Done, Goal, Objective, Quest, GALE};
 
 /// The boat to the Morphic Pool, which closes the act.
 const THE_BOAT: &str = "take the boat to the Morphic Pool";
 
+/// The search for the postmaster's letters was promised him.
+const LETTERS_PROMISED: &str = "WYR_Posthouse_State_PromisePostmasterToFindLetters_0a76dd26-b8c8-3cb7-994a-99de5d3df658";
+/// Tara, Gale's tressym, on the posthouse's roof.
+const TARA: &str = "S_GLO_Gale_Tressym_ada7ee81-829d-48c7-ba73-9c9ec191d236";
+/// She has flown off.
+const TARA_AWAY: &str = "WYR_Posthouse_Event_TressymFliesAway_ceb74fcd-4eea-645b-79a4-6c31cde125e1";
+/// She has flown to the camp.
+const TARA_IN_CAMP: &str = "WYR_Posthouse_Event_TressymFliesToCamp_20c421d6-7aad-9576-14e2-5a000038a570";
 /// Set when the ringmaster paid for her clown.
 const CLOWN_PAID: Done = Done::Flag("WYR_Circus_Ringmaster_State_Rewarded_7a42ebcf-255e-853b-bad6-30cf36746c10");
 /// The clown's pelvis, on a murdered halfling in the empty lodging at (123, 4).
@@ -206,6 +214,27 @@ macro_rules! banite {
 
 /// Over the bridge, then what is left of it in the Lower City.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
+    // --- The posthouse's roof ---
+    // (Act3_WYR_Posthouse.txt: Tara sits by the nest the letters lie in and counts them hers: whoever takes one under her eyes has a fireball for it. Told by Gale to let the pigeons be she
+    // gives him a ring and flies off, and the letters are nobody's. Before the letters by the leg's order: the party stood before her and them until both were given up, 2026-12-29.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(LETTERS_PROMISED)),
+        with: &[GALE],
+        prefer: &[
+            "tell her to stop",
+            "stop </i>eating",
+            "stop eating",
+            "eating them",
+            "missing messenger pigeons",
+            "missing courier pigeons",
+            "leave the pigeons be",
+            "what's your tressym",
+            "happily leave you be",
+        ],
+        avoid: &["leave.", "very sorry", "i'll</i> eat", "abrupt", "taken in for questioning"],
+        ..plain("have Tara leave the posthouse's pigeons be", "BGO_Main_A", Goal::Talk(TARA), Done::Either(&Done::Flag(TARA_AWAY), &Done::Flag(TARA_IN_CAMP)))
+    },
     // --- The flophouse and the Caress, by the bridge ---
     // (Up the ladder first, as a player goes: the wardrobe's own room is the top floor's, and only from there is the wardrobe walked up to.
     // The bloodied flower key the Shifters under the Open Hand carried opens it; used, it sets the party down in the den, the linked
@@ -436,6 +465,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
 
 /// The quests.
 pub(crate) const QUESTS: &[Quest] = &[
+    Quest {
+        id: "WYR_Posthouse",
+        title: "Solve the Open Hand Temple Pigeons' Loss",
+        before: THE_BOAT,
+        by: &["have Tara leave the posthouse's pigeons be", "take the first of the missing letters", "hand the postmaster his letters"],
+    },
     Quest {
         id: "WYR_Clown",
         title: "Find Dribbles the Clown",
