@@ -254,6 +254,15 @@ impl Story {
         true
     }
 
+    /// Whether a dialog ended so little ago that the objective `name` asks for none yet: its own is given a while to be written down, one of an objective done with holds up only the next word,
+    /// not the walk to whoever is next. (Two seconds stood after each of seventy-six talks of a day, 2026-12-30.)
+    pub(super) fn just_talked(&self, name: &str) -> bool {
+        self.dialog_seen.is_some_and(|ended| {
+            let own = self.current.is_none_or(|(now, since)| now != name || since <= ended);
+            ended.elapsed() < if own { super::orders::TALK_OVER } else { WORD_AFTER }
+        })
+    }
+
     /// Whether a conversation has been shown since the last talk was asked for: one that never began lost no roll (the save loaded for it brought the
     /// same moment back three times over, the Emperor's gift asked of three companions on the astral shore, 2026-12-21).
     pub fn talk_began(&self) -> bool {
@@ -261,9 +270,24 @@ impl Story {
     }
 }
 
+/// How long after a talk the next one is asked for, with somebody else.
+const WORD_AFTER: Duration = Duration::from_millis(300);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_talk_holds_up_its_own_objective_only() {
+        let now = Instant::now();
+        let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("the clock runs for longer");
+        let mut story = Story { dialog_seen: Some(ago(900)), current: Some(("talk with Halsin", ago(20_000))), ..Story::default() };
+        assert!(story.just_talked("talk with Halsin"), "what came of it may not be written down yet");
+        story.current = Some(("talk with Scratch", ago(500)));
+        assert!(!story.just_talked("talk with Scratch"), "the talk before was another's");
+        story.dialog_seen = Some(now);
+        assert!(story.just_talked("talk with Scratch"), "a talk begun of itself since");
+    }
 
     #[test]
     fn one_with_a_bare_remark_to_make_is_not_asked_for_ever() {

@@ -663,7 +663,8 @@ pub(in crate::play::story) fn gone_ahead(player: &mut Player, host: &str, o: &Ob
 pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     // (In camp everybody stands where they like: nobody is called. Nor does a host that must not be seen stand and
     // wait for one who was: it goes on.)
-    if player.travel.solo || !o.unseen.is_empty() || player.state.in_camp(host) {
+    // (Nor under blows that strike again and again where it stands: out of them first.)
+    if player.travel.solo || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.ground.pelted() {
         return Ok(None);
     }
     chart::look_for_the_landing(player, host, o.name)?;

@@ -85,6 +85,8 @@ pub struct Context {
     /// whether the night about to be slept mends nothing the party lacks (it is slept for the story's sake): the partial rest takes
     /// none of the camp's supplies, and the night passes all the same
     pub sparing: bool,
+    /// whether somebody in the fight is to be taken alive: no reaction that harms by itself is let loose
+    pub taken_alive: bool,
     /// whether a hireling was asked of Withers (the achievement "Outsourcing"): his hireling screen is answered, not closed
     pub hiring: Hiring,
 }
@@ -207,6 +209,15 @@ const REACTIONS: [&str; 66] = [
     "Soul Catching",
 ];
 
+/// Those of them whose hurt is no blow of a weapon: nobody is knocked out by them, only killed. (Astarion's backlash of the mind took the last five hit points of the hag, who was to be laid out
+/// cold for the child in her: both died, and a save was loaded, 2026-12-30.)
+const KILLING: [&str; 8] = ["Psionic Backlash", "Hellish Rebuke", "Infernal Legacy", "Wrath of the Storm", "Storm's Fury", "Unstable Backlash", "Bulwark Rebuke", "Touch of Death"];
+
+/// Whether the reaction offered under `text` kills where a blow of a weapon would only fell.
+fn kills(text: &str) -> bool {
+    KILLING.iter().any(|name| text.starts_with(name))
+}
+
 /// Whether the reaction offered under `text` is one taken.
 fn worth_taking(text: &str) -> bool {
     REACTIONS.iter().any(|name| text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(" (")))
@@ -302,7 +313,7 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
                 return Some(act);
             }
         }
-        let worth = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| worth_taking(t)));
+        let worth = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| worth_taking(t) && !(context.taken_alive && kills(t))));
         if let Some(act) = click(worth, TAKING_A_REACTION) {
             return Some(act);
         }
@@ -686,6 +697,11 @@ pub(crate) mod tests {
         let reckless = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Reckless Attack"}]});
         let popup = screen("ReactionDecisionPopup", json!([reckless, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 60, why: "taking a reaction worth taking" }));
+        let backlash = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Psionic Backlash"}]});
+        let popup = screen("ReactionDecisionPopup", json!([backlash, button(61, "DoNotReactButton", "Do Not React", true)]));
+        assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 60, why: "taking a reaction worth taking" }));
+        let alive = Context { taken_alive: true, ..Context::default() };
+        assert_eq!(decide(&popup, &alive), Some(Act::Click { id: 61, why: "declining a reaction" }), "the hag is to lie out cold, not dead");
         let confirmed = screen("ReactionDecisionPopup", json!([reckless, button(63, "AcceptReactButton", "Confirm", true), button(61, "DoNotReactButton", "Do Not React", true)]));
         let picked = Context { just_did: Some(TAKING_A_REACTION), ..Context::default() };
         assert_eq!(decide(&confirmed, &picked), Some(Act::Click { id: 63, why: "confirming the reaction taken" }));

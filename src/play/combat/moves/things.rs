@@ -91,6 +91,54 @@ pub(crate) fn way(player: &mut Player, by: &str, obj: &str, (beside, sees): (boo
     Ok(ways.into_iter().filter(|(_, does)| *does > 0.0).max_by(|a, b| a.1.total_cmp(&b.1)))
 }
 
+/// What a thing bears that is whole again at each turn it has, every few seconds out of a fight as well: the hag's mushrooms. (Broken within one of them or never: sixteen fire bolts, one after
+/// another, went at two of the three, each healed in between, 2026-12-30.)
+const MENDS: &str = "LOW_HAG_MUSHROOM_HEALINGPEARL";
+/// The spells that do most to such a thing, each with the least slot it takes and what a level more adds to it, as a share of what it does from that one.
+const GRAND: [(&str, i64, f64); 3] = [("Projectile_ScorchingRay", 2, 1.0 / 3.0), ("Projectile_GuidingBolt", 1, 0.25), ("Projectile_MagicMissile", 1, 1.0 / 3.0)];
+/// The slot they are cast from.
+const GRAND_SLOT: i64 = 3;
+
+/// Whether the thing `obj` is whole again a few seconds after it was struck.
+pub(crate) fn mends(player: &Player, obj: &str) -> Result<bool, BridgeError> {
+    Ok(obj.contains("Shroom") && player.bridge.has_status(obj, MENDS)?)
+}
+
+/// What `by` has that does the most at once to the thing `obj`, slot or none; None where nothing harms it.
+pub(crate) fn grandest(player: &mut Player, by: &str, obj: &str) -> Result<Option<Breaker>, BridgeError> {
+    let mut best = breaker(player, &[by.to_string()], obj, true, |_, _| false)?;
+    for (spell, least, more) in GRAND {
+        let Some(skill) = book().find(|m| m.spell == spell) else { continue };
+        if !player.bridge.has_spell(by, spell)? {
+            continue;
+        }
+        let asked = Cost { slot: Some(GRAND_SLOT), ..player.combat.costs.of(spell) };
+        let Some(paid) = budget::payable(player, by, spell, &asked, 0.0)? else { continue };
+        let odds = odds(player, by, skill, obj, false);
+        let levels = (paid.slot.unwrap_or(GRAND_SLOT) - least).max(0) as f64;
+        let does = odds.lands * skill.hurt * odds.takes * (1.0 + more * levels);
+        if best.as_ref().is_none_or(|b| b.does < does) {
+            let order = player.combat.costs.ordered(spell, paid.slot);
+            best = Some(Breaker { by: by.to_string(), spell, order, paid, does });
+        }
+    }
+    Ok(best.filter(|b| b.does > 0.0))
+}
+
+/// How `by` does the most at once to the thing `obj`, which mends itself, a slot spent on it or not; as [`way`] else.
+pub(crate) fn all_out(player: &mut Player, by: &str, obj: &str, (beside, sees): (bool, bool)) -> Result<Option<(Way, f64)>, BridgeError> {
+    let plain = way(player, by, obj, (beside, sees), |_, _| false)?;
+    let grand = if sees { grandest(player, by, obj)? } else { None };
+    Ok(match (plain, grand) {
+        (Some((way, does)), Some(grand)) if does >= grand.does => Some((way, does)),
+        (_, Some(grand)) => {
+            let does = grand.does;
+            Some((Way::Spell(grand), does))
+        }
+        (plain, None) => plain,
+    })
+}
+
 /// The spells tried at a thing that no light blow harms: each strikes with all it does at once. (Not the three rays of fire, nor the darts: each of them is a light blow of its own.)
 const HEAVY: [&str; 11] = [
     "Projectile_WitchBolt",

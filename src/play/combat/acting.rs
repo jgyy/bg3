@@ -118,10 +118,10 @@ pub(super) fn spared(objective: Option<&'static Objective>, name: &str) -> bool 
     KEPT_ALIVE.iter().any(|k| crate::bridge::osi::same(k, name)) || objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name))) || won_over(objective, name)
 }
 
-/// Where those are who are to come out of the fight alive: the enemies among them, and who of them lies beaten already, no enemy any more but for the game still one a blast finds. (Minsc lay
+/// Where those are who are to come out of the fight alive, and what life they have left (nought: none to spare): the enemies among them, and who of them lies beaten already, no enemy any more but for the game still one a blast finds. (Minsc lay
 /// knocked out by Lae'zel's four blows, and Gale's chain lightning, thrown at a doppelganger, leapt to him: dead for good, and the save loaded, 2026-12-28.)
-pub(super) fn spots_of_the_spared(player: &Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Result<Vec<crate::bridge::osi::Pos>, BridgeError> {
-    let mut spots: Vec<crate::bridge::osi::Pos> = foes.iter().filter(|f| spared(objective, &f.name)).map(|f| f.at).collect();
+pub(super) fn spots_of_the_spared(player: &Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Result<Vec<(crate::bridge::osi::Pos, i64)>, BridgeError> {
+    let mut spots: Vec<(crate::bridge::osi::Pos, i64)> = foes.iter().filter(|f| spared(objective, &f.name)).map(|f| (f.at, f.hp)).collect();
     if !player.combat.sparing {
         return Ok(spots);
     }
@@ -129,7 +129,7 @@ pub(super) fn spots_of_the_spared(player: &Player, objective: Option<&'static Ob
         if foes.iter().any(|f| crate::bridge::osi::same(&f.name, name)) || crate::play::party::teammate(player, name) || player.bridge.in_party(name)? || player.bridge.is("IsDead", name)? {
             continue;
         }
-        spots.extend(player.bridge.position(name)?);
+        spots.extend(player.bridge.position(name)?.map(|at| (at, 0)));
     }
     Ok(spots)
 }

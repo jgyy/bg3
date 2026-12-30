@@ -59,7 +59,10 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     // (Nor what was pursued before a save was loaded: the save is from before it, and what is found not done is not done. Back before the Wyrmway's last trials the party was off by the map to
     // the city within a second, twice, by the step that closes the Wyrmway for good, 2026-12-26.)
     let loaded = player.loaded_at.is_some_and(|at| at.elapsed() < REOPEN_HOLDS * 2);
-    if watched || loaded || brought_forth || player.story.waypoints.owed.owes(cur.name) {
+    // (Nor in the camp what the party did not come there for: come for Wyll, whom the submersible is taken with, it was held to the talk before that step, left the camp again with nobody changed,
+    // and came back, eight times in two minutes, 2026-12-30.)
+    let come_for = crate::play::story::roster::in_camp_for(player, host).is_some_and(|step| step != cur.name);
+    if watched || loaded || brought_forth || come_for || player.story.waypoints.owed.owes(cur.name) {
         player.story.reopened = None;
         return Ok(None);
     }
@@ -133,6 +136,33 @@ pub(super) fn homeward(player: &mut Player, host: &str, level: &str) -> Result<H
     Ok(Homeward { on: true, upper: false, all: player.story.lead.quests, quests: crate::play::story::explore::areas::journal::steps_left(player) })
 }
 
+/// The steps that lead somebody who follows the party to a place: not done, and he follows. (Toobin, on his way to the Foundry's switchboard, was left out of the count for some unseen ground beside
+/// it, and then led off to a trader five hundred metres away for potions, which no escort goes for, 2026-12-30.)
+const ESCORTS: [&str; 1] = ["bring Toobin to the switchboard"];
+
+/// What comes before the line's order: the way of whoever follows the party, what the camp was come to for, then what presses in the Dark Urge's story.
+pub(super) fn pressing(player: &mut Player, host: &str, level: &str) -> Result<Option<&'static Objective>, BridgeError> {
+    for o in MAIN_LINE.iter().filter(|o| o.level == level && ESCORTS.contains(&o.name)) {
+        if !player.story.given_up.contains_key(o.name) && !done(player, host, level, o)? {
+            return Ok(Some(o));
+        }
+    }
+    // (What the camp was come to for is seen through, whatever else could be done now: the round over the bridge does not hold the Wyrmway's torches, the pigeons were chosen in the camp in their
+    // place, and the party went in and out of it nine times in two minutes with nobody changed: "still a lot of back and forth walking fix it", the user, 2026-12-30.)
+    if let Some(for_it) = crate::play::story::roster::in_camp_for(player, host).and_then(super::branches::step_named).filter(|o| o.level == level) {
+        if !player.story.given_up.contains_key(for_it.name) && !done(player, host, level, for_it)? {
+            return Ok(Some(for_it));
+        }
+    }
+    // (And out of Tolna's office by the map, before anybody of the shop looks in at its open door.)
+    if let Some(out) = super::branches::step_named(super::allies::gale::OUT_OF_THE_OFFICE).filter(|o| o.level == level) {
+        if out.needs.map_or(Ok(true), |need| holds(player, host, level, need))? && !done(player, host, level, out)? && !player.story.given_up.contains_key(out.name) {
+            return Ok(Some(out));
+        }
+    }
+    super::urge::pressing(player, host, level)
+}
+
 /// Whether a passage done by `done` is a way into some place, not one out of it. (Where the nearest step is taken first, a later one given up does not tell that the party is past it: with
 /// Ethel fled to her lair the hatch to the Zhentarim, chosen ten seconds before, was passed over for the goblins' temple, 455 m off, 2026-12-26.)
 pub(super) fn leads_in(done: &Done) -> bool {
@@ -178,12 +208,41 @@ pub(crate) fn note_come_to(player: &mut Player, host: &str, o: &'static Objectiv
 /// What the way in `o` was gone through for, where that can be done and is neither done nor given up: the way in after it in the line. (The hatch down to the Zhentarim's hideout was done with
 /// as the party stood in the cellar; it left for a fight 400 m off, and the hideout with its two quests was never to be come back to, 2026-12-26.)
 fn still_ahead(player: &mut Player, host: &str, o: &Objective) -> Result<Option<&'static str>, BridgeError> {
+    // (Nor before what is done only down there: the cloister left once for a trader, forty metres short of Viconia, was done with, and Shadowheart's own quest with it, 2026-12-30.)
+    for next in
+        MAIN_LINE.iter().filter(|m| m.level == o.level && m.name != o.name && !matches!(m.goal, Goal::Shop(_) | Goal::Explore | Goal::Hunt) && m.needs.is_some_and(|needs| asks_for(needs, &o.done)))
+    {
+        let settled = player.story.given_up.contains_key(next.name) || player.story.came_to.contains_key(next.name);
+        if !settled && next.needs.map_or(Ok(true), |needs| holds(player, host, next.level, needs))? && !holds(player, host, next.level, &next.done)? {
+            return Ok(Some(next.name));
+        }
+    }
     let Some(next) = after(o).filter(|next| next.passage && !player.story.given_up.contains_key(next.name)) else { return Ok(None) };
     let open = match next.needs {
         Some(needs) => holds(player, host, next.level, needs)?,
         None => true,
     };
     Ok((open && !holds(player, host, next.level, &next.done)?).then_some(next.name))
+}
+
+/// Whether `needs` holds only where `done` does.
+fn asks_for(needs: &Done, done: &Done) -> bool {
+    needs == done || matches!(needs, Done::Both(a, b) if asks_for(a, done) || asks_for(b, done))
+}
+
+/// Whether `o` is a step done only about some place, which the party does not leave for an errand elsewhere. (At Nocturne's side in the cloister the party was off by the map to the city's
+/// diabolist for potions, and past Viconia's fight, 2026-12-30.)
+pub(crate) fn bound_to_a_place(o: &Objective) -> bool {
+    let mut places = Vec::new();
+    if let Some(needs) = o.needs {
+        stood_near(needs, &mut places);
+    }
+    !places.is_empty()
+}
+
+/// Whether `o` is a round of the shops that leaves the party free to go to any of the land's.
+pub(crate) fn shops_about(o: &Objective) -> bool {
+    matches!(o.goal, Goal::Shop(_)) && !bound_to_a_place(o)
 }
 
 /// Whether the party only comes through the place `o` is the way out of, on its way to a later step of the round over the land `level`: that way is not taken then. (Down the Elfsong's hatch
@@ -250,10 +309,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_escort_is_a_step_of_the_line_that_keeps_the_party_together() {
+        for name in ESCORTS {
+            assert!(MAIN_LINE.iter().any(|o| o.name == name && o.stays && o.sleepless), "{name}");
+        }
+    }
+
+    #[test]
     fn a_way_in_is_told_from_a_way_out() {
         let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
         assert!(leads_in(&step("go down the hatch in the barn at Waukeen's Rest").done) && leads_in(&step("slide the Zhentarim's wardrobe aside").done));
         assert!(!leads_in(&step("leave the owlbear's cave").done) && !leads_in(&step("come back up from the hag's lair").done));
+    }
+
+    #[test]
+    fn the_way_into_the_cloister_is_not_done_with_before_viconia_is() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
+        let (down, fight, shop) = (step("go down into the Cloister of Sombre Embrace"), step("fight Viconia for Shadowheart"), step("buy from Nocturne in the cloister"));
+        assert!(fight.needs.is_some_and(|needs| asks_for(needs, &down.done)));
+        assert!(!step("ask leave at the House of Grief").needs.is_some_and(|needs| asks_for(needs, &down.done)));
+        assert!(!shops_about(shop) && shops_about(step("buy from the Lower City's shops")));
     }
 
     #[test]

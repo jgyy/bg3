@@ -187,6 +187,16 @@ pub(super) const PROVEN: [(&str, Pos); 14] = [
 /// with the party ten metres from her stair.
 const MERMAID: [(Pos, Pos); 3] = [([-2353.75, 5.1, -113.75], [-2355.75, 7.2, -113.25]), ([-2356.75, 7.38, -114.75], [-2356.75, 8.38, -118.25]), ([-2356.75, 8.15, -121.25], [-2354.25, 8.16, -121.25])];
 
+/// Ground the map has none of between two pieces too small for [`super::bridges::gaps`] to look at, a walk for as long as the game says a character can stand all along it: the level and the two
+/// ends. (The illusory wall over the Mermaid's cellar, seen through: the party jumped at it from every spot on the last crate, refused each time, and the hag was given up again with nothing
+/// but air in its way, 2026-12-30: "character stuck fix it", the user.)
+const SEEN_THROUGH: [(&str, Pos, Pos); 1] = [("CTY_Main_A", MERMAID[2].0, MERMAID[2].1)];
+
+/// The gaps of [`SEEN_THROUGH`] on `level`.
+pub(super) fn seen_through(level: &str) -> impl Iterator<Item = Link> + '_ {
+    SEEN_THROUGH.iter().filter(move |c| c.0 == level).map(|c| Link { item: String::new(), low: c.1, high: c.2, one_way: false })
+}
+
 /// Edges the router would jump off of itself where the game refuses it, run after run, though a jump known by hand goes from another stretch of the same one: the level and the spot.
 pub(super) const LIPS: [(&str, Pos); 4] = [
     // (The last of the crates but for its far end: the host stood at it with a post beside it, and three jumps of the same width were refused, 2026-12-28.)
@@ -522,6 +532,13 @@ pub(super) fn same_side(leaf: super::barrier::Line, a: Pos, b: Pos) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_illusory_wall_of_the_mermaid_s_cellar_is_walked_through() {
+        let walls: Vec<Link> = seen_through("CTY_Main_A").collect();
+        assert!(walls.iter().any(|link| link.item.is_empty() && flat_distance(link.low, [-2356.75, 8.15, -121.25]) < 0.1 && flat_distance(link.high, [-2354.25, 8.16, -121.25]) < 0.1));
+        assert!(seen_through("WLD_Main_A").next().is_none());
+    }
 
     #[test]
     fn a_door_that_leads_on_is_no_secret() {

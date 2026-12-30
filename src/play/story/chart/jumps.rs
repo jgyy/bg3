@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 pub(super) use super::climbing::Jumping;
-use super::climbing::Ordered;
+use super::climbing::{airborne, Ordered};
 use super::ladders::{CROSSINGS, DROPS};
 use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
@@ -322,7 +322,7 @@ fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f
 /// Whether the game has refused the jump ordered of the host, `who` (known at once: the jump's whole time was waited out for
 /// each of a dozen refused from one spot, half a minute on a roof in Rivington).
 pub(crate) fn refused(player: &Player, who: &str) -> bool {
-    player.travel.chart.jumping.is_some_and(|jump| player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true) || unheard(player, who, &jump))
+    player.travel.chart.jumping.is_some_and(|jump| player.state.outcome(who, jump.seq, airborne) == Some(true) || unheard(player, who, &jump))
 }
 
 /// How soon the game takes up a jump it makes: 419 of 423 were within a twentieth of a second.
@@ -360,7 +360,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     let jump = *jump;
     let still_walking = super::apart(at, jump.from) > STILL_WALKING;
     let unheard = !still_walking && unheard(player, who, &jump);
-    let word = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump");
+    let word = player.state.outcome(who, jump.seq, airborne);
     let told = word == Some(true);
     let about = word.is_none() && jump.sent_about(at);
     let refused = told || unheard || about;
@@ -670,8 +670,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let tries = player.travel.chart.ordered.get(&key).map_or(0, |last| last.vain(from));
     // (The game says no within a twentieth of a second: another spot is told at once, and that one to nobody for a while. Waited out, each refusal cost three
     // seconds, and the next to jump was told the same spot: "jumping is very wonky", the user, 2026-12-24.)
-    let refused =
-        player.travel.chart.ordered.get(&key).filter(|_| tries > 0).and_then(|last| Some((last.spots.last().copied()?, player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump")?)));
+    let refused = player.travel.chart.ordered.get(&key).filter(|_| tries > 0).and_then(|last| Some((last.spots.last().copied()?, player.state.outcome(who, last.seq, airborne)?)));
     let refused = refused.filter(|(_, no)| *no).map(|(spot, _)| player.travel.chart.no_landing(spot)).is_some();
     // (The host's jumps that come to nothing are kept off by `in_flight`; one led was told the same jump down from the Elfsong's
     // lower roof thirty times over, refused each time, and the party stood waiting for it, 2026-12-16.)
@@ -683,7 +682,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         REFUSED_TRIES
     };
     if tries >= most && !host_leads_now(player, who) {
-        let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump"));
+        let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, airborne));
         let said = said.map_or("the game said nothing of the last", |refused| if refused { "the game refused the last" } else { "the last was made, and did not land" });
         log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there again this run");
         player.travel.chart.ordered.remove(&key);
@@ -699,7 +698,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     }
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !o.landed(from) && flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
         // (One the game has said no to is settled.)
-        if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) && player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump") != Some(true) {
+        if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) && player.state.outcome(who, last.seq, airborne) != Some(true) {
             return Ok(last.spots.last().copied());
         }
         if last.at.elapsed() < MISSED_AGE {
@@ -835,10 +834,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.falling = Some(Instant::now());
     }
     // (Of one led what it was told before is dropped: its walks to the lip, ordered over and over, stood in its queue before the jump.)
-    let ordered = player.bridge.jump_to(who, spot, !host_leads)?;
+    let ordered = super::climbing::cross_to(player, who, spot, refused)?;
     // (Noted for the ones led, whose jumps came to nothing again and again, the game saying nothing.)
     if !host_leads {
-        log_debug!(LOG, "{who}: Projectile_Jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());
+        log_debug!(LOG, "{who}: a jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());
     }
     if ordered {
         missed.push(spot);

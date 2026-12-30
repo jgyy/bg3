@@ -14,6 +14,8 @@ use crate::{log_debug, log_info};
 
 /// How many rounds of blows in a row that leave a thing as whole as it was it is given, before it is struck no more.
 const IN_VAIN: u32 = 3;
+/// How many rounds of blows a thing that mends itself is given.
+const VOLLEYS: u32 = 8;
 /// How near a thing's middle one who strikes it by hand is to stand, and how near does where no walk leads nearer (big ones have theirs metres in).
 const REACH: (f64, f64) = (1.5, 6.0);
 /// How near a thing the others of the party are to stand to strike along, in metres, and by how much more than the one who leads the blows they may.
@@ -167,7 +169,16 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
     let life = player.bridge.hitpoints(obj)?;
     // (What throws light blows off is missed by heavy ones now and then too: twice as many rounds.)
     let least = super::threshold(player, obj)?;
-    if player.story.shot.struck_in_vain(obj, life, if least.is_some() { 2 * IN_VAIN } else { IN_VAIN }) {
+    // (What mends itself is whole again before every round but the one that breaks it.)
+    let mends = things::mends(player, obj)?;
+    let most = if mends {
+        VOLLEYS
+    } else if least.is_some() {
+        2 * IN_VAIN
+    } else {
+        IN_VAIN
+    };
+    if player.story.shot.struck_in_vain(obj, life, most) {
         log_info!(LOG, "{name}: round after round of blows did nothing to {obj} ({life:?} hit points): it is struck no more");
         return Ok(false);
     }
@@ -192,6 +203,7 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
         let way = match least {
             // (By hand from beside it at the worst: a lucky blow does twice its dice.)
             Some(least) => things::through(player, &member, obj, (beside, sees), least)?.or_else(|| (beside && !fires).then_some((Way::Hand, 0.0))),
+            None if mends => things::all_out(player, &member, obj, (beside, sees))?,
             None => things::way(player, &member, obj, (beside, sees), |player, spell| player.story.shot.useless(spell, obj))?,
         };
         let Some((way, does)) = way else { continue };
@@ -229,6 +241,32 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
     log_info!(LOG, "{name}: {obj} is struck ({life:?} hit points) by {}", told.join(", "));
     player.story.shot.struck(obj, life);
     Ok(true)
+}
+
+/// Breaks the thing `obj`, which mends itself within seconds: all of the party come to where they see it, then strike it at one moment, each with the most it has, until it falls between two of its
+/// turns. Given up at once where nobody gets it in sight. (See [`things::mends`].)
+pub(in crate::play::story) fn volley(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<Step, BridgeError> {
+    let (mut seen, mut walks) = (0, 0);
+    for member in crate::play::story::party(player)? {
+        if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) {
+            continue;
+        }
+        if player.bridge.sees(&member, obj)? && player.bridge.distance(&member, obj)?.is_some_and(|d| d <= ATTACK_RANGE) {
+            seen += 1;
+        } else if vantage(player, o, &member, obj)?.is_some() {
+            walks += 1;
+        }
+    }
+    if walks > 0 {
+        return Ok(Step::Waited(format!("{}: {walks} of the party come to where they see it", o.name)));
+    }
+    if seen > 0 && round(player, who, obj, o.name)? {
+        player.story.shot.blow = Some(Instant::now());
+        return Ok(Step::Acted(format!("{}: struck by all at once", o.name)));
+    }
+    log_info!(LOG, "{}: {obj} mends faster than the {seen} who see it break it: left", o.name);
+    player.story.give_up(o.name);
+    Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
 
 /// Silences the turret `obj`, which shoots at whoever it sees and throws every light blow off: all who see it strike it at once with what comes through, round after round; where nobody does,

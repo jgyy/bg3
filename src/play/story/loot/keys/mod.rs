@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-pub(super) use fog::clear_of_folk;
+pub(super) use fog::{clear_of_folk, faces};
 
 use super::{jars, lock};
 use crate::bridge::osi::{flat_distance, Pos};
@@ -31,6 +31,8 @@ static LOG: Logger = Logger::new("bg3bot.keys");
 const BEYOND_TOOLS: f64 = 400.0;
 /// How far it walks for a key by how hard the lock is, in what the roll has to come to: the hardest first.
 const WALKS: [(i64, f64); 4] = [(20, 200.0), (15, 120.0), (10, 60.0), (0, 30.0)];
+/// What the die has to show for a practised hand to open a lock, and how far its key is walked for then, in metres: the surest first.
+const SURE: [(i64, f64); 2] = [(2, 8.0), (6, 30.0)];
 /// How long the walk to a key and the taking of it are given at least, and how many metres of the way add a second to it.
 const PATIENCE: (Duration, f64) = (Duration::from_secs(45), 4.0);
 /// How soon a lock's keys are asked about again.
@@ -66,10 +68,17 @@ impl Errand {
     }
 }
 
-/// How far the host walks for the key of a lock whose roll has to come to `dc` (`beyond`: no tool picks it).
-fn worth_walking(dc: i64, beyond: bool) -> f64 {
+/// How far the host walks for the key of a lock whose roll has to come to `dc` (`beyond`: no tool picks it), where the surest hand of the party adds `hand` to the die (none: nobody holds
+/// tools). (Astarion, who adds 17, stood at the hatch of Highberry's cellar, which asks for 10, while the host went 38 m into the house after its key, under a cloud of fog, and came back
+/// without it: half a minute for a lock picked in five seconds, 2026-12-30.)
+fn worth_walking(dc: i64, beyond: bool, hand: Option<i64>) -> f64 {
     if beyond {
         return BEYOND_TOOLS;
+    }
+    if let Some(hand) = hand {
+        if let Some((_, walk)) = SURE.iter().find(|(least, _)| hand + least >= dc) {
+            return *walk;
+        }
     }
     WALKS.iter().find(|(least, _)| dc >= *least).map_or(0.0, |(_, walk)| *walk)
 }
@@ -157,13 +166,19 @@ pub(crate) fn out_of_hand(player: &mut Player, what: &str) -> Result<bool, Bridg
             }
         }
     }
+    let hand = hand(player)?;
+    Ok(class.beyond() || hand.is_none_or(|adds| adds + 10 < PRACTISED.1))
+}
+
+/// What the surest hand of the party adds to the die at a lock; None where nobody holds tools for one.
+fn hand(player: &mut Player) -> Result<Option<i64>, BridgeError> {
     let (mut tools, mut surest) = (false, 0);
     for member in story::party(player)? {
         tools = tools || lock::equipped(player, &member)?;
         let skill = player.bridge.query("CalculatePassiveSkill", &[json!(member), json!("SleightOfHand"), json!(null)])?;
         surest = surest.max(skill.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)).unwrap_or(0));
     }
-    Ok(class.beyond() || !tools || surest < PRACTISED.1)
+    Ok(tools.then_some(surest - 10))
 }
 
 /// Has the lock of `what`, which `who` stands before, opened with its key where one of the party holds it, or its key gone for where it lies near and the lock
@@ -214,7 +229,8 @@ fn by_key(player: &mut Player, who: &str, what: &str) -> Result<bool, BridgeErro
     let Some(from) = player.bridge.position(&host)? else { return Ok(false) };
     let spots: Vec<Pos> = near.iter().map(|(_, at)| *at).collect();
     let class = lock::class(player, what);
-    let most = worth_walking(class.dc, class.beyond());
+    let hand = hand(player)?;
+    let most = worth_walking(class.dc, class.beyond(), hand);
     let ways = story::chart::walks_to(player, &host, from, &spots)?.unwrap_or_default();
     let best = near.into_iter().zip(ways).filter_map(|((key, _), way)| way.filter(|way| *way <= most).map(|way| (way, key))).min_by(|a, b| a.0.total_cmp(&b.0));
     let Some((way, key)) = best else { return Ok(false) };
@@ -324,8 +340,10 @@ mod tests {
 
     #[test]
     fn the_harder_the_lock_the_farther_its_key_is_walked_for() {
-        let walk = |dc| worth_walking(dc, false);
-        assert!(walk(5) < walk(12) && walk(12) < walk(16) && walk(16) < walk(25) && walk(25) < worth_walking(99, true));
+        let walk = |dc| worth_walking(dc, false, None);
+        assert!(walk(5) < walk(12) && walk(12) < walk(16) && walk(16) < walk(25) && walk(25) < worth_walking(99, true, Some(17)));
+        let practised = |dc| worth_walking(dc, false, Some(17));
+        assert!(practised(10) < 10.0 && practised(19) < 10.0 && practised(20) > practised(10) && practised(30) == walk(30), "a sure hand picks it where it stands");
         assert!(Errand::new("key".into(), "lock".into(), 200.0).limit > Errand::new("key".into(), "lock".into(), 10.0).limit);
     }
 

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{choose, kit, shops, supplies, wishes, Stage, Want, Ware, FILL, LOG, SHORT};
+use super::{choose, kit, shops, supplies, wishes, Stage, Want, Ware, FILL, LOG, NIGHT, SHORT};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -32,6 +32,8 @@ const WORTH_A_ROUND: i64 = 1_500;
 const RATE: f64 = 1.3;
 /// The purse that is full: the camp's larder is filled whole with it, and only up to some nights' food with less.
 const RICH: i64 = 3_000;
+/// How many nights' food is enough for a party of the last level: the days left to it are few.
+const LAST_NIGHTS: i64 = 6;
 /// The least gold a shop's keeper has for the party's spare things to be sold there.
 const SELLS_TO: i64 = 100;
 /// The fewest spare things worth putting up for sale.
@@ -42,6 +44,8 @@ const CAMP_ROUND: &str = "buy from the camp's traders";
 const CAMP_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long a round of the camp's traders counts as under way after it was last gone on with (the party may be called away from it).
 const CAMP_PACE: Duration = Duration::from_secs(20);
+/// How much gold a party of the last level has at the least for the camp's traders to be gone to.
+const CAMP_PURSE: i64 = 2000;
 /// How many times a round is begun over in the last land.
 const AGAIN_MOST: u32 = 3;
 /// How many trades may go wrong at one shop before the party goes on to the next.
@@ -116,6 +120,11 @@ pub(super) fn touring(player: &Player) -> bool {
 /// when it is over, or was made not long ago.
 pub(crate) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.trade.camp_round.is_some_and(|at| at.elapsed() < CAMP_AGAIN) {
+        return Ok(None);
+    }
+    // (Nor by a party of the last level with a thin purse: a hundred metres to Volo and back to bed each night, for three potions at the most: "a lot of back and forth walking fix it", the user,
+    // 2026-12-30.)
+    if player.story.lead.grown_up() && player.trade.tour.as_ref().is_none_or(|tour| tour.name != CAMP_ROUND) && loot::gold(player, host)? < CAMP_PURSE {
         return Ok(None);
     }
     // (The walk to a trader is the errand's, which the camp's night does not otherwise come to.)
@@ -314,7 +323,7 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
                 kit::set_dearest(player, have, purse);
                 (player.trade.held.choose(&open).filter(|(_, worth)| kit::affordable(*worth, purse, kit::reserve(level))), kit::reserve(level))
             }
-            Want::Supplies if purse > kept && supplies(player)? < if purse >= RICH { FILL } else { SHORT } => (choose(&open), kept),
+            Want::Supplies if purse > kept && supplies(player)? < food_for(player.story.lead.grown_up(), purse) => (choose(&open), kept),
             _ => (None, 0),
         };
         if found.is_some() {
@@ -328,6 +337,16 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
         (tour.fits, tour.keep) = (fits, keep);
     }
     Ok(choice)
+}
+
+/// Up to how much food the camp's larder is filled on a round, by whether the party is `grown` as far as it can and by its `purse`. (Food is sold by the single ration, a second
+/// each: a party of the last level, with nine nights in the larder and a day or two to go, stood forty seconds before a barmaid for five more, 2026-12-30.)
+fn food_for(grown: bool, purse: i64) -> i64 {
+    match grown {
+        true => LAST_NIGHTS * NIGHT,
+        false if purse >= RICH => FILL,
+        false => SHORT,
+    }
 }
 
 /// `open` with what `purse` does not pay for, at `rate` times its worth, worth nothing to anybody.
@@ -396,5 +415,11 @@ mod tests {
         assert!(sells_to(0), "never traded with: its purse is filled as the window opens");
         assert!(sells_to(519));
         assert!(!sells_to(27), "bought out");
+    }
+
+    #[test]
+    fn the_last_days_need_less_food() {
+        assert!(food_for(true, 9000) < 381, "nine nights in the larder are enough, however full the purse");
+        assert_eq!((food_for(false, 9000), food_for(false, 500)), (FILL, SHORT));
     }
 }

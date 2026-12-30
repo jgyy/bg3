@@ -236,6 +236,7 @@ pub(super) fn watched_spots<'a>(watched: &'a Watched, grid: &'a Grid) -> impl It
         let free = watched.2.filter(|(at, _)| crate::play::story::explore::within(&[*ground], *at)).map(|(at, since)| (at, let_out(ground, at, since.elapsed().as_secs_f64())));
         steps(west, east)
             .flat_map(move |x| steps(south, north).map(move |z| (x, z)))
+            .filter(move |(x, z)| grid.guards(ground, *x, *z))
             .flat_map(move |(x, z)| {
                 let (e, n) = crate::map::grid::place_of(x, z);
                 grid.floors(e, n).iter().map(move |&h| [x, f64::from(h), z]).filter(move |p| p[1] >= low && p[1] <= high)

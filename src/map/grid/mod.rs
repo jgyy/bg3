@@ -143,6 +143,8 @@ pub struct Grid {
     edges: Field<bool>,
     /// whether a place has ground the game's own walking shuns (once the deadly spaces are known: those by one only)
     shunned: Field<bool>,
+    /// the outlines of the ground guards watch, by the box about each
+    guarded: Vec<([f64; 6], Zone)>,
 }
 
 /// Whether a cell of these flags is no ground to walk on (a low thing lying across a floor among them).
@@ -349,6 +351,18 @@ impl Grid {
         *self.water.at(east, north) = Some(y);
     }
 
+    /// Notes the outlines of the ground guards watch.
+    pub fn guard(&mut self, zones: impl Iterator<Item = Zone>) {
+        self.guarded = zones.map(|zone| (zone.boxed(), zone)).collect();
+    }
+
+    /// Whether a spot of the ground plan in the guarded box `ground` is in the outline the box was drawn about (where there is none, the box is all there is to go by). (The box about the
+    /// Counting House's docks held the stairs to its vaults, which the outline leaves out: no way led to the head banker any more, and his gold was not brought him, 2026-12-30.)
+    pub fn guards(&self, ground: &[f64; 6], x: f64, z: f64) -> bool {
+        let mut drawn = self.guarded.iter().filter(|(boxed, _)| boxed == ground).map(|(_, zone)| zone.over(x, z)).peekable();
+        drawn.peek().is_none() || drawn.any(|over| over)
+    }
+
     /// Takes the ground inside the level's deadly spaces out of the grid (it is kept as cells that are no ground:
     /// no void to jump across either), and marks the places right beside it as edges.
     pub fn doom(&mut self, zones: Vec<Zone>) {
@@ -379,7 +393,9 @@ impl Grid {
             }
         }
         let (solid, hurdles, water) = (std::mem::take(&mut self.solid), std::mem::take(&mut self.hurdles), std::mem::take(&mut self.water));
-        *self = Grid { solid, hurdles, water, zones, shunned, ..Grid::of(kept) };
+        // (The walls that stop a shot too: lost here, a level with any deadly space had none, and bolts were loosed at its walls.)
+        let walls = std::mem::take(&mut self.walls);
+        *self = Grid { solid, hurdles, walls, water, zones, shunned, ..Grid::of(kept) };
         for (east, north, y) in doomed {
             self.block(east, north, y);
             for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
@@ -510,6 +526,17 @@ pub(crate) mod tests {
             out.extend(p);
         }
         out
+    }
+
+    #[test]
+    fn guarded_ground_is_its_outline_and_not_the_box_about_it() {
+        // (A corner's outline, whose box holds the stairs in the angle it leaves out.)
+        let zone = Zone { ground: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [4.0, 4.0], [4.0, 10.0], [0.0, 10.0]], low: -2.0, high: 6.0, berth: 0.0 };
+        let (mut grid, boxed) = (Grid::default(), zone.boxed());
+        grid.guard(std::iter::once(zone));
+        assert!(grid.guards(&boxed, 2.0, 8.0) && grid.guards(&boxed, 8.0, 2.0));
+        assert!(!grid.guards(&boxed, 8.0, 8.0), "the stairs in the angle");
+        assert!(grid.guards(&[0.0, 1.0, 0.0, 1.0, 0.0, 1.0], 8.0, 8.0), "a box drawn by hand has no outline: all of it is watched");
     }
 
     #[test]

@@ -204,6 +204,8 @@ pub(crate) struct Nearness {
     pub(crate) choosing: bool,
     /// the walks between the steps, as far as they are known
     pub(in crate::play::story) legs: legs::Legs,
+    /// the steps of the round last planned, in its order
+    pub(in crate::play::story) ahead: Vec<&'static Objective>,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
@@ -530,6 +532,7 @@ pub(in crate::play::story::walkthrough) fn nearest(
     let stops: Vec<(f64, Pos)> = reached.iter().map(|(_, walk, at)| (*walk, *at)).collect();
     let planned = round(&stops, onward, &|a, b| player.story.explore.nearness.legs.between(a, b));
     player.story.explore.nearness.legs.round = planned.iter().map(|&k| reached[k].2).collect();
+    player.story.explore.nearness.ahead = planned.iter().map(|&k| reached[k].0).collect();
     if planned.len() > 1 {
         let told: Vec<String> = planned.iter().map(|&k| format!("{} ({:.0} m)", reached[k].0.name, reached[k].1)).collect();
         log_info!(LOG, "the round ahead: {}", told.join(", "));

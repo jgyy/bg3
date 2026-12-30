@@ -5,6 +5,8 @@ use super::super::act1::side::cellar::{THAY_TOME, TOME_FINISHED};
 use super::super::act3::{CLASPED_BOOK, FROM_VAULT, TO_VAULT};
 use super::super::{plain, Done, Goal, Objective, ASTARION, GALE};
 
+/// The step that takes the party out of Tolna's office by the map, once it was in the vault.
+pub(in crate::play::story::walkthrough) const OUT_OF_THE_OFFICE: &str = "leave Tolna's office by the map";
 /// The door of Tolna's office, on the first floor of Sorcerous Sundries.
 const OFFICE: &str = "S_Door_SorcererSundriesTop_A_07f823ca-2e2f-412d-91e5-7895aef2d11a";
 /// Whether it stands open, or the vault behind it has been come to.
@@ -190,6 +192,13 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     Objective { optional: true, alone: true, apart: true, needs: Some(&TOME_WAITS), ..plain("take the Tharchiate Codex", "CTY_Main_A", Goal::Take(CODEX.0), CODEX_HAD) },
     Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
+    // (Out of the office by the map at once: its door stands open, and one of the shop's armours, eleven metres down the gallery, falls upon whoever it sees in there without a word. Four fights with
+    // the whole shop, each taken back by a save, 2026-12-30.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Near(CLASPED_BOOK, 12.0), &Done::SetFoot("CTY_SorcerousSundriesBasement"))),
+        ..plain(OUT_OF_THE_OFFICE, "CTY_Main_A", Goal::Travel("Grey Harbour Docks"), Done::Far(CLASPED_BOOK, 40.0))
+    },
     // (Read by whoever the tome is bound to, and handed to them for it: `travel::cut_off::BOUND`.)
     Objective { optional: true, needs: Some(&Done::Both(&TOME_WAITS, &Done::Held(CODEX.0))), ..plain("read the Tharchiate Codex", "CTY_Main_A", Goal::Use(CODEX.0), CODEX_READ) },
     Objective {

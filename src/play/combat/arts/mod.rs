@@ -37,10 +37,10 @@ use crate::play::{Player, Step};
 pub(super) use allies::{call, calls};
 pub(super) use elements::{harmed, harms};
 pub(super) use fuses::{one_at_a_time, Fuses};
-pub(super) use hush::{hush, light};
+pub(super) use hush::{hush, light, unlit};
 pub(super) use plea::{answered, cloak, double, double_first, doubles, plea};
 pub(super) use powers::{feast, first, idle};
-pub(super) use reach::{metres, over, over_to, stride, WINGS};
+pub(super) use reach::{footing, metres, over, over_to, stride, WINGS};
 pub(super) use shield::{strip, ward, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 

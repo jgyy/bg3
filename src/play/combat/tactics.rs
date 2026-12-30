@@ -772,10 +772,17 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             let members = story::party(player)?;
             let names: Vec<&str> = members.iter().map(String::as_str).collect();
             let states = healths(player, who, &names)?;
+            // (Never one hasted by whatever means: Astarion, on a scroll's haste, was given Jaheira's too, which ended the first, and stood lethargic through his next turn, before Cazador, 2026-12-30.)
+            let mut fast = Vec::new();
+            for member in &members {
+                fast.push(classes::hasted(player, member)?);
+            }
             let best = members
                 .iter()
                 .zip(states)
-                .filter(|(m, _)| !caster(m) && !same(m, who))
+                .zip(fast)
+                .filter(|((m, _), fast)| !fast && !caster(m) && !same(m, who))
+                .map(|(one, _)| one)
                 .filter_map(|(m, state)| state.map(|s| (m, s)))
                 .filter(|(_, (share, d, _))| *share > 0.0 && *d <= SPELL_RANGE)
                 .max_by(|a, b| (a.1).2.total_cmp(&(b.1).2));

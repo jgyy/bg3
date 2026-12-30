@@ -4,7 +4,7 @@
 //! itself sees to it that it is taken apart (`play::combat::arts::fuses`).
 
 use super::super::act3::THRONE_GONE;
-use super::super::{plain, Done, Goal, Objective};
+use super::super::{plain, Done, Goal, Objective, ASTARION};
 
 /// Zanner Toobin, the Gondians' eldest, who built the Steel Watch and can end it.
 const TOOBIN: &str = "S_LOW_GondianWorker08_Leader_3607ec31-f939-41aa-a7d2-e32f8c46979d";
@@ -52,12 +52,21 @@ const FOUNDRY_LOST: &[&str] = &[COLLARS_BURNT, GONDIANS_DEAD, TOOBIN_DEAD];
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // (Both are picked, as players do while the watcher before them is round the corner; a lock is only picked where the step is done by its
     // opening. Without these the way to the workroom ended 36 m short of it, behind them, 2026-12-21.)
+    // (The watcher goes its rounds: seen at the lock, the party comes back to it, and gives it up no more, 2026-12-30.)
     Objective {
         needs: Some(&THRONE_GONE),
         optional: true,
+        unwatched: true,
+        with: &[ASTARION],
         ..plain("pick the gate in the Foundry's fence", "CTY_Main_A", Goal::Use(FENCE_GATE), Done::Either(&Done::Opened(FENCE_GATE), &WORKROOM_FREE))
     },
-    Objective { needs: Some(&THRONE_GONE), optional: true, ..plain("pick the Foundry's front door", "CTY_Main_A", Goal::Use(FRONT_DOOR), Done::Either(&Done::Opened(FRONT_DOOR), &WORKROOM_FREE)) },
+    Objective {
+        needs: Some(&THRONE_GONE),
+        optional: true,
+        unwatched: true,
+        with: &[ASTARION],
+        ..plain("pick the Foundry's front door", "CTY_Main_A", Goal::Use(FRONT_DOOR), Done::Either(&Done::Opened(FRONT_DOOR), &WORKROOM_FREE))
+    },
     Objective {
         needs: Some(&THRONE_GONE),
         rested: true,

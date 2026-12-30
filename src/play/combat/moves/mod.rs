@@ -11,6 +11,7 @@
 mod read;
 pub(super) mod slayer;
 pub(crate) mod things;
+pub(super) mod veiled;
 mod worth;
 
 use std::path::Path;
@@ -635,6 +636,10 @@ fn rush(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&st
         let Some(enemy) = tactics::target(&within, focus, &t.out_of_reach, range).filter(|enemy| does(skill, odds(player, who, skill, &enemy.name, false), i64::MAX, true) > price(&cost)) else {
             continue;
         };
+        if !super::arts::footing(player, who, here, enemy.at)? {
+            log_info!(LOG, "{who} does not run at {} with {}: there is no ground on the way", enemy.name, skill.spell);
+            continue;
+        }
         log_info!(LOG, "{who} runs at {} with {}", enemy.name, skill.spell);
         player.combat.foes.insert(enemy.name.clone());
         player.combat.last_target = Some(enemy.name.clone());

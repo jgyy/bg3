@@ -220,6 +220,10 @@ fn by_the_map(player: &mut Player, who: &str, name: &str, wanted: &[&Area], spot
     Ok(None)
 }
 
+/// How far a party of the last level walks to set foot in an area no errand leads into, in metres. (Fourteen cellars of the Lower City were gone down into and left again the moment the party
+/// stood in them, 1,540 m over the same streets in eleven minutes: "still a lot of back and forth walking fix it", the user, 2026-12-30.)
+const AT_THE_DOOR: f64 = 25.0;
+
 /// What [`chart::doors_into`] says of a door the party gets through: open, or with a lock it picks.
 const PASSED: [&str; 2] = ["open", "locked, to be picked"];
 
@@ -304,6 +308,11 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     let mut nearest: Vec<(f64, usize, Pos)> = spots.iter().zip(&walks).filter_map(|((i, spot), walk)| walk.map(|walk| (walk, *i, *spot))).collect();
     nearest.extend(ways_in(player, who, from, &wanted, &nearest)?);
     nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // (A party with nothing left to grow for looks into what it stands before, and walks nowhere for it.)
+    if player.story.lead.grown_up() && nearest.first().is_none_or(|(walk, ..)| *walk > AT_THE_DOOR) {
+        log_info!(LOG, "{name}: {} areas are left, none within {AT_THE_DOOR:.0} m: the party is grown up, and walks to no cellar for the sake of having been in it", wanted.len());
+        return Ok(None);
+    }
     // (A long walk is begun from a waypoint that saves much of it: the cove a hundred and seventy metres from the beach's was set
     // out for on foot from the crypt by the sea, over four kilometres of ways.)
     if let Some(walk) = nearest.first().map(|(walk, ..)| *walk).filter(|walk| *walk > waypoint::LONG_WALK) {

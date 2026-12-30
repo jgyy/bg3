@@ -126,7 +126,8 @@ pub(crate) fn gathered(player: &mut Player, who: &str, door: &str) -> Result<boo
 /// elsewhere by it.
 fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bool, BridgeError> {
     let leads = forced || player.travel.chart.fixtures.links.iter().any(|l| l.one_way && l.item == door);
-    if !leads || !player.story.host().is_some_and(|host| same(host, who)) {
+    // (A locked one is seen to while they come: seven seconds went by before Astarion was called to the lock of Golbraith's hatch, twelve metres from him, 2026-12-30.)
+    if !leads || !player.story.host().is_some_and(|host| same(host, who)) || player.bridge.is("IsLocked", door)? {
         return Ok(true);
     }
     let lagging = crate::play::story::travel::strays(player, who, BESIDE_DOOR, false)?;
@@ -808,10 +809,10 @@ pub(crate) fn unlock_to_use(player: &mut Player, who: &str, thing: &str, name: &
         crate::play::story::loot::keys::turn(player, who, thing, name)?;
         return Ok(Some(Step::Acted(format!("{name}: unlocked"))));
     }
-    if thing.to_ascii_lowercase().contains("door") {
+    let to_open = player.story.current().is_some_and(|o| o.done.opens(thing));
+    if thing.to_ascii_lowercase().contains("door") || to_open && thing.contains("Gate") {
         // (One the objective is to open, and that its use has left shut, is picked as any on a way is: Tolna's office was used six times,
         // locked, and given up, the thieves' tools at hand, 2026-12-17. Used first, for one that speaks to whoever does.)
-        let to_open = player.story.current().is_some_and(|o| o.done.opens(thing));
         if !to_open || player.story.uses.0 != name {
             return Ok(None);
         }

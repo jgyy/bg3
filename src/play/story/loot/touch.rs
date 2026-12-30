@@ -19,6 +19,15 @@ static LOG: Logger = Logger::new("bg3bot.touch");
 /// How long the party stands by what none of it has noticed before it is left, in the game's time: the game throws for each of them as they come near.
 const LOOKS: Duration = Duration::from_secs(8);
 
+/// Somebody's locks that nobody minds picked, by their names: the sewers' door into the Guildhall, "No Entry - No Exit" (bg3.wiki, "Guildhall": there are no repercussions to picking it, nor to
+/// going by it either way). Not the double doors near it, of Nine-Fingers' own room: those are hers.
+const NOBODY_MINDS: [&str; 1] = ["S_Door_GuildHallBackway_fe16d8f0-d05b-4d48-a1cf-a567f85c2f5d"];
+
+/// Whether nobody minds the lock of `what` picked, though it is somebody's.
+pub(super) fn nobody_minds(what: &str) -> bool {
+    NOBODY_MINDS.contains(&what)
+}
+
 /// Whether `what` is hidden from the party still: a lever behind a loose brick, a mound, a hatch under straw. The step while one of them may notice it yet, or as `name` is given up for it;
 /// None where it is there for all to see. (Every such thing the guides tell of was used whether or not anybody had noticed it, which no player's hand can do, 2026-12-29.)
 pub(crate) fn unnoticed(player: &mut Player, what: &str, name: &str) -> Result<Option<Step>, BridgeError> {

@@ -25,6 +25,9 @@ pub const LONG_WALK: f64 = 400.0;
 /// the Cloister were walked past the wall's waypoint, half the way there, 2026-12-26: "help to be more efficient in walking around", the user.)
 /// (So soon after another, 600 m: 714 m were walked to a cove's bottle on the far shore with a waypoint by it, 2026-12-29.)
 const SAVES: (f64, f64) = (200.0, 400.0);
+/// How many metres of walking each jump on a way stands for, the first aside: all four make it, one after another, and some are refused. (The way out of the hag's lair, 163 m with four jumps among
+/// the cellar's crates, was begun three times in a quarter of an hour, three quarters of a minute each time, and ended in a journey by the map: 86 m on foot from there, 2026-12-30.)
+const A_LEAP: f64 = 100.0;
 /// How long after a journey the next has to save that much more.
 const SOON: Duration = Duration::from_secs(180);
 /// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
@@ -220,6 +223,16 @@ pub(super) fn nearest_by_walk(player: &mut Player, host: &str, to: Pos, names: &
     Ok(reached.min_by(|a, b| a.1.total_cmp(&b.1)))
 }
 
+/// Puts the one of `places` with the shortest walk to `to` before all others, wherever it lies; those the party stands by are not asked. (The Guildhall's front door is in the city, and its hall
+/// on the map lies beside the sewers, 800 m off. Come to by the sewers, their way in locked, the party left the Guild to the Zhentarim, the waypoint with the walk to its door never asked, 2026-12-30.)
+pub(super) fn shortest_first(player: &mut Player, host: &str, to: Pos, places: &mut [(String, Pos)]) -> Result<(), BridgeError> {
+    let elsewhere: Vec<String> = places.iter().map(|(name, _)| name.clone()).filter(|name| !super::already_there(player, name)).collect();
+    if let Some((best, _)) = nearest_by_walk(player, host, to, &elsewhere)? {
+        places.sort_by_key(|(name, _)| *name != best);
+    }
+    Ok(())
+}
+
 /// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
 /// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
 pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
@@ -275,15 +288,15 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
     if side && into_a_dead_end(player, host, from, to, DEAD.1)? {
         return Ok(Reach::Nowhere);
     }
-    let here = chart::walk_length(player, host, from, to)?;
-    if here.is_some_and(|walk| walk <= LONG_WALK) {
+    let (here, rough) = chart::walk_and_leaps(player, host, from, to)?.map_or((None, 0.0), |(walk, leaps)| (Some(walk), leaps.saturating_sub(1) as f64 * A_LEAP));
+    if here.is_some_and(|walk| walk + rough <= LONG_WALK) {
         return Ok(Reach::Walk);
     }
     // (Weighed as the walks from the waypoints are, a door that leads elsewhere counted as its using: by its length on the
     // ground, such a way from here seemed far longer, and the party went back to a waypoint to walk it all again.)
     let weighed = |player: &mut Player, at: Pos| -> Result<Option<f64>, BridgeError> { Ok(chart::walks_to(player, host, from, &[at])?.and_then(|walks| walks.first().copied().flatten())) };
     if let Some((name, _, walk)) = shortest_from(player, host, &[to])? {
-        if weighed(player, to)?.is_none_or(|now| worth_it(player, now, walk)) {
+        if weighed(player, to)?.is_none_or(|now| worth_it(player, now + rough, walk)) {
             return Ok(Reach::Travel(name));
         }
     }

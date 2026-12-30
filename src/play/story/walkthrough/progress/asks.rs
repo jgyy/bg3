@@ -32,6 +32,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
             }
         }
         Done::InParty(c) | Done::Apart(c) => out.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null])),
+        Done::Astray(c) | Done::Home(c) => out.extend([("IsPartyMember", vec![json!(c), json!(0), Value::Null]), ("GetDistanceTo", vec![json!(c), json!(super::super::WITHERS), Value::Null])]),
         Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
         Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
         Done::Dead(who) => out.push(about("IsDead", who)),

@@ -7,7 +7,8 @@
 //! only rest. The house is at peace until somebody in it is robbed or struck (Haarlep is not of it): until the hammer is taken an alarm is taken
 //! back by the save.
 
-use super::super::{plain, Ability, Done, Goal, Objective, ASTARION, KARLACH, LAEZEL, SHADOWHEART};
+use super::super::{plain, Ability, Done, Goal, Objective, ASTARION, GALE, LAEZEL, SHADOWHEART};
+use super::hammer::{OFFER_HEARD, RAPHAEL_HEARD_OUT};
 use crate::play::story::gear::Laid;
 
 /// Helsik.
@@ -199,9 +200,11 @@ const RITUAL: &[Laid] = &[
 
 /// The stretch, in order.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
-    // (The papers below her shop name her; a hundred gold has her say what she does; the rest is one roll.)
+    // (The papers below her shop name her; a hundred gold has her say what she does; the rest is one roll. But she has nothing on offer save her wares for a party that has not heard of the
+    // hammer: 330 m were walked to her for that, 2026-12-30.)
     Objective {
         optional: true,
+        needs: Some(&Done::Either(&OFFER_HEARD, &Done::GivenUp(RAPHAEL_HEARD_OUT))),
         prefer: &[
             "waive the fee",
             "skilled thief",
@@ -234,7 +237,8 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         optional: true,
         rested: true,
         once: true,
-        with: &[KARLACH, LAEZEL, SHADOWHEART],
+        // (Karlach was asked for too: she stood in the sewers in the sixth run, sent home and never got there, and the house would have been given up for her.)
+        with: &[GALE, LAEZEL, SHADOWHEART],
         needs: Some(&GATE_OPEN),
         undo: &[ALARM],
         ..plain("break into the House of Hope", "CTY_Main_A", Goal::Use(GATE), Done::Either(&INSIDE, &FELL))

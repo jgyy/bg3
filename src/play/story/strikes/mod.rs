@@ -809,6 +809,12 @@ pub(super) fn not_again(player: &mut Player, o: &Objective) -> Option<Step> {
     Some(Step::Acted(format!("gave up on {}", o.name)))
 }
 
+/// Whether the use last ordered for `o`, which the story answers to once, is told over by the game: it is waited out no longer. (Not one that leads elsewhere, whose far side is to come in
+/// first. The chest of clothes at the last party was over after 0.3 s, and stood by for two, 2026-12-30.)
+pub(super) fn seen_out(player: &Player, o: &Objective) -> bool {
+    matches!(o.goal, crate::play::story::walkthrough::Goal::UseOnce(_)) && !o.passage && player.state.use_over.zip(player.story.last_order).is_some_and(|(over, ordered)| over >= ordered)
+}
+
 /// A use of something the story answers to once ([`crate::play::story::walkthrough::Goal::UseOnce`]) is seen out: the objective stays the one pursued until the game told
 /// that the use was over. It was given up as the use was ordered, and the next objective's order called the character off the thing while it
 /// still walked to it: the Murder Tribunal's button was ordered from 5 m off and the cellar door it frees used at once, the press never finished,

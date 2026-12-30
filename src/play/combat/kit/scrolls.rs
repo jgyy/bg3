@@ -199,7 +199,7 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
         }
         let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
         // (One that leaps is read at nobody near enough to whom the party spares for it to leap to them.)
-        let clear = |e: &Foe| scroll.spell != LEAPING.0 || !player.combat.spared.iter().any(|at| flat_distance(*at, e.at) <= LEAPING.1);
+        let clear = |e: &Foe| scroll.spell != LEAPING.0 || !player.combat.spared.iter().any(|(at, _)| flat_distance(*at, e.at) <= LEAPING.1);
         let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && clear(e) && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
         let enemy = match scroll.shape {
             Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, free.then_some(1))?,

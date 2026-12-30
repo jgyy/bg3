@@ -11,7 +11,7 @@ const RAINFOREST_HATCH: &str = "S_DOOR_GEN_Hatch_Wood_SerialKiller_f08c45e7-7c7d
 /// Whether the party has been below it.
 const RAINFOREST_SEEN: Done = Done::SetFoot("CTY_Rainforest_Basement");
 /// Whether the house stands open, or was gone through.
-const RAINFOREST_OPEN: Done = Done::Either(&Done::Opened(RAINFOREST_DOOR), &RAINFOREST_SEEN);
+pub(in crate::play::story::walkthrough) const RAINFOREST_OPEN: Done = Done::Either(&Done::Opened(RAINFOREST_DOOR), &RAINFOREST_SEEN);
 /// The hole in the river wall of Mystic Carrion's house, and its other end, in the cellar.
 const CARRIONS_HOLE: &str = "S_TeleporterHole_Small_Invisible_Philgrave_001_fdc1a23a-9264-4d1c-8d96-3d52c9b588c2";
 /// Its end in the cellar.

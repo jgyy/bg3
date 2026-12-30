@@ -69,7 +69,7 @@ const THROUGH_THE_CITY: &[Haul] = &[
             // (Sorcerous Sundries, all of it at one coming: its wares while its master lives, the vault, and the tower. Dame Aylin hears of him in the camp only once the party has met him, and
             // he is gone back to with her from where the party stands.)
             ("stock up in the Lower City's shops", "stock up in the Lower City's shops"),
-            ("open Tolna's office", "leave the Sorcerous Vault"),
+            ("open Tolna's office", "leave Tolna's office by the map"),
             ("step into Ramazith's Tower", "leave Ramazith's Tower"),
             ("read the Tharchiate Codex", "let Gale read the Annals of Karsus"),
             ("tell Dame Aylin of Lorroakan", "sleep until Dame Aylin is back from the tower"),
@@ -93,15 +93,15 @@ const THROUGH_THE_CITY: &[Haul] = &[
     Haul {
         before: "take the boat to the Morphic Pool",
         stretches: &[
-            ("show Voss the Orphic Hammer", "show Voss the Orphic Hammer"),
+            // (From the Guild's hall west through the sewers: whoever never got home stands at their far end. Of no course, that errand came before Helsik, whose shop the party stood over, and
+            // took it 667 m on foot past Mol and Voss, 2026-12-30.)
             ("show Mol the contract she signed with Raphael", "show Mol the contract she signed with Raphael"),
+            ("show Voss the Orphic Hammer", "show Voss the Orphic Hammer"),
+            ("see Karlach off, who never got home", "see Karlach off, who never got home"),
             ("find the waypoint Morphic Pool Dock", "find the waypoint Morphic Pool Dock"),
         ],
     },
 ];
-/// Wyrm's Rock, once the Lower City is done with: the clown is brought to the circus last, on the way back from there.
-const OVER_THE_BRIDGE: &[Haul] = &[Haul { before: "return to the Lower City for the brain", stretches: &[("bring the ringmaster all of her clown", "bring the ringmaster all of her clown")] }];
-
 /// The shadow curse lifted as the round over its land ends, and not after the Gauntlet: Halsin's portal is at the inn's shore, Oliver's house by the battlefield and his night-dome in Reithwin's
 /// square, all of them ground the round's errands lead over; the vines lie beyond them on the way south. (Art woken and Halsin at his bedside, the party set out for the vines, 554 m, and was
 /// to come back for all of this: "be even more efficient in walking, no wasted movements", the user, 2026-12-29.)
@@ -205,6 +205,8 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                     "read Father Lorgan's diary",
                     "take Dribbles' torso from under the Open Hand",
                     "buy from Rivington's traders",
+                    // (Once the city is done with, on the one way down from Wyrm's Rock.)
+                    "bring the ringmaster all of her clown",
                 ],
             },
             Leg {
@@ -223,6 +225,10 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                     "look under the bed in the flophouse's den",
                     "come back out of the flophouse's den",
                     "tell Mamzell what became of Ffion",
+                    // (Come back over the bridge with the city done, the party goes down it once, from Wyrm's Rock to the circus: the Caress lies on the way to the pigeons, and the devil in it was
+                    // left for after them, 2026-12-30.)
+                    "hear Raphael out in Sharess' Caress",
+                    "promise Voss to free Orpheus",
                 ],
             },
         ],
@@ -245,8 +251,9 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
             ("look at the toys in the refugees' barn", "have Manip Nestor let the party into the barn"),
             ("have Arfur let the refugees stay in his house", "look at the toys in the refugees' barn"),
             ("go through the wardrobe in the flophouse", "climb the flophouse's ladder to its top floor"),
+            ("promise Voss to free Orpheus", "hear Raphael out in Sharess' Caress"),
         ],
-        course: OVER_THE_BRIDGE,
+        course: &[],
     },
     // (The Lower City's streets, once its shops are seen to and before the murderers are gone after: what asks for no level and no other quest. Its stretches that hang together in one place,
     // the sewers to the Stone Lord, the Sorcerous Vault, Szarr Palace, the House of Hope, stay whole in the line.)
@@ -492,8 +499,9 @@ mod tests {
             "go back to Wyrm's Rock for Gortash",
             "beat Raphael",
             "stock up for the brain",
-            "show Voss the Orphic Hammer",
             "show Mol the contract she signed with Raphael",
+            "show Voss the Orphic Hammer",
+            "see Karlach off, who never got home",
             "take the boat to the Morphic Pool",
         ];
         assert!(way.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{:?}", way.map(|name| (at(name), name)));

@@ -51,7 +51,7 @@ pub(crate) use ladders::CHAMBER_LIP;
 use ladders::{doorways, foot, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub(crate) use measure::{afoot, approach_anyhow, approach_within, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
-pub(crate) use measure::{ahead, as_walked, comes_by, gets_there, walk_there};
+pub(crate) use measure::{ahead, as_walked, comes_by, gets_there, walk_and_leaps, walk_there};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use passages::{a_hole, doors_into, keys_to, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew, TOWER_ABOVE};
 use passages::{party_at, passages, usable};
@@ -427,7 +427,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     }
     out.links.extend(CLIMBS.iter().filter(|c| c.0 == level).map(|c| Link { item: String::new(), low: c.1, high: c.2, one_way: false }));
     out.links.extend(LEAPS.iter().filter(|c| c.0 == level).map(|c| Link { item: LEAP.to_string(), low: c.1, high: c.2, one_way: false }));
-    out.gaps.0 = bridges::gaps(&map.grid);
+    out.gaps.0 = bridges::gaps(&map.grid).into_iter().chain(ladders::seen_through(level)).collect();
     out.links.extend(GATES.iter().filter(|g| g.0 == level).map(|g| Link { item: g.1.to_string(), low: g.2, high: g.3, one_way: false }));
     out.links.extend(passages(player, &leading, map)?);
     let mut turned = Vec::new();

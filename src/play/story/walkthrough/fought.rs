@@ -69,6 +69,20 @@ fn names_one(o: &Objective, foes: &[String]) -> bool {
     o.focus.iter().copied().chain(attacked).chain(under_fire).any(|named| foes.iter().any(|foe| foe.contains(named)))
 }
 
+/// How near `host` one stands who is to be spared, for the fight there to be fought with that in mind.
+const SPARED_NEAR: f64 = 60.0;
+
+/// Whether one whom `o` has knocked out or won over stands near `host`. (The hag, on her own at the harbour, was to be taken alive: Lorroakan and his elementals were fought in the upper city without
+/// one scroll, throw or arrow, and every blow non-lethal, 2026-12-30.)
+fn spares_near(player: &Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    for who in o.knock_out.iter().chain(o.won_over) {
+        if player.bridge.distance(host, who)?.is_some_and(|d| d <= SPARED_NEAR) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Takes up the objective whose own enemy is among `foes`, those of the fight under way, where the one pursued has none there (looked up
 /// now and then).
 pub fn match_the_fight(player: &mut Player, foes: &[String]) -> Result<(), BridgeError> {
@@ -76,8 +90,9 @@ pub fn match_the_fight(player: &mut Player, foes: &[String]) -> Result<(), Bridg
         return Ok(());
     }
     player.story.matched = Some(Instant::now());
-    let spares = |o: &Objective| !(o.knock_out.is_empty() && o.won_over.is_empty());
-    if player.story.current().is_none_or(|o| spares(o) || names_one(o, foes)) {
+    let Some(o) = player.story.current() else { return Ok(()) };
+    let host = host(player)?;
+    if names_one(o, foes) || host.as_deref().map(|host| spares_near(player, host, o)).transpose()?.unwrap_or(false) {
         return Ok(());
     }
     if let Some(o) = fought_now(player, foes)? {
@@ -97,17 +112,25 @@ pub fn fought_for(player: &mut Player) -> Result<Option<&'static Objective>, Bri
     let Some(level) = level(player, &host)? else { return Ok(Some(o)) };
     // (Whoever is to be knocked out is spared till the fight is over: Lorroakan fell before his elementals did, the next objective spared
     // nobody, and the blow after that killed Rolan, 2026-12-16.)
-    let spares = !(o.knock_out.is_empty() && o.won_over.is_empty()) && player.state.in_combat();
-    if o.level == level && (spares || !done(player, &host, &level, o)?) {
-        // (What is broken under fire is followed by the next of its kind, where that one spares the same: three mushrooms wake the hag, and with one gone the other two were let be.)
-        if spares && o.in_combat.is_some() && done(player, &host, &level, o)? {
-            let foes = crate::play::combat::against(player, &host)?;
-            if let Some(next) = fought_now(player, &foes)?.filter(|next| next.in_combat.is_some() && o.knock_out.iter().all(|kept| next.knock_out.contains(kept))) {
-                log_info!(LOG, "{}: done; on under fire with {}", o.name, next.name);
-                player.story.current = Some((next.name, Instant::now()));
-                return Ok(Some(next));
-            }
+    // (The hag is spared for the child in her alone: that one out, she is fought to her death, her mushrooms first.)
+    let freed = o.knock_out.contains(&super::undone::hag::ETHEL) && holds(player, &host, &level, &super::undone::hag::CHILD_OUT)?;
+    let asked = !(freed || o.knock_out.is_empty() && o.won_over.is_empty()) && player.state.in_combat();
+    let spares = asked && spares_near(player, &host, o)?;
+    // (With whoever it spares nowhere near, and none of its own enemies in it, the fight is nobody's but the party's own.)
+    if asked && !spares && !names_one(o, &crate::play::combat::against(player, &host)?) {
+        return Ok(None);
+    }
+    let over = o.level == level && done(player, &host, &level, o)?;
+    // (What is broken under fire is followed by the next of its kind, where that one spares the same: three mushrooms wake the hag, and with one gone the other two were let be.)
+    if over && player.state.in_combat() && (freed || o.in_combat.is_some()) {
+        let foes = crate::play::combat::against(player, &host)?;
+        if let Some(next) = fought_now(player, &foes)?.filter(|next| next.in_combat.is_some() && (freed || o.knock_out.iter().all(|kept| next.knock_out.contains(kept)))) {
+            log_info!(LOG, "{}: done; on under fire with {}", o.name, next.name);
+            player.story.current = Some((next.name, Instant::now()));
+            return Ok(Some(next));
         }
+    }
+    if o.level == level && (spares || !over) {
         return Ok(Some(o));
     }
     // (Finding the next out asks about every objective before it, seconds of a slow fight: once is enough.)

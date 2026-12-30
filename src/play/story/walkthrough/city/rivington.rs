@@ -4,6 +4,7 @@
 //! Wulbren Bongle having been brought out of Moonrise's prison (Act3_GLO_Ironhand_Journal.txt, Act3_WYR_South_GoldQuest.txt).
 
 use super::super::act1::side::forge::{MONKS_AMULET, MONK_ASKED};
+use super::super::allies::cellars::RAINFOREST_OPEN;
 use super::super::{plain, Done, Goal, Objective, Quest, GALE};
 
 /// The boat to the Morphic Pool, which closes the act.
@@ -192,7 +193,12 @@ pub(in crate::play::story::walkthrough) const GNOMES: &[Objective] = &[
 pub(in crate::play::story::walkthrough) const CITY: &[Objective] = &[
     Objective { optional: true, ..plain("take Dribbles' pelvis from the empty lodging", "CTY_Main_A", Goal::Take(CLOWN_WAIST), Done::Either(&Done::Held(CLOWN_WAIST), &CLOWN_PAID)) },
     Objective { optional: true, ..plain("take Dribbles' arm from Peartree's cellar", "CTY_Main_A", Goal::Take(CLOWN_ARM), Done::Either(&Done::Held(CLOWN_ARM), &CLOWN_PAID)) },
-    Objective { optional: true, ..plain("take Dribbles' foot from Rainforest's cellar", "CTY_Main_A", Goal::Take(CLOWN_FOOT), Done::Either(&Done::Held(CLOWN_FOOT), &CLOWN_PAID)) },
+    // (Its house stands locked: before that is opened every way in is a jump at a wall, 2026-12-30.)
+    Objective {
+        optional: true,
+        needs: Some(&RAINFOREST_OPEN),
+        ..plain("take Dribbles' foot from Rainforest's cellar", "CTY_Main_A", Goal::Take(CLOWN_FOOT), Done::Either(&Done::Held(CLOWN_FOOT), &CLOWN_PAID))
+    },
     Objective { optional: true, ..plain("take Dribbles' leg from Lavernica's cellar", "CTY_Main_A", Goal::Take(CLOWN_LEG), Done::Either(&Done::Held(CLOWN_LEG), &CLOWN_PAID)) },
     // (Six dead hang there on one chain, each over a blast mine: one goes for it, the others stay back. At level 12 as all of the Undercity: its patrols and snipers cut the party down
     // at 11, in the seventeenth round, for a clown's head, 2026-12-25.)

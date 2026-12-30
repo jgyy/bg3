@@ -22,6 +22,8 @@ const LOOKED: Duration = Duration::from_secs(5);
 const ARRIVES: Duration = Duration::from_millis(1500);
 /// How long nobody sets out where the party was just taken while the game still reads that part of the world from the disk, at the most (it is over as soon as that is all there).
 const READ_IN: Duration = Duration::from_secs(8);
+/// The same in the camp, whose ground is small and walked over within itself: ten seconds were stood there before each night and each change of the company (2026-12-30).
+const READ_IN_CAMP: Duration = Duration::from_secs(2);
 /// How far a way through something leads, flat and in height, that takes its user there in a moment: no ladder goes so far across, nor so high.
 const PASSAGE: (f64, f64) = (25.0, 20.0);
 /// How near the end of one just ordered the host has come through it, flat and in height.
@@ -41,6 +43,8 @@ pub(crate) struct Arrival {
     taken: Option<Instant>,
     /// whether the game reads a lot from the disk now: the world about the party is still coming in (told by the supervisor)
     pub(crate) loading: bool,
+    /// whether the host is in the camp
+    camped: bool,
     /// whether the place the host was taken to is still to be all there, and since when it is looked at
     coming_in: Option<Option<Instant>>,
     /// where the passage ordered last leads, and when it was ordered
@@ -74,7 +78,7 @@ impl Arrival {
     fn still_coming_in(&mut self, now: Instant) -> bool {
         let Some(looked) = self.coming_in else { return false };
         let since = looked.unwrap_or(now);
-        let waits = self.loading && now.duration_since(since) < READ_IN;
+        let waits = self.loading && now.duration_since(since) < if self.camped { READ_IN_CAMP } else { READ_IN };
         self.coming_in = waits.then_some(Some(since));
         waits
     }
@@ -123,6 +127,7 @@ impl Arrival {
 pub(crate) fn arriving(player: &mut Player) -> Result<bool, BridgeError> {
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(false) };
     let Some(at) = player.bridge.position(&host)? else { return Ok(false) };
+    player.arrival.camped = player.state.in_camp(&host);
     Ok(player.arrival.at(at, Instant::now()))
 }
 

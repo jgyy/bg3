@@ -220,6 +220,8 @@ pub struct Trade {
     held: kit::Held,
     /// how many lie in the stack of the ware picked
     stack: i64,
+    /// when the ware was picked of whose stack more than the half offered were asked for last
+    split_at: Option<Instant>,
     /// the traders found to be no merchant to sell to (or not to pay), and when (their packs are not what the camp's food is bought from)
     sale_verdicts: BTreeMap<String, (Instant, bool)>,
     /// what the trade under way is for
@@ -667,6 +669,7 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
     }
     // (In the camp nothing else looks after the walk: one the trade had cut short still counted as under way, no other was ordered, and the host stood 3.2 m from Volo for four minutes, 2026-12-28.)
     travel::walking(player, host)?;
+    haggle::set_off(player, host, &trader)?;
     if !travel::hop(player, host, &trader, "the trader")? {
         leave(player, "no way leads to the trader");
         return Ok(None);
@@ -732,7 +735,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // (A stack put into the offer asks how many, over the whole trade, whichever way the trade is going: one, as it stands. Left
     // unanswered it keeps the window from closing, and the bot once stood for three minutes at "closing the trade".)
     if let Some(split) = screen.widget("SplitItem") {
-        click(player, split.walk().into_iter().find(|n| n.name == "ConfirmSplitButton"))?;
+        if kit::ask_for_more(player, split)? {
+            return Ok(Some(Step::Acted("as many of the stack as are wanted".into())));
+        }
+        click(player, split.named("ConfirmSplitButton"))?;
         player.trade.offer.split();
         return Ok(Some(Step::Acted("one of the stack".into())));
     }

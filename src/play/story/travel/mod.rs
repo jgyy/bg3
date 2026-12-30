@@ -67,8 +67,6 @@ static LOG: Logger = Logger::new("bg3bot.travel");
 const CHASM_LAND: f64 = 40.0;
 /// How far short of its target the map's way may end for the rest to be felt out.
 const FELT: f64 = 12.0;
-/// How far below or above the walker a target the map has no way to lies on another floor, not to be felt for, in metres.
-const OTHER_FLOOR: f64 = 6.0;
 /// How far one hop goes (short: the engine also moves a character at once when its path, not only the straight line, is too long, and a short hop rarely needs a long way round).
 pub const HOP: f64 = 20.0;
 /// The farthest a single order may send a character (the engine walks up to about 56 m; farther, it teleports).
@@ -649,17 +647,17 @@ fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Opt
     Ok(None)
 }
 
-/// The errands whose thing is left where the map's way ends short of it.
+/// The errands whose thing is left.
 const TRIFLES: [&str; 2] = ["pick up", "forage"];
 
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let before = player.travel.no_way;
     let went = hop_towards(player, who, target, name)? || cut_off::door_opened(player, who)?;
-    // (A way that ends too far short is not kept, and has no length to ask for: the hops it failed are counted.)
+    // (A way that ends too far short is not kept, and has no length to ask for: the hops it failed are counted. The gaps are asked about for any: Raphael's stash stood open for half a minute, 2026-12-30.)
     let cut_off = !went && (player.travel.no_way > before || player.travel.chart.short().is_some_and(|short| short > FELT));
     player.travel.stranded = if cut_off { player.travel.stranded + 1 } else { 0 };
-    if cut_off {
+    if cut_off || !went && player.travel.chart.short().is_some() {
         super::chart::passages::gaps_for_one_cut_off(player);
     }
     Ok(went)
@@ -712,8 +710,10 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
             return Ok(false);
         }
         // (Nor towards what lies far below or above where the map has no way: a body at the foot of Grymforge's chasm, twenty metres
-        // down and seven off, was felt for along the engine's line, and Wyll walked over the brink, 2026-12-18.)
-        Some(false) if (to[1] - from[1]).abs() > OTHER_FLOOR => {
+        // down and seven off, was felt for along the engine's line, and Wyll walked over the brink, 2026-12-18. And counted as no way on: a jar four metres over its head had Shadowheart pace to
+        // and fro under it for a minute and more, 2026-12-30.)
+        Some(false) if felt::other_floor(from, to) => {
+            player.travel.no_way += 1;
             log_info!(LOG, "{name}: {target} lies {:.0} m {} and the map has no way there", (to[1] - from[1]).abs(), if to[1] < from[1] { "below" } else { "above" });
             return Ok(false);
         }
@@ -918,7 +918,7 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
         return Ok(true);
     }
     let looks = nearing::looked(player, who, target, d)?;
-    if d <= far && looks >= NO_NEARER_LOOKS && !behind_a_door(player, who, target)? {
+    if d <= far + nearing::last_steps(player, who, target) && looks >= NO_NEARER_LOOKS && !behind_a_door(player, who, target)? {
         return Ok(true);
     }
     let host = player.story.host().is_some_and(|h| same(h, who));

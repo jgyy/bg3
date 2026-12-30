@@ -17,6 +17,14 @@ const DROP: f64 = 6.0;
 const STEEP_STEP: f64 = 1.5;
 /// The height a walk climbs at most per metre it goes (stairs).
 const STEEPEST: f64 = 0.8;
+/// How far below or above the walker a target the map has no way to lies on another floor, not to be felt for, in metres: wherever it is, and at the least where it stands steeper over it than
+/// ground is walked.
+const OTHER_FLOOR: (f64, f64) = (6.0, 3.0);
+
+/// Whether what stands at `to` is on another floor than `from`.
+pub(super) fn other_floor(from: Pos, to: Pos) -> bool {
+    (to[1] - from[1]).abs() > OTHER_FLOOR.0.min(OTHER_FLOOR.1.max(STEEPEST * flat_distance(from, to)))
+}
 /// How far apart the line of a hop is sampled for ground to walk on.
 const SAMPLE: f64 = 2.0;
 /// The heights around the walk's at which each sample of a hop's line must answer somewhere (ground at the walk's
@@ -226,6 +234,15 @@ pub fn board(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_stands_steeply_overhead_is_on_another_floor() {
+        let under = [-2335.25, 8.13, -115.25];
+        assert!(other_floor(under, [-2335.2, 12.29, -119.28]), "the Mermaid's jar, four metres over its head");
+        assert!(other_floor(under, [-2335.2, 14.5, -100.0]), "nor what lies six metres up, however far off");
+        assert!(!other_floor(under, [-2335.2, 10.5, -116.0]), "a shelf is reached from below");
+        assert!(!other_floor(under, [-2335.2, 12.29, -108.0]), "up a stair of seven metres");
+    }
 
     #[test]
     fn a_platform_has_a_berth_for_each_of_the_party() {

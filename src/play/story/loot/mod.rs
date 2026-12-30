@@ -618,9 +618,9 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
         return Ok(None);
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
-    let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone);
+    let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone || super::walkthrough::bound_to_a_place(o));
     if !at_it {
-        if let Some(step) = crate::play::trade::errand(player, host, afield || matches!(o.goal, Goal::Shop(_)) || (can_wait && player.trade.larder_low()))? {
+        if let Some(step) = crate::play::trade::errand(player, host, afield || super::walkthrough::shops_about(o) || (can_wait && player.trade.larder_low()))? {
             return Ok(Some(step));
         }
     }

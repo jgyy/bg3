@@ -173,6 +173,10 @@ pub enum Done {
     InParty(&'static str),
     /// the character is not in the party (left behind on purpose: a companion may journey on separately)
     Apart(&'static str),
+    /// a companion is neither of the party nor in camp (sent home, and left standing on the way there)
+    Astray(&'static str),
+    /// a companion is of the party or in camp
+    Home(&'static str),
     /// the host is within some metres of an object
     Near(&'static str, f64),
     /// every member of the party is within some metres of an object (one left behind keeps it from being done)
@@ -486,7 +490,7 @@ pub(crate) use act2::moonrise::TOWERS_WALK;
 pub(crate) use act2::sweep::CHAMBER_LOOK;
 pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
 pub(crate) use ending::ATOP;
-pub(crate) use gone::note_come_to;
+pub(crate) use gone::{bound_to_a_place, note_come_to, shops_about};
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;
@@ -494,6 +498,7 @@ pub mod branches;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
+pub(in crate::play::story) use act3::{BY_HELSIK, TO_LOWER_CITY, TO_WYRMS_ROCK};
 pub(crate) use city::{questing, urge, BACK_OVER_THE_BRIDGE, THE_BOAT};
 pub(crate) mod interlude;
 pub(crate) mod ledger;
@@ -502,6 +507,7 @@ mod quests;
 pub(super) mod tadpoles;
 mod undone;
 pub(crate) use tadpoles::{call_awaited, missed};
+pub(crate) use undone::city::THE_CAMP;
 mod waypoints;
 pub(crate) use waypoints::BARRED;
 
@@ -543,7 +549,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 130] = [
+const PARTS: [&[Objective]; 131] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -669,6 +675,7 @@ const PARTS: [&[Objective]; 130] = [
     undone::hag::LINE,
     undone::best::CITY,
     allies::hope::LINE,
+    undone::city::ASTRAY,
     allies::hammer::SEWERS,
     allies::gale::LINE,
     act3::GORTASH_FALL,

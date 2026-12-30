@@ -263,18 +263,18 @@ pub(crate) fn mid_jump(player: &Player, who: &str) -> bool {
         return true;
     }
     let Some(last) = player.travel.chart.ordered.get(guid(who)) else { return false };
-    let word = player.state.outcome(who, last.seq, |spell| spell == JUMP);
+    let word = player.state.outcome(who, last.seq, airborne);
     aloft(last.at.elapsed(), word, player.state.unanswered(who, last.seq, last.at, TAKEN_UP))
 }
 
 /// Whether `who`, in the middle of a jump, is off the ground it jumped from: the game has told that the jump's cast is over.
 pub(crate) fn off_the_lip(player: &Player, who: &str) -> bool {
-    let Some((seq, ..)) = player.state.begun.get(guid(who)).filter(|(_, spell, _)| spell == JUMP) else { return false };
+    let Some((seq, ..)) = player.state.begun.get(guid(who)).filter(|(_, spell, _)| airborne(spell)) else { return false };
     // (Told to jump again since, it stands at a lip once more.)
     if player.travel.chart.ordered.get(guid(who)).is_some_and(|last| last.seq > *seq) {
         return false;
     }
-    player.state.casts.get(guid(who)).is_some_and(|casts| casts.iter().any(|cast| cast.seq > *seq && cast.spell == JUMP && !cast.refused))
+    player.state.casts.get(guid(who)).is_some_and(|casts| casts.iter().any(|cast| cast.seq > *seq && airborne(&cast.spell) && !cast.refused))
 }
 
 /// The jump every character has.
@@ -282,13 +282,34 @@ const JUMP: &str = "Projectile_Jump";
 /// How long after the game has told that a jump's cast is over the jumper is held to be in the air still, in the game's time. (Measured, 2026-12-27: it lands within 60 ms of it, jumps a
 /// few metres down with it. The rest is for longer falls.)
 const LANDS: Duration = Duration::from_millis(600);
+/// The same of one who flies: some of a flight's way is left as its cast ends.
+const ALIGHTS: Duration = Duration::from_millis(1500);
+/// The flights the party's own go over a gap with by themselves, linked to the host as it jumps.
+const FLIGHTS: [&str; 5] = ["Projectile_TAD_Levitate", "Projectile_Fly", "Projectile_Fly_Spell", "Projectile_Levitate_Mindflayer_Player", "Projectile_Levitate_Mindflayer"];
+
+/// Whether `spell` takes whoever makes it through the air: a jump, or a flight. (Gale flew after the host over the crates of the hag's cellar, was called back to the party in the air as one who
+/// stood about, and was left below; the party was split there twice and went off by the map both times, 2026-12-30.)
+pub(super) fn airborne(spell: &str) -> bool {
+    spell == JUMP || FLIGHTS.contains(&spell)
+}
+
+/// Has `who` go over to `spot`: by the jump everybody has, or, where the game has just refused it one, by its flight, if the tadpoles gave it one and nobody fights. (It costs nothing, and
+/// goes over what stands in a jump's way: under the shelves of the hag's cellar Gale was refused eight jumps to eight spots, 2026-12-30.)
+pub(super) fn cross_to(player: &Player, who: &str, spot: Pos, refused: bool) -> Result<bool, BridgeError> {
+    let led = !player.story.host.as_deref().is_some_and(|host| same(host, who));
+    if refused && !player.state.in_combat() && player.bridge.has_spell(who, FLIGHTS[0])? {
+        log_info!(LOG, "{who} flies over to {spot:?}: the game refused it the jump");
+        return player.bridge.over_with(who, FLIGHTS[0], spot, led);
+    }
+    player.bridge.jump_to(who, spot, led)
+}
 
 /// Whether `who` is in the middle of a jump by what the game tells, whoever had it made. (Those linked to the host jump after it by themselves, which no order of the bot's told of:
 /// called back to the party in the air, Astarion and then Karlach fell into the rift before the kuo-toa's cove. Of 66 jumps six were cut so, and nobody fell in any other, 2026-12-27.)
 fn leaps(state: &GameState, who: &str, speed: f64) -> bool {
-    let Some((seq, ..)) = state.begun.get(guid(who)).filter(|(_, spell, begun)| spell == JUMP && begun.elapsed() < ALOFT_MOST) else { return false };
-    let told = state.casts.get(guid(who)).and_then(|casts| casts.iter().find(|cast| cast.seq > *seq && cast.spell == JUMP));
-    told.is_none_or(|cast| !cast.refused && cast.at.elapsed() < LANDS.div_f64(speed.max(1.0)))
+    let Some((seq, ..)) = state.begun.get(guid(who)).filter(|(_, spell, begun)| airborne(spell) && begun.elapsed() < ALOFT_MOST) else { return false };
+    let told = state.casts.get(guid(who)).and_then(|casts| casts.iter().find(|cast| cast.seq > *seq && airborne(&cast.spell)));
+    told.is_none_or(|cast| !cast.refused && cast.at.elapsed() < if cast.spell == JUMP { LANDS } else { ALIGHTS }.div_f64(speed.max(1.0)))
 }
 
 /// Whether `who` stands where it was last ordered over a climb or gap without an item, and climbs nothing: the order was not taken up.

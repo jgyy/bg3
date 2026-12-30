@@ -159,8 +159,20 @@ pub(super) fn now(player: &mut Player, host: &str, o: &Objective, camped: bool) 
         player.story.roster_of.drill.turn = Some(Turn { who, level: (has, None) });
         return Ok(Now::With(with));
     }
-    // (Nobody left to train: those who walked with the host are had back.)
-    let before = player.story.roster_of.drill.before.clone();
+    // (Nobody left to train: those who walked with the host are had back, but for one who makes room for whom the round's next steps are played with.)
+    let mut before = player.story.roster_of.drill.before.clone();
+    if camped && !before.is_empty() {
+        let called = super::called(player, host, o)?;
+        for who in called.iter().filter(|who| !before.iter().any(|b| same(b, who))).collect::<Vec<_>>() {
+            // (Nobody called makes room for another who is.)
+            let makes_room = |b: &String| !called.iter().any(|c| same(b, c));
+            let out = before.iter().position(|b| makes_room(b) && !LEAVES.iter().any(|l| same(b, l))).or_else(|| before.iter().position(makes_room));
+            if let Some(out) = out {
+                before[out] = who.to_string();
+            }
+        }
+        player.story.roster_of.drill.before.clone_from(&before);
+    }
     for who in &before {
         if !player.bridge.in_party(who)? {
             return Ok(Now::With(before));

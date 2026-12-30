@@ -18,6 +18,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::sides;
 use crate::play::story::walkthrough::{Goal, Objective};
+use crate::play::story::Story;
 use crate::play::{Player, Step};
 
 /// How long a side matter waits for its journey before it is weighed again from where the party stands then.
@@ -63,6 +64,8 @@ pub(crate) struct Owed {
     left: Vec<(String, Instant)>,
     /// the waypoint the last journey went to
     went: Option<String>,
+    /// the side matters given up for want of a way while the game barred travel by the map: taken up again once it does no more
+    barred: Vec<&'static str>,
 }
 
 impl Owed {
@@ -97,6 +100,11 @@ impl Owed {
     pub(crate) fn press(&mut self, name: &'static str) {
         self.pressing = Some(name);
         self.release(name);
+    }
+
+    /// The side matters that wait for a journey by the map now.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.marks.keys().copied().filter(|name| self.owes(name))
     }
 
     /// Owes `name` a journey to `place`, weighed from `here`; whether it was not owed one before.
@@ -152,8 +160,43 @@ pub(super) fn waits(player: &Player, o: &Objective) -> bool {
     player.branches.under.is_none() && may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0
 }
 
+/// How lately a journey to a waypoint counts as the one made for the side matter now found cut off.
+const JOURNEY_LATELY: Duration = Duration::from_secs(120);
+
+impl Story {
+    /// Gives up a side matter that no way leads to, looked at afresh: one the party journeyed to a moment ago is given up for nothing (the
+    /// journey was made to the waypoint nearest it, and no walk leads on from there: it was journeyed to three times in one sweep and
+    /// left each time, Sovereign Spaw's refuge, 2026-12-19), any other as it was. Where the game bars travel by the map just now, it is given up only for as long.
+    pub(crate) fn give_up_cut_off(&mut self, name: &'static str) {
+        if self.waypoints.nowhere.is_some() {
+            self.waypoints.owed.barred.push(name);
+            self.give_up(name);
+        } else if self.waypoints.journeyed_within(JOURNEY_LATELY) {
+            self.give_up_for_nothing(name);
+        } else {
+            self.give_up(name);
+        }
+    }
+}
+
+/// Takes up again what was given up while the game barred travel by the map, once it bars it no more. (Come over the bridge for the pigeons, the clown, Raphael and Mamzell the party stood in the
+/// fortress, which nobody leaves by the map while Gortash lives: all five were given up within ten seconds, and it would have come back for them another day, 2026-12-30.)
+fn bar_lifted(player: &mut Player) {
+    if player.story.waypoints.owed.barred.is_empty() {
+        return;
+    }
+    super::let_go(player);
+    if player.story.waypoints.nowhere.is_none() {
+        for name in std::mem::take(&mut player.story.waypoints.owed.barred) {
+            log_info!(LOG, "{name}: travel by the map is to be had again: taken up again");
+            player.story.given_up.remove(name);
+        }
+    }
+}
+
 /// Has what was put off elsewhere weighed afresh, now that `host` stands where it stands (see [`Owed::come_to`]).
 pub(crate) fn come_to(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    bar_lifted(player);
     crate::play::story::chart::passages::came_open(player);
     if !player.story.waypoints.owed.marks.is_empty() {
         if let Some(here) = player.bridge.position(host)? {

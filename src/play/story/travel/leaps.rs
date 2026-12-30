@@ -290,6 +290,9 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
 
 /// How much farther from the end of its walk than it has been a walker gets before it is taken to be led round, in metres.
 const LED_ROUND: f64 = 5.0;
+/// How near the end of a walk its walker has been there, in metres: ordered there again from farther on, it is led round nothing. (Past the walk's end by a manhole the host walked on to it, was
+/// sent back to that end once the tadpoles were spent, and the street taken for barred: 307 m round for the 86 m through the manhole, 2026-12-30.)
+const REACHED: f64 = 1.0;
 
 /// How near the end of its walk a walker has come.
 #[derive(Debug, Clone, Copy)]
@@ -309,7 +312,7 @@ pub(crate) struct Closing {
 fn led_round(closing: &mut Option<Closing>, at: Pos, to: Pos) -> Option<Pos> {
     let away = flat_distance(at, to);
     match closing {
-        Some(c) if flat_distance(c.to, to) < 0.1 && away >= c.least => (away > c.least + LED_ROUND).then_some(c.at),
+        Some(c) if flat_distance(c.to, to) < 0.1 && away >= c.least && c.least > REACHED => (away > c.least + LED_ROUND).then_some(c.at),
         _ => {
             *closing = Some(Closing { to, least: away, at });
             None
@@ -454,6 +457,12 @@ mod tests {
         assert_eq!(led_round(&mut closing, [15.5, -7.3, -1003.0], to), None, "a step aside");
         assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], to), Some([19.0, -7.3, -1003.6]));
         assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], [2.0, -7.3, -990.0]), None, "another walk");
+        // (To the walk's end, on to the manhole beyond it, and sent to that end again.)
+        let (to, mut closing) = ([128.0, 44.0, -30.0], None);
+        assert_eq!(led_round(&mut closing, [128.4, 44.0, -30.3], to), None);
+        assert_eq!(led_round(&mut closing, [134.0, 44.0, -33.0], to), None, "it has been there");
+        assert_eq!(led_round(&mut closing, [131.0, 44.0, -31.0], to), None);
+        assert_eq!(led_round(&mut closing, [138.0, 44.0, -35.0], to), Some([131.0, 44.0, -31.0]));
     }
 
     #[test]

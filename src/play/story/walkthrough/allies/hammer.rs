@@ -12,7 +12,9 @@ const RAPHAEL: &str = "S_GLO_Monitor_f65becd6-5cd7-4c88-b85e-6dd06b60f7b8";
 /// Kith'rak Voss.
 const VOSS: &str = "S_GLO_GithKnight_2adce2df-0799-49dc-b867-ba7ca21e9aea";
 /// Set once Raphael's offer was heard to its end.
-const OFFER_HEARD: Done = Done::Flag("WYR_RaphaelTango_State_DiscussedDeal_9896c94b-431e-4b0e-90ce-80293ffb1198");
+pub(super) const OFFER_HEARD: Done = Done::Flag("WYR_RaphaelTango_State_DiscussedDeal_9896c94b-431e-4b0e-90ce-80293ffb1198");
+/// The step that has him tell it.
+pub(super) const RAPHAEL_HEARD_OUT: &str = "hear Raphael out in Sharess' Caress";
 /// Set while Voss waits in the sewers for the hammer.
 const VOSS_WAITS: &str = "ORI_Laezel_State_VossWaitingForHammerInSewers_47b30289-c885-46a9-ab6e-82b5460c161d";
 /// Set as he has left the Caress.
@@ -27,7 +29,7 @@ pub(in crate::play::story::walkthrough) const CARESS: &[Objective] = &[
         with: &[LAEZEL],
         prefer: &["what do you have that i could possibly want", "so what do you want", "tell me why you're so eager", "dream on, devil", "you think i'd", "no deal", "i'm leaving"],
         avoid: &["sign the contract", "where do i sign", "accept your", "agree to the deal", "attack", "fantastic archdevil"],
-        ..plain("hear Raphael out in Sharess' Caress", "BGO_Main_A", Goal::Talk(RAPHAEL), Done::Either(&OFFER_HEARD, &SEEN))
+        ..plain(RAPHAEL_HEARD_OUT, "BGO_Main_A", Goal::Talk(RAPHAEL), Done::Either(&OFFER_HEARD, &SEEN))
     },
     // (He is told the truth: who lies that the bargain was struck has his sword at once, and his anger once he learns of it.)
     Objective {

@@ -2,8 +2,8 @@
 //! (Act3b_LOW_HagSurvivorsSupportGroup.txt, Act3b_LOW_HagKidnappedChildsMother.txt, Act3b_LOW_BlushingMermaid.txt). The survivors hide at Old Garlow's Place with the hag's spy among
 //! them, told by the doll that hexes Mayrina; the hag keeps the Blushing Mermaid as its captain, with a child in her belly and three mushrooms in the cellar that raise her again.
 //!
-//! The mushrooms are broken before she is met: the first of them brings her down to the cellar, away from the tavern's guests, and with all three gone she cannot come back. She is
-//! knocked out, not killed: killed, the child dies with her; out cold, the child is cut free.
+//! One mushroom is broken before she is met, which brings her down to the cellar, away from the tavern's guests. She is knocked out, not killed: killed, the child dies with her; out cold, the
+//! child is cut free. Then the other two are broken, and with all three gone she cannot come back.
 
 use super::super::*;
 
@@ -20,7 +20,7 @@ const DOLL_BROKEN: Done = Done::Flag("LOW_HagSurvivors_State_DollDestroyed_e99c5
 /// The survivors were met.
 const MET: Done = Done::Flag("LOW_HagSurvivors_State_MetSurvivors_e60750e6-26bc-4b80-a782-32dcc7d1e397");
 /// Auntie Ethel.
-const ETHEL: &str = "S_HAG_Hag_c457d064-83fb-4ec6-b74d-1f30dfafd12d";
+pub(in crate::play::story::walkthrough) const ETHEL: &str = "S_HAG_Hag_c457d064-83fb-4ec6-b74d-1f30dfafd12d";
 /// She is dead for good.
 const ETHEL_DEAD: Done = Done::Flag("LOW_BlushingMermaid_State_HagIsTrulyDead_c7c3e64d-dcfc-431b-a224-535a0c4a8e9c");
 /// The three mushrooms that raise her.
@@ -34,7 +34,11 @@ const NO_MUSHROOMS: Done = Done::Flag("LOW_BlushingMermaid_State_AllHagShroomsDe
 /// Lora, the child's mother.
 const LORA: &str = "S_LOW_BlushingMermaid_MissingKidsMother_58ece4ba-e097-4b3b-ac71-7abe8706d3a8";
 /// The child is out of the hag, alive or dead.
-const CHILD_OUT: Done = Done::Flag("LOW_BlushingMermaid_State_VanraOutOfHag_80a69cad-828a-4d92-9bc3-9acf206f9739");
+pub(in crate::play::story::walkthrough) const CHILD_OUT: Done = Done::Flag("LOW_BlushingMermaid_State_VanraOutOfHag_80a69cad-828a-4d92-9bc3-9acf206f9739");
+/// The child herself.
+const VANRA: &str = "S_LOW_BlushingMermaid_Vanra_bfeac6a6-678e-46da-b873-cf7e4c7a1e4c";
+/// She has run home.
+const VANRA_HOME: Done = Done::Flag("LOW_BlushingMermaid_Event_VanraWentToMom_895cda4f-6348-45c0-ba2e-bac1a7a1a0b2");
 /// The child is dead: what is taken back.
 const CHILD_DEAD: &[&str] = &["LOW_BlushingMermaid_State_VanraIsDead_085595a2-d5d8-4379-ba50-5d92dbbbaa17"];
 /// What is answered to the hag, and over her as she lies out cold: the child goes free.
@@ -49,19 +53,20 @@ const KIND: &[&str] = &["i seek no trouble", "a hag is after you? i can help", "
 /// What is not said to them.
 const UNKIND: &[&str] = &["i could do with a warm-up", "i will eat your souls", "touch me and", "screwed", "attack", "made a deal"];
 
-/// Breaks one of the mushrooms (its name, and which).
+/// She has gone down to her circle in the cellar: the first mushroom broken brings her there, or her own flight from the tavern.
+const HAG_BELOW: Done = Done::Flag("LOW_BlushingMermaid_State_HagRetreatedToCellar_0f973681-c559-4b66-9caf-d42809059369");
+/// She is to be found out cold, or dead for good.
+const ETHEL_LAID_OUT: Done = Done::Either(&CHILD_OUT, &Done::Either(&Done::Status("KNOCKED_OUT", ETHEL), &ETHEL_DEAD));
+
+/// Breaks one of the mushrooms (its name, and which), once the child is out of her: they are whole again at each turn of theirs and only raise her.
 macro_rules! mushroom {
     ($name:literal, $n:literal) => {
         Objective {
             optional: true,
             guided: true,
-            needs: Some(&STRONG),
-            knock_out: &[ETHEL],
-            undo: CHILD_DEAD,
-            // (She comes down as the first of them breaks, and may lie out cold before the last is reached: asked then, the bot left the child in her twice, 2026-12-28.)
-            prefer: FREED,
+            needs: Some(&CHILD_OUT),
             avoid: BARGAINS,
-            // (And broken under fire: while one stands she is woken every round, and the party knocked her out again a dozen rounds long, the last two in sight, 2026-12-28.)
+            // (Broken under fire: while one stands she is raised every round, and the party struck her down again a dozen rounds long, the last two in sight, 2026-12-28.)
             in_combat: Some("S_HAG_Hag_c457d064"),
             ..plain($name, "CTY_Main_A", Goal::Attack(MUSHROOMS[$n]), Done::Either(&Done::Destroyed(MUSHROOMS[$n]), &Done::Either(&NO_MUSHROOMS, &ETHEL_DEAD)))
         }
@@ -94,8 +99,9 @@ pub(crate) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&Done::Dead(JATLO)),
-        prefer: &["i'll kill", "hag"],
-        avoid: UNKIND,
+        // (Asked for by the word "hag" alone, the party told her that she had meant to give her own child to one, and that she would have to see to this by herself, 2026-12-30.)
+        prefer: &["i'm in", "start by speaking to the child's mother", "good to see you again", "does this hag have a lair", "i'll kill"],
+        avoid: &["deal with this yourself", "on your own", "willingly", "last time", "adorable sheep", "attack", "made a deal"],
         ..plain("hear Mayrina out on the hag", "CTY_Main_A", Goal::Talk(MAYRINA), Done::Either(&Done::Step("LOW_AvengeHagSurvivors", "QuestStarted_AskedByMayrina"), &ETHEL_DEAD))
     },
     Objective {
@@ -104,19 +110,33 @@ pub(crate) const LINE: &[Objective] = &[
         avoid: &["not my problem", "on your own", "for a price", "pay me", "infuriating", "not very responsible"],
         ..plain("promise Lora to find her daughter", "CTY_Main_A", Goal::Talk(LORA), Done::Either(&Done::Step("LOW_SaveHaggedChild", "TalkedWithLora"), &Done::Either(&CHILD_OUT, &ETHEL_DEAD)))
     },
-    mushroom!("break the mushroom by the hag's stair", 0),
-    mushroom!("break the mushroom behind the hag's circle", 1),
-    mushroom!("break the mushroom over the hag's chasm", 2),
+    // (She is met by breaking the one mushroom all four get in sight: she comes down to it at once, alone, away from the tavern's guests. That fight takes every spell the party has. With Gale:
+    // she and her doubles are gone from sight whenever the party's turn comes, and only what falls on an area finds them, `combat::moves::veiled`.)
     Objective {
         optional: true,
+        guided: true,
         rested: true,
-        needs: Some(&NO_MUSHROOMS),
+        with: &[GALE],
+        needs: Some(&STRONG),
         focus: &["S_HAG_Hag_c457d064"],
         knock_out: &[ETHEL],
         undo: CHILD_DEAD,
         prefer: FREED,
         avoid: BARGAINS,
-        ..plain("knock out Auntie Ethel", "CTY_Main_A", Goal::Attack(ETHEL), Done::Either(&CHILD_OUT, &Done::Either(&Done::Status("KNOCKED_OUT", ETHEL), &ETHEL_DEAD)))
+        ..plain("bring the hag down to her circle", "CTY_Main_A", Goal::Attack(MUSHROOMS[2]), Done::Either(&HAG_BELOW, &Done::Either(&CHILD_OUT, &ETHEL_DEAD)))
+    },
+    // (Laid out cold first of all, whatever mushrooms stand: the child is cut out of her in that moment. The mushrooms before her cost ten rounds, and with five hit points left she was let be
+    // for them till a backlash killed both, 2026-12-30.)
+    Objective {
+        optional: true,
+        with: &[GALE],
+        needs: Some(&HAG_BELOW),
+        focus: &["S_HAG_Hag_c457d064"],
+        knock_out: &[ETHEL],
+        undo: CHILD_DEAD,
+        prefer: FREED,
+        avoid: BARGAINS,
+        ..plain("knock out Auntie Ethel", "CTY_Main_A", Goal::Attack(ETHEL), ETHEL_LAID_OUT)
     },
     Objective {
         optional: true,
@@ -127,6 +147,9 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: FREED,
         ..plain("cut the child out of the hag", "CTY_Main_A", Goal::Talk(ETHEL), CHILD_OUT)
     },
+    mushroom!("break the mushroom by the hag's stair", 0),
+    mushroom!("break the mushroom behind the hag's circle", 1),
+    mushroom!("break the mushroom over the hag's chasm", 2),
     // (The child free and nothing left to raise her: both Lora and Mayrina wait for her end.)
     Objective {
         optional: true,
@@ -135,17 +158,15 @@ pub(crate) const LINE: &[Objective] = &[
         avoid: BARGAINS,
         ..plain("end Auntie Ethel", "CTY_Main_A", Goal::Attack(ETHEL), ETHEL_DEAD)
     },
+    // (She stands where the hag vomited her out until somebody of the party speaks to her: her mother, asked six times meanwhile, knew of nothing, 2026-12-30.)
+    Objective { optional: true, guided: true, needs: Some(&Done::Both(&CHILD_OUT, &ETHEL_DEAD)), ..plain("send Vanra home to her mother", "CTY_Main_A", Goal::Talk(VANRA), VANRA_HOME) },
     // (The way in is up over the cellar's crates and down a ladder behind a wall that is none, four jumps for each of the party; the way out is a door, opened from within.)
     Objective {
         optional: true,
         needs: Some(&Done::Both(&ETHEL_DEAD, &Done::Near(LEVER, 60.0))),
         ..plain("open the hag's hidden door from within", "CTY_Main_A", Goal::Use(LEVER), Done::Opened(HIDDEN_DOOR))
     },
-    Objective {
-        optional: true,
-        needs: Some(&Done::Both(&CHILD_OUT, &ETHEL_DEAD)),
-        ..plain("take Lora's thanks for her daughter", "CTY_Main_A", Goal::Talk(LORA), Done::Step("LOW_SaveHaggedChild", "LoraGaveReward"))
-    },
+    Objective { optional: true, needs: Some(&VANRA_HOME), ..plain("take Lora's thanks for her daughter", "CTY_Main_A", Goal::Talk(LORA), Done::Step("LOW_SaveHaggedChild", "LoraGaveReward")) },
     Objective {
         optional: true,
         needs: Some(&ETHEL_DEAD),
@@ -154,3 +175,23 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("tell Mayrina that the hag is dead", "CTY_Main_A", Goal::Talk(MAYRINA), Done::Flag("LOW_HagSurvivors_State_KillHagQuestCompleted_300469ac-2022-4b4b-85f1-b611ba4abfee"))
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hag_is_laid_out_and_the_child_freed_before_her_mushrooms_are_broken() {
+        let place = |name: &str| LINE.iter().position(|o| o.name == name).expect(name);
+        let (down, out, cut) = (place("bring the hag down to her circle"), place("knock out Auntie Ethel"), place("cut the child out of the hag"));
+        assert!(down < out && out < cut);
+        let mushrooms: Vec<&Objective> = LINE.iter().skip(cut).filter(|o| MUSHROOMS.iter().any(|m| o.goal == Goal::Attack(m))).collect();
+        assert_eq!(mushrooms.len(), 3);
+        for o in mushrooms {
+            assert!(o.knock_out.is_empty() && o.needs == Some(&CHILD_OUT) && o.in_combat.is_some(), "{}: under fire, with nobody left to spare", o.name);
+        }
+        for i in [down, out] {
+            assert!(LINE[i].knock_out == [ETHEL] && LINE[i].in_combat.is_none() && LINE[i].with == [GALE] && LINE[i].undo == CHILD_DEAD);
+        }
+    }
+}

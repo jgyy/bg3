@@ -58,6 +58,9 @@ const KEY: &str = "b";
 const WIDGET: &str = "TadpolePowersTree";
 /// How long the screen is given to open or to close.
 const PATIENCE: Duration = Duration::from_secs(6);
+/// How long after the key was pressed it is pressed again where the screen is not up, and how often it is pressed in all: the screen is up within a fifth of a second where the game heard the key.
+/// (Pressed in the moment after a passage's fade it was lost, and the party stood for six seconds, 2026-12-30.)
+const PRESSED: (Duration, u8) = (Duration::from_secs(1), 3);
 /// How long a portrait clicked is given to bring its member's powers up, where the screen's name plate does not tell
 /// (the member clicked is the one shown already: nothing changes).
 const TURN: Duration = Duration::from_millis(900);
@@ -126,8 +129,8 @@ enum Stage {
     /// nothing under way
     #[default]
     Idle,
-    /// the screen's key was pressed then
-    Opening(Instant),
+    /// the screen's key was pressed then, for the so-manieth time
+    Opening(Instant, u8),
     /// the screen is up: the member whose portrait is clicked next (their place in the order of [`in_turn`]), or was clicked then
     Turning(usize, Option<Instant>),
     /// that member's powers are up: the power being unlocked, if any
@@ -337,7 +340,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return Ok(None);
             }
             log_info!(LOG, "opening the Illithid Powers screen to spend the party's tadpoles");
-            player.story.tadpoles = Tadpoles { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), ..player.story.tadpoles.clone() };
+            player.story.tadpoles = Tadpoles { stage: Stage::Opening(Instant::now(), 1), opened: Some(Instant::now()), ..player.story.tadpoles.clone() };
             player.story.tadpoles.names.clear();
             player.story.tadpoles.unlocked = 0;
             player.story.tadpoles.round = (0, 0);
@@ -345,12 +348,17 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             player.bridge.input(&json!([{ "key": KEY }]))?;
             Ok(Some(Step::Acted("opened the Illithid Powers screen".into())))
         }
-        Stage::Opening(since) => match up {
+        Stage::Opening(since, presses) => match up {
             Some(_) => {
                 player.story.tadpoles.stage = Stage::Turning(0, None);
                 Ok(Some(Step::Waited("the Illithid Powers screen is up".into())))
             }
-            None if since.elapsed() < PATIENCE => Ok(Some(Step::Waited("the Illithid Powers screen opens".into()))),
+            None if since.elapsed() < PRESSED.0 => Ok(Some(Step::Waited("the Illithid Powers screen opens".into()))),
+            None if presses < PRESSED.1 && !player.state.in_combat() && !player.state.in_dialog() => {
+                player.story.tadpoles.stage = Stage::Opening(Instant::now(), presses + 1);
+                player.bridge.input(&json!([{ "key": KEY }]))?;
+                Ok(Some(Step::Acted("asked for the Illithid Powers screen again".into())))
+            }
             None => {
                 log_info!(LOG, "the Illithid Powers screen did not open: left for later");
                 player.story.tadpoles.stage = Stage::Idle;

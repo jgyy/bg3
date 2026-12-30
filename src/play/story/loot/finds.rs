@@ -535,6 +535,10 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         return Ok(Some(Step::Acted(format!("{NAME}: walking up to it"))));
     }
     if look.owned && lock::looked_at(player, what, host)? {
+        // (By a party with nothing left to grow it is not gone for again: a murdered man's list, with his watch about it, cost two climbs back to his house, 2026-12-30.)
+        if player.story.lead.grown_up() && !prize {
+            player.story.loot.finds.done(what);
+        }
         let again = player.story.loot.finds.put_off(what, Instant::now());
         log_info!(LOG, "{what} is somebody's, and somebody looks: {}", if again { "later" } else { "left" });
         return Ok(None);

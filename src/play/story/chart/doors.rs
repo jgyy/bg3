@@ -221,7 +221,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         let (Some(x), Some(y), Some(z)) = (said(first, 1), said(first, 2), said(first, 3)) else { continue };
         let at = [x, y, z];
         let flag = |k: usize| said(first + k, 1) == Some(1.0);
-        let slid = slid_from(player, door, at);
+        let slid = slid_from(player, door, at) || stands_aside(player, door)?;
         let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid;
         // (The game tells of none that it opened.)
         if slid && player.travel.chart.survey.aside.insert(door.clone()) {
@@ -254,7 +254,8 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         for door in before.difference(&player.travel.chart.survey.barred) {
             player.travel.chart.shut.remove(door);
         }
-        log_info!(LOG, "{} doors of the level stand shut to the party: the ways go round them", player.travel.chart.survey.barred.len());
+        let newly: Vec<&String> = player.travel.chart.survey.barred.difference(&before).take(3).collect();
+        log_info!(LOG, "{} doors of the level stand shut to the party: the ways go round them (newly: {newly:?})", player.travel.chart.survey.barred.len());
         // (A way is found again only for a door newly shut: one found open takes nothing from the way walked, and the way
         // dropped for each, as they were judged one after another, was found afresh every few seconds.)
         // (But one that ends short of its target: the door found open may be what it ended at. The host stood before the open door of Tolna's
@@ -765,10 +766,10 @@ fn leave_levers(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeEr
     Ok(())
 }
 
-/// Whether what is made from the template `made` is no door, whatever it is called: a lever or a button, or a thing to be carried (a note pinned on a door).
+/// Whether what is made from the template `made` is no door, whatever it is called: a lever, a button or a plate before one, or a thing to be carried (a note pinned on a door).
 fn is_made_no_door(made: &str) -> bool {
     let made = made.to_ascii_lowercase();
-    ["lever", "button"].iter().any(|word| made.contains(word)) || ["book_", "loot_", "cons_", "obj_", "key_"].iter().any(|kind| made.starts_with(kind))
+    ["lever", "button", "pressure_plate"].iter().any(|word| made.contains(word)) || ["book_", "loot_", "cons_", "obj_", "key_"].iter().any(|kind| made.starts_with(kind))
 }
 
 /// Takes out of `doors` those that stand slid aside already as the level is first looked at: no doors any more. (Told by where it
@@ -797,10 +798,10 @@ pub(crate) fn stands_aside(player: &Player, door: &str) -> Result<bool, BridgeEr
     Ok(flat_distance(now, aside) <= SLID_TO && (now[1] - aside[1]).abs() <= SLID_TO)
 }
 
-/// Whether `door` has moved from where it stood: one the story slides away (into the floor, into a wall) is never
-/// told as opened.
+/// Whether `door` has moved from where it stood, or stands where the story slides it (into the floor, into a wall): it is never told as opened. (The bookcase before the Murder Tribunal goes
+/// aside by little more than a metre: it was opened by hand for 45 seconds, the way through it free, 2026-12-30.)
 fn slid(player: &Player, door: &str) -> Result<bool, BridgeError> {
-    Ok(player.bridge.position(door)?.is_some_and(|now| slid_from(player, door, now)))
+    Ok(player.bridge.position(door)?.is_some_and(|now| slid_from(player, door, now)) || stands_aside(player, door)?)
 }
 
 /// Whether `door`, standing at `now`, has moved from where it stood when the level's doors were first looked at.
@@ -985,7 +986,7 @@ mod tests {
     #[test]
     fn a_lever_called_a_door_is_told_by_what_it_is_made_from() {
         assert!(is_made_no_door("BOOK_GEN_Paper_Letter_C_4d69834f-af2a-4197-9454-789049667b23"), "a note pinned on one");
-        assert!(is_made_no_door("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe"));
+        assert!(is_made_no_door("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe") && is_made_no_door("PUZ_GEN_Pressure_Plate_Marble_Large_B_7e0d2ce4-238a-4a7c-8139-6d0d2528840b"));
         assert!(!is_made_no_door("DOOR_Double_Small_Dungeon_Abbey_A_5d6f9c0e-84b8-49f5-ae01-66a6716715fe"));
     }
 

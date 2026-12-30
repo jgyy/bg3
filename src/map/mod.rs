@@ -72,7 +72,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     let mut deadly: Vec<zones::Zone> = Vec::new();
     let mut story_doors = std::collections::BTreeSet::new();
     let mut spots: HashMap<String, crate::bridge::osi::Pos> = HashMap::new();
-    let mut guarded: Vec<(String, [f64; 6])> = Vec::new();
+    let mut guarded: Vec<(String, zones::Zone)> = Vec::new();
     let mut lurks: Vec<(crate::bridge::osi::Pos, f64)> = Vec::new();
     let mut parted: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
     let mut places: Vec<String> = Vec::new();
@@ -150,6 +150,8 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     deadly.dedup();
     let (zones, ground) = (deadly.len(), grid.len());
     grid.doom(deadly);
+    grid.guard(guarded.iter().map(|(_, zone)| zone.clone()));
+    let guarded = guarded.into_iter().map(|(name, zone)| (name, zone.boxed())).collect();
     if zones > 0 {
         log_info!(LOG, "{level}: {zones} deadly spaces take {} m2 of ground off the map", (ground - grid.len()) / 4);
     }

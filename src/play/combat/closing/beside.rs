@@ -3,8 +3,8 @@
 
 use serde_json::{json, Value};
 
-use super::tactics::{healths, undead, word_tells, HEAL_RANGE, LIFELESS};
-use crate::bridge::osi::same;
+use super::tactics::{self, healths, undead, word_tells, HEAL_RANGE, LIFELESS};
+use crate::bridge::osi::{flat_distance, guid, same};
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
@@ -46,7 +46,35 @@ const CALLED_IN: [&str; 10] = [
 /// The allies who fought beside the party (not of it, and none of the summoned, who go when they fall) and lie dead in this fight,
 /// nearest `who` first: a scroll of revivify is read over them as over the party's own.
 pub(in crate::play::combat) fn fallen_beside(player: &Player, who: &str) -> Result<Vec<String>, BridgeError> {
-    let Some((_, _, around)) = &player.combat.around else { return Ok(Vec::new()) };
+    match &player.combat.around {
+        Some((_, _, around)) => fallen_of(player, who, around),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// How near one of the fallen an enemy that stands strikes it down again before anybody has a turn, in metres: its walk and its reach.
+const STRUCK_AGAIN: f64 = 9.0;
+
+/// Those of [`fallen_beside`] `who` may raise in the fight: each once, and none an enemy still stands near. (A Gondian of the Foundry's laboratory was raised at the Banites' feet and dead again six
+/// seconds later, the scroll and Shadowheart's action gone: such a one is raised when the fight is won, 2026-12-30.)
+pub(in crate::play::combat) fn raised_now(player: &mut Player, who: &str) -> Result<Vec<String>, BridgeError> {
+    let mut dead = fallen_beside(player, who)?;
+    dead.retain(|one| !player.combat.helped.contains_key(guid(one)));
+    if dead.is_empty() {
+        return Ok(dead);
+    }
+    let foes = tactics::foes(player, who)?;
+    let mut safe = Vec::new();
+    for one in dead {
+        if player.bridge.position(&one)?.is_some_and(|at| foes.iter().all(|f| f.asleep || flat_distance(f.at, at) > STRUCK_AGAIN)) {
+            safe.push(one);
+        }
+    }
+    Ok(safe)
+}
+
+/// Those of `around` who fought beside the party and lie dead, nearest `who` first.
+pub(in crate::play) fn fallen_of(player: &Player, who: &str, around: &[String]) -> Result<Vec<String>, BridgeError> {
     let others: Vec<&String> =
         around.iter().filter(|c| !same(c, who) && !LIFELESS.iter().any(|l| c.contains(l)) && !CALLED_IN.iter().any(|p| c.starts_with(p)) && !crate::play::party::teammate(player, c)).collect();
     if others.is_empty() {

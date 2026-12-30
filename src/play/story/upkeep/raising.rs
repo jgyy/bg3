@@ -1,11 +1,12 @@
 //! Getting the fallen up again out of a fight: a hand to one who is down, a scroll of revivify over one who is dead.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::{HURT, LOG};
-use crate::bridge::osi::flat_distance;
+use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::BridgeError;
 use crate::play::combat::budget::{payable, Cost};
 use crate::play::combat::kit;
@@ -39,6 +40,23 @@ const DOWN_LOOK: f64 = 40.0;
 /// The healing spells cast out of a fight, the one that mends most first.
 const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
 
+/// Who of the party drinks, casts or is healed now, and since when: each for itself, for all of them can drink at once. (One after another the four drank a potion every second and a half for half a
+/// minute, behind the haunted corridor of Lady Jannath's estate, 2026-12-30.)
+#[derive(Debug, Clone, Default)]
+pub(super) struct Mending(BTreeMap<String, Instant>);
+
+impl Mending {
+    /// Whether `who` is about it yet.
+    fn busy(&self, who: &str) -> bool {
+        self.0.get(guid(who)).is_some_and(|since| since.elapsed() < PATCH_TIME)
+    }
+
+    /// Notes that `who` begins now.
+    fn begin(&mut self, who: &str) {
+        self.0.insert(guid(who).to_string(), Instant::now());
+    }
+}
+
 /// Heals `member` (at `hp` of `max`) out of a fight: a potion it carries, or a healing spell of whoever of `party` knows one and has a
 /// slot for it (`spells` casts at most for the objective `name`, counted with the potions when `count_potions`). The step, or None
 /// where nothing is left to heal with. (Used before a hard fight no rest can be had for, and after a help up.)
@@ -64,6 +82,10 @@ pub(super) fn mend(
                     log_info!(LOG, "{member} is handed a healing potion out of {giver}'s pack");
                     player.bridge.call("ToInventory", &[json!(potion), json!(member), json!(1), json!(0), json!(0)])?;
                     own = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next();
+                    // (It comes a moment later: drunk at the next look. Till 2026-12-30 a spell slot went in its place each time.)
+                    if own.is_none() {
+                        return Ok(Some(Step::Acted("handed a healing potion over".into())));
+                    }
                     break;
                 }
             }
@@ -71,7 +93,7 @@ pub(super) fn mend(
         if let Some(potion) = own {
             log_info!(LOG, "{member} drinks a healing potion {why} ({hp}/{max})");
             player.bridge.use_item(member, &potion, "bg3bot_drink")?;
-            player.story.upkeep.patched = Some(Instant::now());
+            player.story.upkeep.patched.begin(member);
             if count_potions {
                 player.story.upkeep.patch_casts = Some((name, spent + 1));
             }
@@ -83,7 +105,7 @@ pub(super) fn mend(
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     for (spell, healer) in HEALS.iter().flat_map(|spell| party.iter().map(move |healer| (*spell, healer))) {
-        if !player.bridge.has_spell(healer, spell)? {
+        if player.story.upkeep.patched.busy(healer) || !player.bridge.has_spell(healer, spell)? {
             continue;
         }
         let cost = player.combat.costs.of(spell);
@@ -91,7 +113,8 @@ pub(super) fn mend(
         log_info!(LOG, "{healer} casts {spell} on {member} {why} ({hp}/{max})");
         player.combat.ledger.charge(healer, &paid, spell);
         player.bridge.use_spell(healer, spell, member)?;
-        player.story.upkeep.patched = Some(Instant::now());
+        player.story.upkeep.patched.begin(member);
+        player.story.upkeep.patched.begin(healer);
         player.story.upkeep.patch_casts = Some((name, spent + 1));
         return Ok(Some(Step::Acted(format!("cast {spell}"))));
     }
@@ -131,7 +154,7 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
     }
     // (Nor under fire: whoever stands to drink stays in it. Karlach stood before a turret of the Arcane Tower and drank fifteen potions, each worth less than its next bolts, while the
     // party's walk to shoot it down waited, 2026-12-25.)
-    if player.state.last_hurt().is_some_and(|at| at.elapsed() < UNDER_FIRE) {
+    if player.state.last_hurt().is_some_and(|at| at.elapsed() < UNDER_FIRE) || player.story.ground.pelted() {
         return Ok(None);
     }
     let (least, spells, why) = if ahead { (PATCHED, PATCH_SPELLS, "before the fight ahead") } else { (HURT, HELPED_MENDS, "before the party goes on") };
@@ -145,20 +168,22 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
             return Ok(Some(step));
         }
     }
+    let mut mending = false;
     for member in &party {
         let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
         if hp <= 0 || max <= 0 || hp as f64 >= least * max as f64 {
             continue;
         }
-        if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
-            return Ok(Some(Step::Waited("healing up before going on".into())));
+        if player.story.upkeep.patched.busy(member) {
+            mending = true;
+            continue;
         }
         let name = player.story.current().map_or("", |o| o.name);
         if let Some(step) = mend(player, &party, member, (hp, max), (name, if inn { PATCH_SPELLS_INN } else { spells }), why, false)? {
             return Ok(Some(step));
         }
     }
-    Ok(None)
+    Ok(mending.then(|| Step::Waited("healing up before going on".into())))
 }
 
 /// Has a scroll of Feather Fall read for the `party` once all of it stands by the drop into the Chamber of Command, the first there waiting [`LIP_WAIT`] for the rest: the step. (The host went over
@@ -177,7 +202,9 @@ fn feathered(player: &mut Player, party: &[String]) -> Result<Option<Step>, Brid
     }
     let Some(done) = kit::feathers(player, party)? else { return Ok(None) };
     log_info!(LOG, "{done}");
-    player.story.upkeep.patched = Some(Instant::now());
+    for member in party {
+        player.story.upkeep.patched.begin(member);
+    }
     Ok(Some(Step::Acted(done)))
 }
 
@@ -224,7 +251,7 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
     }
     let Some(down) = down else {
         if let (true, Some((member, hp, max))) = (player.story.upkeep.helped, hurt) {
-            if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
+            if player.story.upkeep.patched.busy(&member) {
                 return Ok(Some(Step::Waited(format!("{member} is healed after the help up"))));
             }
             if let Some(step) = mend(player, &able, &member, (hp, max), ("helped up", HELPED_MENDS), "after the help up", true)? {
@@ -379,6 +406,25 @@ fn dead_and_living(player: &Player, host: &str) -> Result<(Vec<String>, Vec<Stri
     Ok((dead, living))
 }
 
+/// How long after a fight those who fell beside the party in it are raised, and how far off they lie at most, in metres.
+const MOURNED: (Duration, f64) = (Duration::from_secs(60), 40.0);
+
+/// The nearest of the dead who fought beside the party in the fight just won, for a scroll the party can spare: the Gondians, the Harpers, the Fists are to live through every battle (the user,
+/// 2026-12-17), and in the midst of one a scroll is read over none that an enemy stands by. Each is read over once.
+fn mourned(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+    let Some((over, around)) = player.combat.mourned.clone() else { return Ok(None) };
+    let near = |player: &Player, one: &String| player.bridge.distance(host, one).map(|d| d.is_some_and(|d| d <= MOURNED.1));
+    if over.elapsed() < MOURNED.0 && !player.state.in_camp(host) && crate::play::combat::spare_scrolls(player)? {
+        for one in crate::play::combat::fallen_of(player, host, &around)? {
+            if near(player, &one)? {
+                return Ok(Some(one));
+            }
+        }
+    }
+    player.combat.mourned = None;
+    Ok(None)
+}
+
 /// How many scrolls of revivify the packs of `members` hold, the fallen's too (one of the living takes them from the body).
 fn revivify_scrolls(player: &Player, members: &[String]) -> Result<i64, BridgeError> {
     let asks: Vec<serde_json::Value> = members.iter().map(|m| json!({ "query": "TemplateIsInInventory", "args": [REVIVIFY_SCROLL, m, null] })).collect();
@@ -481,9 +527,12 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
     if player.story.upkeep.last_raise.is_some_and(|asked| asked.elapsed() < WITHERS_TAKES) && player.state.in_camp(host) {
         return Ok(None);
     }
-    let (dead, living) = dead_and_living(player, host)?;
-    let Some(fallen) = dead.first() else {
+    let (mut dead, living) = dead_and_living(player, host)?;
+    if dead.is_empty() {
         player.story.upkeep.revive_tries = 0;
+        dead.extend(mourned(player, host)?);
+    }
+    let Some(fallen) = dead.first() else {
         player.story.upkeep.body = None;
         return Ok(None);
     };
@@ -491,6 +540,7 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
     let out_of_reach = player.story.upkeep.body.as_ref().is_some_and(|(of, _, since)| of == fallen && since.elapsed() > BODY_FAR.0);
     let left_behind = player.state.in_camp(host) && living.first().is_some_and(|l| player.bridge.distance(l, fallen).ok().flatten().is_none_or(|d| d > LEFT_BEHIND));
     if out_of_reach || left_behind {
+        player.combat.mourned = None;
         return Ok(None);
     }
     let mut reader = None;
@@ -519,6 +569,7 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
             player.bridge.call("ToInventory", &[json!(scroll), json!(taker), json!(1), json!(0), json!(0)])?;
             return Ok(Some(Step::Acted("took a scroll of revivify".into())));
         }
+        player.combat.mourned = None;
         return Ok(None);
     };
     if !crate::play::story::travel::walk_up(player, &reader, fallen, REVIVE_REACH.0, REVIVE_REACH.1, "raising the fallen")? {
@@ -527,6 +578,9 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
     }
     player.story.upkeep.revive_tries += 1;
+    if let Some((_, around)) = &mut player.combat.mourned {
+        around.retain(|one| !crate::bridge::osi::same(one, fallen));
+    }
     if let Some(paid) = &paid {
         log_info!(LOG, "{reader} raises {fallen} with a spell of its own");
         let order = player.combat.costs.ordered(RAISES_DEAD, paid.slot);
@@ -543,6 +597,14 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_of_the_party_drink_at_once() {
+        let mut mending = Mending::default();
+        mending.begin("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604");
+        assert!(mending.busy("ad9af97d-75da-406a-ae13-7071c563f604"), "by either of its names");
+        assert!(!mending.busy("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12"), "each for itself");
+    }
 
     #[test]
     fn a_body_nobody_gets_nearer_to_is_out_of_reach() {

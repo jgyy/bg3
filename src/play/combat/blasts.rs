@@ -122,6 +122,9 @@ const CANTRIP: f64 = 5.0;
 const BLOW: f64 = 1.0;
 /// How many hit points one enemy alone has at least to be worth a blast.
 const ALONE: i64 = 15;
+/// How many times what a blast does on the average one who is to come out of the fight alive has left for it to be thrown at them all the same: dice that all fall high come to less than twice
+/// that. (Ethel's whole life is seventy-eight hit points; kept off any ground near her, the party threw nothing at her doubles about her in two lost fights, 2026-12-30.)
+const OUTLIVES: f64 = 2.5;
 /// How wide of a line's or a cone's edge one counts as caught still, in metres (a body is no point).
 const BODY: f64 = 0.3;
 
@@ -181,9 +184,14 @@ impl Blast {
         foes.iter().filter(|f| self.shape.covers(from, aim.at, f.at, 0.0)).filter(harmed).collect()
     }
 
+    /// What it does to each on the average, cast from a slot of level `slot`, where nothing lessens it.
+    fn each(&self, slot: i64) -> f64 {
+        self.hurt + self.more * (slot - self.level).max(0) as f64
+    }
+
     /// What it takes off `caught` cast from a slot of level `slot`, each taking its `share` of the hurt and of what else is done.
     fn takes(&self, caught: &[&Foe], slot: i64, share: &Share) -> f64 {
-        let each = self.hurt + self.more * (slot - self.level).max(0) as f64;
+        let each = self.each(slot);
         caught.iter().map(|f| (share(f), f)).map(|((hurt, lands), f)| (each * hurt).min(f.hp as f64) + self.daze * lands).sum()
     }
 
@@ -275,8 +283,9 @@ fn clearest<'a>(player: &Player, who: &str, from: Pos, foes: &[Foe], mut found: 
     let art = player.bridge.has_passive(who, SCULPTED)?;
     let others = tactics::bystanders(player, who, foes, false)?;
     let everybody = tactics::bystanders(player, who, foes, true)?;
-    let clear = |aim: &Foe, blast: &Blast| {
-        if player.combat.spared.iter().any(|at| blast.shape.touches(from, aim.at, *at)) {
+    let clear = |aim: &Foe, blast: &Blast, slot: i64| {
+        let falls = |life: i64| life as f64 <= OUTLIVES * blast.each(slot);
+        if player.combat.spared.iter().any(|(at, life)| falls(*life) && blast.shape.touches(from, aim.at, *at)) {
             return false;
         }
         if blast.choosy {
@@ -285,17 +294,11 @@ fn clearest<'a>(player: &Player, who: &str, from: Pos, foes: &[Foe], mut found: 
         let kept = if art && blast.sculpted { &others } else { &everybody };
         !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, if blast.apart { APART } else { tactics::CLEAR_OF_BLAST }))
     };
-    Ok(found.into_iter().find(|(_, aim, blast, _)| clear(aim, blast)))
+    Ok(found.into_iter().find(|(_, aim, blast, cost)| clear(aim, blast, cost.slot.unwrap_or(blast.level))))
 }
 
-/// The blast `who` does the most with now, if one is worth its slot: what it comes to, the spell, whom it is aimed at, and what it costs. None is
-/// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
-pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(f64, &'static str, String, Cost)>, BridgeError> {
-    // (In the Iron Throne a blast shuts the doors of the tunnel it is in, and its captives run about among the guards.)
-    if player.state.level.as_deref() == Some(super::arts::THRONE) {
-        return Ok(None);
-    }
-    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+/// Every blast `who` can pay for now, thrown from `from` at each of `foes` it is worth throwing at.
+fn throws<'a>(player: &Player, who: &str, t: &Turn, from: Pos, foes: &'a [Foe]) -> Result<Vec<Throw<'a>>, BridgeError> {
     let mut found: Vec<Throw> = Vec::new();
     for blast in &BLASTS {
         let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
@@ -308,6 +311,39 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
     }
     // (One that all it catches are proof against is thrown at nobody.)
     found.retain(|(worth, ..)| *worth > 0.0);
+    Ok(found)
+}
+
+/// A blast thrown at a spot, nobody aimed at by name.
+pub(super) struct AtASpot {
+    /// the spell
+    pub(super) spell: &'static str,
+    /// the spot (None: about whoever casts it)
+    pub(super) at: Option<Pos>,
+    /// what it costs
+    pub(super) cost: Cost,
+}
+
+/// The blast `who` throws from `from` where the enemies `there` stand or were last seen. (A bolt that leaps wants somebody to be aimed at.)
+pub(super) fn at_a_spot(player: &Player, who: &str, t: &Turn, from: Pos, there: &[Foe]) -> Result<Option<AtASpot>, BridgeError> {
+    if player.state.level.as_deref() == Some(super::arts::THRONE) {
+        return Ok(None);
+    }
+    let mut found = throws(player, who, t, from, there)?;
+    found.retain(|(_, _, blast, _)| !matches!(blast.shape, Shape::Chain(..)) && blast.hurt > 0.0);
+    let thrown = clearest(player, who, from, there, found)?;
+    Ok(thrown.map(|(_, aim, blast, cost)| AtASpot { spell: blast.spell, at: (!matches!(blast.shape, Shape::Around(_))).then_some(aim.at), cost }))
+}
+
+/// The blast `who` does the most with now, if one is worth its slot: what it comes to, the spell, whom it is aimed at, and what it costs. None is
+/// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
+pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(f64, &'static str, String, Cost)>, BridgeError> {
+    // (In the Iron Throne a blast shuts the doors of the tunnel it is in, and its captives run about among the guards.)
+    if player.state.level.as_deref() == Some(super::arts::THRONE) {
+        return Ok(None);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let mut found = throws(player, who, t, from, foes)?;
     // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
     if at_blows(who, foes) {
         // (One of the weapon's own, a cleave, is a blow itself: it has only to do more than the plain one.)

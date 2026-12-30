@@ -129,6 +129,12 @@ pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| length(from, &way.legs)))
 }
 
+/// [`walk_length`], and how many jumps are on that way.
+pub(crate) fn walk_and_leaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<(f64, usize)>, BridgeError> {
+    let found = way(player, who, from, to)?.filter(|way| way.short <= THERE);
+    Ok(found.map(|way| (length(from, &way.legs), way.legs.iter().filter(|leg| matches!(leg, Leg::Jump(_))).count())))
+}
+
 /// How far short of `target`, at `to`, the way ends that a step of the story's is walked by, with the jumps that walk counts on and past the traps it disarms, and how many metres of it
 /// are walked (the sun door behind the statues of Lathander sets one down 190 m on); None without a map.
 pub(crate) fn as_walked(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str) -> Result<Option<(f64, f64)>, BridgeError> {
@@ -256,7 +262,13 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
     let (drop_leap, company) = (super::jumps::drop_leap(player, who)?, super::jumps::company(player, who)?);
     let links = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
-    let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
+    let (mut shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
+    // (A trap that is disarmed where it bars the way, see `past_traps`, is no wall to the step beyond it: the laboratory under Crimson Draughts, a tripwire before it, was told as no walk leads to
+    // with the party at the house, left till last, and come back for over 300 m, 2026-12-30.)
+    if player.story.explore.nearness.choosing {
+        let undone: Vec<Kept> = player.story.loot.traps.to_be_disarmed().collect();
+        shut.retain(|spot| !undone.contains(spot));
+    }
     let found: Vec<Option<Costs>> = std::thread::scope(|scope| {
         let (grid, links, no_jump, shut, bars) = (&map.grid, &links, &no_jump, &shut, &bars);
         let searches: Vec<_> =

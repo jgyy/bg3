@@ -160,9 +160,9 @@ const ROCK_HUNT: &str = "strike down what is left in Wyrm's Rock Fortress";
 /// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
 pub(super) const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
 /// The way from Wyrm's Crossing into the Lower City.
-const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-491f-aedb-bb9300cf721c";
+pub(in crate::play::story) const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-491f-aedb-bb9300cf721c";
 /// The way back from the Lower City to Wyrm's Rock.
-pub(super) const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
+pub(in crate::play::story) const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
 /// Orin's stone was taken.
 const ORIN_STONE: &str = "GLO_EmperorPrelude_State_OrinStoneCollected_3e629422-74fd-49d0-9e15-d078f6a9c02c";
 /// What the Lower City waits on: the party at level 10, or its hunt in Rivington given up. Given up short of the level, everything given up on this
@@ -244,8 +244,6 @@ const DUKE_KILLED: &str = "IRN_Ravengard_State_KilledByPlayer_289b160c-1225-4b86
 const DUKE_SEEN_DEAD: &str = "GLO_Ravengard_State_SeenDeadRavengardDuringIRN_43cea123-9650-46f3-99d4-64c6d284ef1f";
 /// Gortash is dead.
 const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
-/// He fell without Karlach: her scene is lost.
-const KARLACH_AWAY: &str = "ORI_Karlach_Event_GortashPermadefeated_WasNotInParty_a2901fa7-f325-6d7b-19d1-82bd86eee69c";
 /// She was put into the cells of Wyrm's Rock over what was said at his coronation (Act3_OriginMoments_Karlach.txt), and is lost for good where nobody comes for her.
 const KARLACH_JAILED: &str = "ORI_GortashConfrontation_Event_KarlachSentToPrison_f6764bce-1df3-4f81-91d0-bf986329798e";
 /// His gloves, which hold his stone (what they are made from: they are made as he falls).
@@ -825,8 +823,9 @@ pub const LAST: &[Objective] = &[
         // (The door's lock asks for 30, and its key is in no game since the seventh patch (bg3.wiki "Silver Key (Chamber of Loss)"): Astarion never rolls under ten.
         // Karlach, with 1 to a roll, broke six sets of tools on it, 2026-12-25.)
         with: &[SHADOWHEART, ASTARION],
-        prefer: &["do not lose your parents", "not again", "save them", "save your parents", "should save"],
-        avoid: &["do as your father", "as he asks", "let them go", "set them free", "free yourself", "your choice", "up to you", "attack", "kill"],
+        // (The last of each is Shadowheart's own, who is asked nothing by anybody but them: with a plain "Goodbye." she let them die, 2026-12-30.)
+        prefer: &["do not lose your parents", "not again", "save them", "save your parents", "should save", "not giving up on you", "here to save you", "ignore shar"],
+        avoid: &["do as your father", "as he asks", "let them go", "set them free", "free yourself", "your choice", "up to you", "attack", "kill", "goodbye", "end their suffering"],
         undo: &[PARENTS_DEAD, PARENTS_FELLED],
         needs: Some(&VICONIA_DONE),
         ..plain("free Shadowheart's parents from the Chamber of Loss", "CTY_Main_A", Goal::Talk(HER_FATHER), Done::Either(&Done::Flag(PARENTS_DONE), &Done::Dead(HER_FATHER)))
@@ -970,7 +969,7 @@ pub const GORTASH_FALL: &[Objective] = &[
         avoid: &["too hasty", "get out of here", "stop this", "easy, karlach", "take the netherstones", "together", "split between us", "morphic pool", "stay with me", "agreed"],
         // (Himself first: "Fancy Footwork" is his death before any of his traps goes off, his grenades and the walls' fire, and every round gives them time.)
         focus: &[GORTASH, "S_WYR_KillDirectorGortash_GortashsBodyguard", "S_WYR_PUZ_Gortash_Office_Capacitor_01"],
-        undo: &[KARLACH_AWAY],
+        // (Nor is a save loaded where he falls without Karlach: she stood waiting in the sewers a land away, and to fetch her was twice over the bridge more, 2026-12-30.)
         ..plain("kill Gortash in his office", "BGO_Main_A", Goal::Attack(GORTASH), GORTASH_DEAD)
     },
     Objective {
@@ -981,9 +980,13 @@ pub const GORTASH_FALL: &[Objective] = &[
     },
 ];
 
+/// The waypoint of the Lower City nearest the Devil's Fee.
+pub(in crate::play::story) const BY_HELSIK: &str = "Lower City Central Wall";
+
 /// The way to the end: back to the Lower City and the boat to the Morphic Pool (what follows is [`super::ending`]'s).
 pub const END: &[Objective] = &[
-    plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
+    // (By the map, to beside Helsik's shop, whose errand comes first there; by the gate where that waypoint is not known.)
+    plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Travel(BY_HELSIK), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
     grow!("grow strong enough for the brain", "CTY_Main_A", 12),
     plain("stock up for the brain", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("stock up for the brain")),

@@ -8,10 +8,11 @@ use serde_json::{json, Value};
 
 use super::{passing_by, pick, sale, story, tour, verdicts, verdicts_mut, waypoint, Picked, Stage, Want, Ware, LOG};
 use crate::bridge::osi::guid;
+use crate::bridge::ui::Node;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::kit::shopping;
-use crate::play::story::loot::{lock, traps};
+use crate::play::story::loot::{self, lock, traps};
 use crate::play::{Player, Step};
 
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
@@ -304,6 +305,39 @@ pub(super) fn more(player: &mut Player, have: i64, purse: i64) -> Result<bool, B
     })
 }
 
+/// Moves the slider of the window that asks how many of a stack are meant (`split`; it stands at half of them) to as many as are wanted, once for each stack picked. Whether it was moved.
+/// (Five supreme potions went into four trades of a second each, two, one, one and one, and so did the superior ones, 2026-12-30.)
+pub(super) fn ask_for_more(player: &mut Player, split: &Node) -> Result<bool, BridgeError> {
+    let Stage::Offered(worth, picked) = player.trade.stage else { return Ok(false) };
+    let Some((slider, shown)) = split.named("Slider").and_then(|n| n.value.map(|value| (n.id, value))) else { return Ok(false) };
+    if player.trade.split_at == Some(picked) {
+        return Ok(false);
+    }
+    let host = player.story.host.clone().unwrap_or_default();
+    let purse = loot::gold(player, &host)?;
+    let wanted = match player.trade.want {
+        Want::Potions => potions_wanted(story::party(player)?.len(), purse) - potions(player)?,
+        Want::Supplies => player.trade.stack,
+        _ => return Ok(false),
+    };
+    let many = of_the_stack(player.trade.stack, wanted, purse - tour::keeps(player).unwrap_or(0), worth as f64 * player.trade.rate.unwrap_or(DEAREST_RATE));
+    if many <= shown.round() as i64 {
+        return Ok(false);
+    }
+    player.trade.split_at = Some(picked);
+    log_info!(LOG, "{many} of the {} are asked for", player.trade.stack);
+    player.bridge.ui_act(&json!({ "set_value": { "id": slider, "value": many } }))?;
+    Ok(true)
+}
+
+/// How many of a `stack` are bought: what is `wanted`, and what `gold` pays for at `each`.
+fn of_the_stack(stack: i64, wanted: i64, gold: i64, each: f64) -> i64 {
+    stack.min(wanted).min((gold as f64 / each.max(1.0)) as i64).max(1)
+}
+
+/// What a trader asks for a thing at the most, by its worth, while no price of theirs is known.
+const DEAREST_RATE: f64 = 2.5;
+
 /// What `trader`, its window open and the errand there done, is asked for next with such a `purse`: healing potions, then a fight's kit, where the party wants them and the trader is not known
 /// to hold none. Whether there is anything; it is what the trade is for then. (Each want had its own visit: the same window was opened three times running, 2026-12-29.)
 pub(super) fn next(player: &mut Player, trader: &str, purse: i64) -> Result<bool, BridgeError> {
@@ -394,6 +428,14 @@ fn go(player: &mut Player, host: &str, region: &str, free: bool, want: Want, pre
             waypoint::Reach::Walk => None,
         },
     };
+    // (As with a sale: Tolna, eleven metres off through the air and 53 by the stairs, was set off for and let go of at every try of the door over her shop, 2026-12-30.)
+    if passing && !free && place.is_none() {
+        let here = player.bridge.position(host)?.unwrap_or(at);
+        if story::chart::walk_length(player, host, here, at)?.is_none_or(|walk| walk > sale::PASSING_WALK) {
+            verdicts_mut(&mut player.trade, want).insert(trader, (Instant::now(), false));
+            return Ok(None);
+        }
+    }
     if !passing {
         player.trade.held.trip = Some(Instant::now());
     }
@@ -474,5 +516,12 @@ mod tests {
         assert_eq!(choose_arm(&held, &wares), Some((2, 80)), "only the battleaxe is lacking: the cheaper of two");
         let none = Held { arms: Some((Instant::now(), [false, false])), ..Held::default() };
         assert_eq!(choose_arm(&none, &wares), None);
+    }
+
+    #[test]
+    fn a_stack_is_bought_whole_where_it_is_wanted_and_paid_for() {
+        assert_eq!(of_the_stack(5, 12, 3_566, 45.0), 5, "all five supreme potions at once");
+        assert_eq!(of_the_stack(5, 3, 3_566, 45.0), 3, "no more than are wanted");
+        assert_eq!((of_the_stack(5, 12, 100, 45.0), of_the_stack(5, 12, 10, 45.0)), (2, 1), "nor than are paid for");
     }
 }

@@ -16,6 +16,7 @@ use super::{areas, LOG};
 use crate::bridge::osi::Pos;
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::loot::lock::HELD;
 use crate::play::story::walkthrough::{Objective, TURNED_HUNT};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
@@ -123,8 +124,14 @@ pub(crate) fn come_to(player: &mut Player, o: &Objective, i: usize) {
 }
 
 /// Whether the step `o` tells how far the party has come: one of the line's own, or one that lifts a bar itself.
+/// (The Foundry's locks were left out of these: its gate was held shut to the party sent to pick it, four times over, 2026-12-30.)
 fn counts(o: &Objective) -> bool {
-    !o.optional || OFF_LIMITS.iter().any(|(.., until)| *until == o.name) || HELD_DOORS.iter().any(|(.., until)| *until == o.name)
+    !o.optional || bars().any(|until| until == o.name)
+}
+
+/// The steps that lift a bar as they are come to: off ground, off a door, or off a lock.
+fn bars() -> impl Iterator<Item = &'static str> {
+    OFF_LIMITS.iter().map(|(.., until)| *until).chain(HELD_DOORS.iter().chain(&HELD).map(|(.., until)| *until))
 }
 
 /// The levels whose guards jail whoever they catch on guarded ground.
@@ -270,7 +277,8 @@ mod tests {
         let at = |name: &str| line.iter().find(|o| o.name == name).unwrap();
         assert!(!counts(at("spring the blights' ambush by Oliver's house")), "a side matter of the round");
         assert!(counts(at("wake the Gauntlet's disc with a gem")) && counts(at(STORM)));
-        for until in OFF_LIMITS.iter().map(|(.., until)| *until).chain(HELD_DOORS.iter().map(|(.., until)| *until)) {
+        assert!(bars().any(|until| until == "pick the gate in the Foundry's fence"), "a lock held shut is a bar as well");
+        for until in bars() {
             assert!(counts(at(until)), "{until}: its own bar is lifted as it comes");
         }
     }

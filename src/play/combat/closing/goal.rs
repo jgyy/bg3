@@ -117,6 +117,12 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     }
     // (A thing to break is struck from afar with a cantrip where the member has one: the High Hall's statue is big, and a blow at its
     // middle from beside it was refused six times in a second, 2026-12-17.)
+    // (What mends itself each round is struck with the most each of them has: it falls within the one round or not at all.)
+    let mut grand = None;
+    if strike && !again && t.actions > 0 && things::mends(player, item)? {
+        grand = things::grandest(player, who, item)?;
+        shot = shot.filter(|_| grand.as_ref().is_none_or(|g| g.paid.slot.is_none()));
+    }
     let mut cantrip = None;
     if strike && shot.is_none() {
         for spell in story::RANGED_CANTRIPS {
@@ -126,7 +132,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
             }
         }
     }
-    let afar = cantrip.is_some() || shot.is_some();
+    let afar = cantrip.is_some() || shot.is_some() || grand.is_some();
     let reach = if afar { CANTRIP_FROM } else { reach };
     // (Who casts the story's spell there goes within the spell's reach: the Emperor stopped at fifteen metres from the crown, which he
     // dominates from six, and his action went on a dash at a mind flayer, 2026-12-17.)
@@ -156,9 +162,9 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
             t.blows = left;
             return Ok(Some(Step::Acted(format!("shot at {item}"))));
         }
-        if let Some(spell) = cantrip {
+        if let Some(spell) = grand.as_ref().map(|g| g.spell).or(cantrip) {
             log_info!(LOG, "{who} casts {spell} at {item}, for {}", o.name);
-            let cost = player.combat.costs.of(spell);
+            let cost = grand.map_or_else(|| player.combat.costs.of(spell), |g| g.paid);
             cast(player, who, t, spell, &cost, item)?;
             return Ok(Some(Step::Acted(format!("cast {spell} at {item}"))));
         }

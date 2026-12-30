@@ -89,6 +89,8 @@ pub(crate) struct Ground {
     by: Vec<(Pos, BTreeSet<String>)>,
     /// spots of [`GENTLE`] ground, when each was found so, and whether it grows there ([`GROWTH`])
     gentle: Vec<(Pos, Instant, bool)>,
+    /// when the party was last struck by nothing but what is borne on the way ([`BORNE`])
+    pelted: Option<Instant>,
 }
 
 /// Forgets the places kept clear of for what harmed the party there, where all that did is dead or destroyed: called once a fight is won. (The bulette broke out of the ground
@@ -123,6 +125,13 @@ pub(in crate::play::story) fn safe_again(player: &mut Player) {
 }
 
 impl Ground {
+    /// Whether the party is under blows that are borne on the way ([`BORNE`]): it walks on out of them, and neither drinks, mends nor waits for anybody in their midst. (The skulls of Lady Jannath's
+    /// corridor struck each of the four every second or two: the party stood there for its potions, its wounded and its stragglers for a minute, 25 m from what it came for, and all four of them fell,
+    /// 2026-12-29.)
+    pub(in crate::play::story) fn pelted(&self) -> bool {
+        self.pelted.is_some_and(|at| at.elapsed() < PELTED)
+    }
+
     /// Whether `at` lies right by a spot found to be [`GENTLE`].
     fn known_gentle(&self, at: Pos) -> bool {
         self.gentle.iter().any(|(spot, ..)| flat_distance(*spot, at) <= GENTLE_ABOUT.0 && (spot[1] - at[1]).abs() < 1.0)
@@ -161,6 +170,15 @@ impl Ground {
             None => self.spots.push((at, now + long)),
         }
         known.is_none()
+    }
+
+    /// Has the spots kept off now kept off for long, as the party leaves by a passage: from its far side nobody sees them. (Fire on the sewers' floor sent the party back down the hatch it had
+    /// come up by, was forgotten down there, and it came up again, three times over in a minute and a half, 2026-12-30: "a lot of back and forth walking fix it", the user.)
+    pub(in crate::play::story) fn hold_on(&mut self) {
+        let now = Instant::now();
+        for (_, until) in self.spots.iter_mut().filter(|(_, until)| now < *until) {
+            *until = (*until).max(now + KEPT.1);
+        }
     }
 
     /// Keeps count of how long ground that hurts has kept the ways off: from the first spot kept to the moment none is.
@@ -331,6 +349,9 @@ const STATUES: &str = "S_DEN_TunnelTurret_";
 /// thunder at whoever goes by, before Oskar is quelled and after. (Some twenty points a member each time: the party turned back from it, came again and turned back, until it gave up the
 /// atelier's door, 2026-12-28: "looping at the estate fix it", the user.)
 const BORNE: [&str; 4] = [STATUES, "S_LOW_OskarsBeloved_", "S_LOW_Poltergeist_", "S_LOW_HauntFallingObject_"];
+
+/// How long after the last of their blows the party is still taken to be under them: a skull strikes again within two or three seconds.
+const PELTED: Duration = Duration::from_secs(5);
 
 /// Whether all of those who struck, `by`, are such as are borne on the way ([`BORNE`]).
 fn borne(by: &std::collections::BTreeSet<String>) -> bool {
@@ -619,6 +640,12 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     if player.state.hurts() == 0 {
         return Ok(None);
     }
+    // (What is borne is not forgotten: the party is under it for as long as it strikes, and stops for nothing there.)
+    let by = player.state.hurt_by();
+    if borne(&by) {
+        player.story.ground.pelted = player.state.last_hurt();
+        return Ok(None);
+    }
     // (Stood, where what the party is about ends the harm: fled from, the outpost's beams were never put out. Nor is a burning inn
     // fled from by the map: it burns down with whoever is in it.)
     // (Nor is what was borne so held against the place once it is done: the pain priest's three strokes, asked for, had the spot
@@ -632,8 +659,7 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // away from them, 2026-12-18.)
     // (Nor of a trap that throws whoever walks by: it is disarmed, or the save is loaded back. The one spot it struck at, kept clear of from then on, was all the way past it: "no way on from
     // here", 2026-12-29.)
-    let by = player.state.hurt_by();
-    if borne(&by) || !by.is_empty() && by.iter().all(|what| traps::hurls(what)) {
+    if !by.is_empty() && by.iter().all(|what| traps::hurls(what)) {
         player.state.forget_hurts();
         return Ok(None);
     }
@@ -641,7 +667,6 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // (What struck has spent itself, an exploding mushroom, a trap gone off: the place harms no more, and is neither fled
     // from nor kept clear of. A mushroom that blew up by the rift into the kuo-toa's cove singed the four for a few points
     // each, and the mushroom's cap they cross the rift by, the one way in, was kept clear of as a deadly place.)
-    let by = player.state.hurt_by();
     let mut spent = !by.is_empty();
     for what in &by {
         // (Nor does one who died in striking: a Steel Watcher that blew itself up.)
@@ -722,6 +747,16 @@ mod tests {
     }
 
     #[test]
+    fn the_party_stops_for_nothing_under_blows_it_bears() {
+        let mut ground = Ground::default();
+        assert!(!ground.pelted());
+        ground.pelted = Some(Instant::now());
+        assert!(ground.pelted());
+        ground.pelted = Instant::now().checked_sub(PELTED);
+        assert!(!ground.pelted(), "out of their reach: mended and waited for again");
+    }
+
+    #[test]
     fn a_cloud_that_held_the_party_up_is_gone_through_but_never_flames() {
         let long_ago = Instant::now().checked_sub(CROSS.0 + Duration::from_secs(1));
         let mut ground = Ground { hot_since: long_ago, cloud: "SurfaceFire".into(), ..Ground::default() };
@@ -764,6 +799,14 @@ mod tests {
         assert!(ground.passing());
         ground.hot_since = Instant::now().checked_sub(PASSES * 2);
         assert!(!ground.passing(), "it lasts: by the map then");
+    }
+
+    #[test]
+    fn ground_that_hurts_is_not_forgotten_beyond_a_passage() {
+        let mut ground = Ground::default();
+        assert!(ground.keep_off([5.0, 0.0, 5.0], KEPT.0));
+        ground.hold_on();
+        assert!(ground.spots[0].1 > Instant::now() + KEPT.0 * 2, "kept in mind on its far side");
     }
 
     #[test]

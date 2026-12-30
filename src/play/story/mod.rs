@@ -874,7 +874,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     // (A use the game has told is over is not waited out, nor a door on the way that stands open: the ship's sixty things stood the party for three seconds each.)
     let since = |done: Option<Instant>| done.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered);
-    let over = since(player.state.door.1) || since(player.state.used_at) && player.state.used_at.is_some_and(|done| done.elapsed() >= orders::after_use(player));
+    let over = since(player.state.door.1) || strikes::seen_out(player, o) || since(player.state.used_at) && player.state.used_at.is_some_and(|done| done.elapsed() >= orders::after_use(player));
     if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < orders::reorder(player)) {
         // (An order under way that moves nobody: the host stands where it stood for this long, and the objective is
         // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)

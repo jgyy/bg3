@@ -62,6 +62,21 @@ pub(crate) const GOLD: &[Objective] = &[
     },
 ];
 
+/// How far from Withers, who never leaves it, one is no more in camp, in metres.
+pub(crate) const THE_CAMP: f64 = 250.0;
+/// How near a companion left standing on the way home the party keeps, in metres.
+const WALKS_ON: f64 = 8.0;
+/// The errand is made on the way to Voss, who waits in the same sewers for the hammer; or once there is no hammer to bring him.
+const VOSS_NEXT: Done = Done::Either(&Done::Held(super::super::allies::hope::HAMMER), &Done::GivenUp("break into the House of Hope"));
+/// Whoever was sent home and never got there. (Karlach, sent off in the sewers as the party left them for the camp, stood there for hours: the game has nobody walk whom the party is far from, and
+/// the way home ends out of the party's sight, 2026-12-30. Come within 25 m of for a moment and left again, she had not gone a step: the party keeps by her until she is home.)
+pub(crate) const ASTRAY: &[Objective] = &[Objective {
+    optional: true,
+    stays: true,
+    needs: Some(&Done::Both(&Done::Astray(KARLACH), &VOSS_NEXT)),
+    ..plain("see Karlach off, who never got home", "CTY_Main_A", Goal::Reach(KARLACH, WALKS_ON), Done::Either(&Done::Home(KARLACH), &Done::Dead(KARLACH)))
+}];
+
 /// Omeluum, back at the Society of Brilliance's lodge.
 const OMELUUM: &str = "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53";
 /// He is there, set as the Iron Throne is behind him.

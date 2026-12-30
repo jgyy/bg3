@@ -108,6 +108,10 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     if !landed && doing.deed != Deed::Quiet {
         log_warning!(LOG, "{who}'s {:?} was waited for {:.1} s: the game told nothing of its end", doing.deed, doing.since.elapsed().as_secs_f64());
     }
+    // (Nothing of it even began: not a slot is spent on it. The host, set down beside Nine-Fingers by a scene as her fight began, took no order in its first turn, and the spirit guardians it
+    // never cast were held to be about it for the whole fight, 2026-12-30.)
+    let unheard = !landed && doing.deed != Deed::Quiet && player.state.begun.get(guid(who)).is_none_or(|(at, ..)| *at <= doing.seq);
+    let refused = refused || unheard;
     if !refused {
         spend_scroll(player, who, &doing);
         arts::answered(player, who, &doing)?;
@@ -119,7 +123,7 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
         // not to be struck). A member refused over and over cannot act at all (held, asleep): its turn is ended.
         t.refused += 1;
         t.blows = 0;
-        closing::given_back(t, &doing);
+        closing::given_back(player, t, &doing);
         let refused_at = doing.at.clone();
         let blow = doing.deed == Deed::Blow || doing.deed == Deed::Spell(tactics::RECKLESS.to_string());
         if let Some(target) = refused_at.as_ref().filter(|_| blow && t.refused_blows + 1 >= WAYS) {
@@ -147,6 +151,7 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
         match doing.charged {
             Some((spell, cost)) => {
                 log_info!(LOG, "the game refused {who}'s {spell}");
+                arts::unlit(player, &spell);
                 player.combat.ledger.refund(who, &cost, &spell);
                 if cost.concentration {
                     player.combat.concentrating.remove(guid(who));

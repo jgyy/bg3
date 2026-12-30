@@ -633,6 +633,7 @@ impl Player {
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
             larder_short: self.trade.larder_short(),
             sparing: self.story.upkeep.sparing,
+            taken_alive: self.combat.sparing,
             hiring: story::upkeep::hire::hiring(self),
         };
         if menus::game_over(&screen) && !screen.has_widget("LoadGame") {

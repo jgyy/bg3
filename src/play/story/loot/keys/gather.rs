@@ -104,6 +104,8 @@ pub(super) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     let asks: Vec<Value> = places.iter().map(|place| json!({ "query": "GetPosition", "args": [place, null, null, null] })).collect();
     let spots = player.bridge.batch(&asks)?;
     let party = party(player)?;
+    // (What a key in the packs opens needs no second one: three were walked to for the armoury of Wyrm's Rock and two for one cell, on the way out with Florrick, 2026-12-30.)
+    let had: std::collections::BTreeSet<String> = all.iter().zip(&places).filter(|(_, place)| party.contains(place)).flat_map(|((_, locks), _)| locks.iter().cloned()).collect();
     let mut near: Vec<(String, String, Pos)> = Vec::new();
     for (((key, locks), place), at) in all.into_iter().zip(places).zip(&spots) {
         let Some(at) = spot(at).filter(|at| flat_distance(*at, from) <= ABOUT.0 && (at[1] - from[1]).abs() <= ABOUT.1) else { continue };
@@ -111,7 +113,7 @@ pub(super) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
             continue;
         }
         let mut shut = None;
-        for lock in locks {
+        for lock in locks.into_iter().filter(|lock| !had.contains(lock)) {
             if shut.is_none() && player.bridge.is("IsLocked", &lock)? && player.bridge.is("IsOnStage", &lock)? {
                 shut = Some(lock);
             }

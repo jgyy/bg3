@@ -52,6 +52,7 @@ use crate::logging::Logger;
 use crate::{log_info, log_warning};
 use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
+pub(in crate::play) use closing::{fallen_of, spare_scrolls};
 use closing::{first_down, pressed, rescue, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
 use deeds::{settled, Deed, Doing};
 use ending::{confirm, end_turns, had_its_turn, selected, stalled, unstall};
@@ -155,6 +156,10 @@ pub struct Turn {
     out_of_reach: Vec<String>,
     /// whether a way over a gap was looked for this turn and none found
     no_leap: bool,
+    /// since when it waits for what is thrown at enemies out of sight (see [`moves::veiled`])
+    bides: Option<Instant>,
+    /// the jump ordered last this turn: from where, and to where
+    leapt: Option<(crate::bridge::osi::Pos, crate::bridge::osi::Pos)>,
     /// where the member stood when it was last sent back to the party this turn
     sent_from: Option<crate::bridge::osi::Pos>,
     /// how many times the member went over to an enemy by a flight or a step through the mists this turn (see [`arts`])
@@ -276,6 +281,8 @@ pub struct Combat {
     /// who was found around the fight, when, and around where (looked for afresh after a moment: each look costs the game's story
     /// a pass or two, and every member's every decision asks)
     around: Option<(Instant, crate::bridge::osi::Pos, Vec<String>)>,
+    /// who was around the fight last over, and when that was: the dead among those who fought beside the party are raised then
+    pub(in crate::play) mourned: Option<(Instant, Vec<String>)>,
     /// downed party members someone went to help up, and when (by GUID: one helper is enough)
     helped: BTreeMap<String, Instant>,
     /// what was used in this fight that may be used once a fight (who, by GUID, and the spell; for a wizard's sleep,
@@ -284,8 +291,8 @@ pub struct Combat {
     /// whom (or what) the walkthrough wants kept alive in this fight, as the last turn found it: no blast falls on them,
     /// and nobody walks off far from them
     guarded: Vec<&'static str>,
-    /// where those enemies stand who are to be knocked out, not killed: no blast is thrown where it would catch one
-    spared: Vec<crate::bridge::osi::Pos>,
+    /// where those enemies stand who are to be knocked out, not killed, and the life each has left: no blast is thrown where it would catch one it may kill
+    spared: Vec<(crate::bridge::osi::Pos, i64)>,
     /// the round of this fight in which each member (by GUID) last took a ladder, up or down (see `closing`: a member keeps to its floor a few rounds after)
     climbed: BTreeMap<String, i64>,
     /// how this fight went so far (see `odds::tale`)
@@ -340,6 +347,8 @@ pub struct Combat {
     to_draw: Option<(Vec<String>, u32)>,
     /// a weapon the party had an enemy commanded to drop
     dropped: Option<String>,
+    /// where the enemies out of sight were seen last
+    glimpses: moves::veiled::Glimpses,
 }
 
 impl Combat {
@@ -374,7 +383,7 @@ impl Combat {
         self.last_end = None;
         self.ours.clear();
         self.too_far.clear();
-        self.around = None;
+        self.mourned = self.around.take().map(|(_, _, around)| (Instant::now(), around));
         self.raisers.clear();
         self.callers.clear();
         self.sums = odds::sums::Sums::default();
@@ -385,6 +394,7 @@ impl Combat {
         self.gathered = None;
         self.to_draw = None;
         self.dropped = None;
+        self.glimpses.forget();
         self.sparing = false;
         self.helped.clear();
         self.fuses = arts::Fuses::default();
@@ -637,6 +647,15 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         return Ok(Some(Step::Acted("left the helm to the others".into())));
     }
     let free = t.blows == 0 && !posted && !closing::helm::errand(player, who, &foes, objective)?;
+    // (Before a step is taken: what brings those who are out of sight back into it, and the others wait for that.)
+    if free && !mind::inside(&foes) {
+        if let Some(step) = moves::veiled::burst(player, who, t, &foes)? {
+            return Ok(Some(step));
+        }
+        if moves::veiled::bides(player, who, t, &foes)? {
+            return Ok(None);
+        }
+    }
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
     }
@@ -768,6 +787,7 @@ fn party_summons(player: &mut Player) -> Result<Vec<String>, BridgeError> {
 /// Plays the party's running turns; None when no party member's turn runs (the enemies play theirs).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     player.combat.enemies_move = false;
+    moves::veiled::note(player)?;
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     if player.combat.gathered.is_none_or(|t| t.elapsed() >= paced(player, GATHER_EVERY)) {
         player.combat.gathered = Some(Instant::now());

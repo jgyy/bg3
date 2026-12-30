@@ -194,8 +194,8 @@ pub struct Upkeep {
     rests_for: Option<(&'static str, u32)>,
     /// how many nights were slept for the scenes the story owes (see [`nights`]), by name
     nights: std::collections::HashMap<&'static str, u32>,
-    /// when the party last healed itself before a hard fight
-    patched: Option<Instant>,
+    /// who of the party drinks, or is healed, out of a fight now
+    patched: raising::Mending,
     /// since when the first of the party waits for the rest by the drop into the Chamber of Command
     by_the_lip: Option<Instant>,
     /// the objective whose hard fight healing spells were cast before, and how many
@@ -338,7 +338,9 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     let starved = player.story.upkeep.short_of_supplies.is_some_and(|t| t.elapsed() < STARVED) && crate::play::trade::supplies(player)? < crate::play::trade::NIGHT;
     // (As the HUD's rest menu offers it: the events tell of a change only, nothing of how it stands in a game just started or
     // loaded.)
-    let short_left = screen.named("ShortRestItem").and_then(|n| n.enabled).unwrap_or_else(|| player.state.short_rest.contains(crate::bridge::osi::guid(host)));
+    // (None is taken before a night slept anyway: after Viconia the party rested short, left the camp and went back to sleep, 2026-12-30.)
+    let empty = full > 0.0 && left <= SLOTS_LOW * full && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE;
+    let short_left = !empty && screen.named("ShortRestItem").and_then(|n| n.enabled).unwrap_or_else(|| player.state.short_rest.contains(crate::bridge::osi::guid(host)));
     if let Some(why) = if hurt.is_none() && short_left { crate::play::combat::budget::spent_for_short(player)? } else { hurt } {
         let short = short_left;
         if short || !starved {
@@ -416,7 +418,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     // (Only out of a larder with nights to spare: the fights the walkthrough knows to be hard are rested for above, and the others are
     // won with what the party has.)
-    if full > 0.0 && left <= SLOTS_LOW * full && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
+    if empty {
         // (Told once: it was, at every step, while the last bodies of the fight were looted.)
         let said = format!("the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
         if player.story.upkeep.rest_said.as_ref().is_none_or(|(what, at)| *what != said || at.elapsed() > REST_EVERY) {

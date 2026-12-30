@@ -234,6 +234,19 @@ pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
     player.travel.nearing.now.as_ref().is_some_and(|n| n.key == key && n.stalled())
 }
 
+/// How much farther off than it should be a thing may be for one whom no way brings any nearer to it, in metres: the last steps are the engine's own.
+const LAST_STEPS: f64 = 1.5;
+
+/// How many metres more than usual `who` may be from `target` to begin with it, now that its walk there has come to its end. (The map's way ended a hand's breadth out of reach of Ansur's bones, and the
+/// host went to and fro beside them for 35 seconds, 130 m on one spot: "a lot of back and forth walking fix it", the user, 2026-12-30.)
+pub(super) fn last_steps(player: &Player, who: &str, target: &str) -> f64 {
+    if walk_up_stalled(player, who, target) {
+        LAST_STEPS
+    } else {
+        0.0
+    }
+}
+
 /// How far from its landing one steps aside, in metres: at least, to leave it to the next, and at the most; and how much higher or lower than it stands.
 const OFF_IT: (f64, f64, f64) = (1.2, 3.0, 1.0);
 

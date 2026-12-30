@@ -33,6 +33,14 @@ use crate::{log_debug, log_info};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.lock");
 
+/// How soon one who is told to hide is seen hidden.
+const HIDES_WITHIN: Duration = Duration::from_secs(2);
+/// How long after that hiding is not tried again for the same lock.
+const HIDES_AGAIN: Duration = Duration::from_secs(60);
+/// The tag of the animals: they tell nobody.
+const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
+/// How many times a lock is tried before it is left (a roll may fail), and how many by whoever is alone at it, with nobody to call and no way back to it.
+const TRIES: (u32, u32) = (6, 14);
 /// What the party's thieves' tools are made from (the kit the game's own lockpicking asks for).
 pub(crate) const KIT: &str = "OBJ_Kit_ThievesTools_e32a200c-5b63-414d-ae57-00e7b38f125b";
 /// The name the roll's answer comes by (`RollResult`).
@@ -47,16 +55,7 @@ pub(crate) const WITNESS: f64 = 26.0;
 const HEARD: f64 = 6.0;
 /// How many questions are asked about each character who may be a witness.
 const WITNESS_ASKS: usize = 7;
-/// How far to the side of the way they face somebody is taken to see one who hides, as the cosine of the angle: all before them, and a little behind the line of their shoulders (the game's own cone is the narrower).
-const ASIDE: f64 = -0.2;
-/// How soon one who is told to hide is seen hidden.
-const HIDES_WITHIN: Duration = Duration::from_secs(2);
-/// How long after that hiding is not tried again for the same lock.
-const HIDES_AGAIN: Duration = Duration::from_secs(60);
-/// The tag of the animals: they tell nobody.
-const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
-/// How many times a lock is tried before it is left (a roll may fail), and how many by whoever is alone at it, with nobody to call and no way back to it.
-const TRIES: (u32, u32) = (6, 14);
+
 /// How hard a lock is that the party's spells are cast for.
 const HARD: i64 = 20;
 /// How long between two tries, in the game's time (the roll's window is gone by then).
@@ -290,7 +289,7 @@ pub(crate) fn fetch(player: &mut Player, template: &str, to: &str) -> Result<boo
 /// round for hours for the people in the street, 2026-12-15).
 pub(crate) fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
     let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?;
-    Ok(belongs(owner.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str)))
+    Ok(!super::touch::nobody_minds(what) && belongs(owner.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str)))
 }
 
 /// Whether the owner the game names is somebody.
@@ -317,7 +316,7 @@ enum Eyes {
 /// into only once the pact with Gortash is made: with its guards' backs turned its fence was picked on the way to a chest by the
 /// water, and a Steel Watcher fought for it, 2026-12-16. The objective is the first that goes in: held until a later one, its front door was
 /// kept shut to the party sent through it, which stood before it, 2026-12-16.)
-const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "pick the gate in the Foundry's fence")];
+pub(crate) const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "pick the gate in the Foundry's fence")];
 
 /// Why `what` is not to be picked just now, if it is not: it is a chest of somebody's (what is taken from it is stolen),
 /// or somebody who is neither of the party nor its enemy could see `seen` (the picker, or the lock before anybody stands
@@ -427,6 +426,8 @@ const STAYS: Duration = Duration::from_secs(3);
 
 /// How long the party stands before boards for whoever looks that way to pass by, and how near them the others strike along.
 const PASSERS_BY: (Duration, f64) = (Duration::from_secs(10), 15.0);
+/// Guards who go their rounds however long they stand in one spot, by a part of the name, and how long they are waited for.
+const ROUNDS: (&str, Duration) = ("SteelWatcher", Duration::from_secs(60));
 /// The spells that hide a doorstep from a street: a cloud five metres about, that nobody sees into or through
 /// (bg3.wiki/wiki/Fog_Cloud, bg3.wiki/wiki/Darkness).
 const FOGS: [&str; 2] = ["Target_FogCloud", "Target_Darkness"];
@@ -504,7 +505,7 @@ pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
     player.story.loot.locks.fogged = None;
     if onlookers(player, what, host)? != Eyes::None {
         let since = match &player.story.loot.locks.watched {
-            Some((at, since)) if at == what && since.elapsed() < PASSERS_BY.0 * 3 => *since,
+            Some((at, since)) if at == what && since.elapsed() < ROUNDS.1 * 2 => *since,
             _ => Instant::now(),
         };
         player.story.loot.locks.watched = Some((what.to_string(), since));
@@ -512,7 +513,9 @@ pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
         if (stays || since.elapsed() >= FOG_AFTER) && call_up_fog(player, host, what, name)? {
             return Ok(Some(Step::Acted(format!("{name}: calling up a fog"))));
         }
-        if since.elapsed() < PASSERS_BY.0 && !stays {
+        // (One of the Steel Watch stands before a gate, and walks on.)
+        let rounds = player.story.loot.locks.onlooker.as_ref().is_some_and(|o| o.who.contains(ROUNDS.0));
+        if since.elapsed() < if rounds { ROUNDS.1 } else { PASSERS_BY.0 } && (rounds || !stays) {
             travel::look_again(player);
             return Ok(Some(Step::Waited(format!("{name}: somebody looks this way: in a moment"))));
         }
@@ -612,21 +615,12 @@ fn witnessed(answers: &[Value], lock: Option<Pos>) -> Option<(usize, Eyes)> {
             return None;
         }
         let behind = match (said(5, 1), said(5, 3), said(6, 2), lock) {
-            (Some(x), Some(z), Some(turned), Some(lock)) => !faces([x, 0.0, z], turned, lock),
+            (Some(x), Some(z), Some(turned), Some(lock)) => !keys::faces([x, 0.0, z], turned, lock),
             _ => false,
         };
         Some((i, if behind && !heard { Eyes::Behind } else { Eyes::Open }))
     });
     all.max_by_key(|(i, eyes)| (*eyes, std::cmp::Reverse(*i)))
-}
-
-/// Whether somebody at `from`, turned by `turned` degrees (as the game's `GetRotation` gives it: one turned by none looks down the
-/// map), has `to` before it.
-fn faces(from: Pos, turned: f64, to: Pos) -> bool {
-    let (east, north) = (to[0] - from[0], to[2] - from[2]);
-    let far = east.hypot(north);
-    let turned = turned.to_radians();
-    far < 1.0 || -(east * turned.sin() + north * turned.cos()) / far >= ASIDE
 }
 
 /// Has `who` hide for the lock `what`, which some have behind their backs: None once it is hidden, Some(true) while it is on its
@@ -972,14 +966,6 @@ mod tests {
         assert_eq!(witnessed(&[turned.clone(), one(0, 0, 20.0, 1)].concat()), Some((1, true)), "another looks on");
         turned[2] = ok(json!(["c", "w", 5.0]));
         assert_eq!(witnessed(&turned), Some((0, true)), "near enough to hear it");
-    }
-
-    #[test]
-    fn one_faces_what_lies_before_it() {
-        // (The Tabernacle's vicar, as the game had him: the hatch lies behind him; and Gale, who looked at the host.)
-        assert!(!faces([109.2, 45.1, -14.6], -179.1, [102.9, 44.4, -30.3]));
-        assert!(faces([109.2, 45.1, -14.6], -179.1, [109.0, 44.4, -2.0]));
-        assert!(faces([109.2, 45.1, -14.6], -179.1, [125.0, 44.4, -14.0]), "at its side it counts as seen");
     }
 
     #[test]

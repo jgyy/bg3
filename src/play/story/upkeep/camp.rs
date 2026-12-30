@@ -58,6 +58,15 @@ const WITH: f64 = 30.0;
 /// How long those out of camp are given to come together before the host travels out to them by the map all the same, and how often each
 /// is told on meanwhile.
 const OUTSIDE: (Duration, Duration) = (Duration::from_secs(90), Duration::from_millis(900));
+/// How long after the button that leaves the camp the party may still be told to be in it.
+const LEAVING: Duration = Duration::from_secs(2);
+
+impl super::Upkeep {
+    /// Whether the button that leaves the camp was clicked a moment ago: whoever is in camp still is on the way out of it.
+    pub(in crate::play::story) fn on_its_way_out(&self) -> bool {
+        self.left_camp.is_some_and(|at| at.elapsed() < LEAVING)
+    }
+}
 
 /// How many journeys out of camp to whoever was left out of it are asked for within how long, each refused by the map, before a save is loaded instead.
 const JOURNEYS: (usize, Duration) = (2, Duration::from_secs(120));

@@ -6,8 +6,12 @@ use super::super::{plain, Done, Goal, Objective, SHADOWHEART};
 
 /// Nocturne, Shadowheart's friend.
 const NOCTURNE: &str = "S_LOW_ShadowheartFriend_2c10ff0f-d2ff-4dcb-8f8b-c6f870044f5d";
-/// The two have met, whichever way Shadowheart went.
-const MET: Done = Done::Either(&Done::Step("ORI_COM_ShadowHeart", "EnemyOfShar_MetNocturne"), &Done::Step("ORI_COM_ShadowHeart", "SharPath_MetNocturne"));
+/// The two have met, whichever way Shadowheart went, as a companion or as the hero herself, whose journal has a quest of its own for it. (Told by the companion's alone, the hero spoke with her
+/// friend six times over and gave the reunion up, had as it was, 2026-12-30.)
+const MET: Done = Done::Either(
+    &Done::Either(&Done::Step("ORI_COM_ShadowHeart", "EnemyOfShar_MetNocturne"), &Done::Step("ORI_COM_ShadowHeart", "SharPath_MetNocturne")),
+    &Done::Either(&Done::Step("ORI_Avatar_ShadowHeart", "EnemyOfShar_MetNocturne"), &Done::Step("ORI_Avatar_ShadowHeart", "SharPath_MetNocturne")),
+);
 /// Nothing comes of it any more: Nocturne is dead. (She lives through the cloister's fight and is no enemy after it: the fight won was taken for the end of it, and
 /// she was left forty metres off in five campaigns, 2026-12-28.)
 const TOO_LATE: Done = Done::Dead(NOCTURNE);

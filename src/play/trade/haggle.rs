@@ -23,6 +23,10 @@ const BETTER_BY: i64 = 2;
 const BESIDE: f64 = 5.0;
 /// How long they are waited for, the host standing by the trader.
 const COMES_UP: Duration = Duration::from_secs(4);
+/// How near the trader they walk up to on their own, and how near they are left standing where no way leads nearer, in metres.
+const UP_TO: (f64, f64) = (3.0, BESIDE);
+/// How long after an order to walk up to the trader the next is given.
+const SENT_EVERY: Duration = Duration::from_millis(500);
 /// What the name of a heap of gold has in it.
 const GOLD: &str = "LOOT_Gold";
 /// How many trades another asked for may come to nothing before the host does the asking again.
@@ -37,6 +41,8 @@ pub(super) struct Haggle {
     waits: Option<Instant>,
     /// how many trades they asked for whose window never came
     in_vain: u32,
+    /// the trader the party is on its way to, who does the trading there (None: the host), and when they were last sent on
+    sent: Option<(String, Option<String>, Instant)>,
 }
 
 /// Who of `members`, each with their Persuasion and how far they are from the trader, does the trading: the first of them, the host, but where another is the better by [`BETTER_BY`].
@@ -46,8 +52,26 @@ fn best(members: &[(String, i64, f64)]) -> Option<&(String, i64, f64)> {
     Some(other.unwrap_or(host))
 }
 
-/// Asks `trader` for a trade, `host` standing by them: whether it was asked for (not yet, where the one who does the trading is still coming up).
-pub(super) fn ask(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeError> {
+/// Has whoever does the trading walk up to `trader` with the host, who is on the way there. (In the camp nobody follows the host, and nobody was told to come: the host stood by each of the
+/// camp's traders for four seconds, and then asked for the trade itself, at the worse price, 2026-12-30.)
+pub(super) fn set_off(player: &mut Player, host: &str, trader: &str) -> Result<(), BridgeError> {
+    let sent = player.trade.haggle.sent.clone().filter(|(to, ..)| same(to, trader));
+    if sent.as_ref().is_some_and(|(_, who, at)| who.is_none() || at.elapsed() < SENT_EVERY) {
+        return Ok(());
+    }
+    let who = match sent {
+        Some((_, who, _)) => who,
+        None => best(&members(player, host, trader)?).filter(|_| player.trade.haggle.in_vain < IN_VAIN).map(|(who, ..)| who.clone()).filter(|who| !same(who, host)),
+    };
+    if let Some(who) = &who {
+        story::travel::walk_up(player, who, trader, UP_TO.0, UP_TO.1, "the trader")?;
+    }
+    player.trade.haggle.sent = Some((trader.to_string(), who, Instant::now()));
+    Ok(())
+}
+
+/// Those of the party who may do the trading with `trader`, the `host` first: each with their Persuasion and how far they are from the trader.
+fn members(player: &mut Player, host: &str, trader: &str) -> Result<Vec<(String, i64, f64)>, BridgeError> {
     let mut members: Vec<(String, i64, f64)> = Vec::new();
     let at = player.bridge.position(trader)?;
     for member in std::iter::once(host.to_string()).chain(story::party(player)?.into_iter().filter(|m| !same(m, host))) {
@@ -57,6 +81,12 @@ pub(super) fn ask(player: &mut Player, host: &str, trader: &str) -> Result<bool,
             members.push((member, persuasion, off));
         }
     }
+    Ok(members)
+}
+
+/// Asks `trader` for a trade, `host` standing by them: whether it was asked for (not yet, where the one who does the trading is still coming up).
+pub(super) fn ask(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeError> {
+    let members = members(player, host, trader)?;
     let haggler = best(&members).filter(|_| player.trade.haggle.in_vain < IN_VAIN).cloned();
     player.trade.haggle.by = None;
     let mut asker = host.to_string();
@@ -72,10 +102,11 @@ pub(super) fn ask(player: &mut Player, host: &str, trader: &str) -> Result<bool,
             player.trade.haggle.by = Some((who.clone(), carried));
             asker = who;
         } else if player.trade.haggle.waits.get_or_insert_with(Instant::now).elapsed() < COMES_UP {
+            set_off(player, host, trader)?;
             return Ok(false);
         }
     }
-    player.trade.haggle.waits = None;
+    (player.trade.haggle.waits, player.trade.haggle.sent) = (None, None);
     // (As the game's own button for it does: the story fills a merchant's shelves, once between two nights, when a trade is asked for
     // so, and opens the window then. Opened past it, with `ActivateTrade`, every shop the party ever went to stood all but empty:
     // Dammon with five things, the city's dealer in weapons with one, 2026-12-16.)

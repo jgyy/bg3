@@ -52,7 +52,7 @@ const RICH: i64 = 2000;
 /// How near a trader on the host's floor is one about, in metres.
 const ABOUT: f64 = 50.0;
 /// How long the walk to a trader passed by is at the most, in metres.
-const PASSING_WALK: f64 = 22.0;
+pub(super) const PASSING_WALK: f64 = 22.0;
 /// How many things a trader's pack holds at least for it to be a merchant, one to sell to (a guard or a goblin the game lets one
 /// trade with has hardly any, and no gold to pay with).
 const MERCHANT_STOCK: usize = 10;

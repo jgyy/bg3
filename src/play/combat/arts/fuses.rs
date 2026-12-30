@@ -108,12 +108,13 @@ fn best(hands: &[Hand]) -> Option<usize> {
 /// Who takes which switch apart, of the `hands` each has (one entry for each of the party, in the same order; None for one who is down): the one the
 /// fewest get to in time is seen to first, and nobody has two while another is free. (Two dropped in one round and both were Lae'zel's: Astarion and
 /// Wyll fought on, and the second burnt the Gondians, 2026-12-22.) `bound` is who has set out for each already, whose it stays. (Lae'zel had dashed and gone half the way to
-/// one when Astarion found no way to the other: she turned round for that, her metres ran out between the two, and the Gondians burnt, 2026-12-28.)
+/// one when Astarion found no way to the other: she turned round for that, her metres ran out between the two, and the Gondians burnt, 2026-12-28.) But not of one whose last turn before it goes off
+/// is over: Gale's was, two metres from it, and three others fought on beside him, 2026-12-30.
 fn share(hands: &[Vec<Option<Hand>>], bound: &[Option<usize>]) -> Vec<Option<usize>> {
     let timely = |of: &[Option<Hand>]| of.iter().flatten().filter(|h| h.has > 0 && h.takes <= h.has).count();
     let mut order: Vec<usize> = (0..hands.len()).collect();
     order.sort_by_key(|i| timely(&hands[*i]));
-    let mut given: Vec<Option<usize>> = (0..hands.len()).map(|i| bound.get(i).copied().flatten().filter(|who| hands[i].get(*who).is_some_and(Option::is_some))).collect();
+    let mut given: Vec<Option<usize>> = (0..hands.len()).map(|i| bound.get(i).copied().flatten().filter(|who| hands[i].get(*who).is_some_and(|h| h.is_some_and(|h| h.has > 0)))).collect();
     for i in order {
         if given[i].is_some() {
             continue;
@@ -284,6 +285,7 @@ mod tests {
         assert_eq!(turns_for(12.0, 0.0), 2, "a walk alone leaves an action for the switch, and a dash does not");
         assert_eq!(share(&[near.clone(), by_one.clone()], &[]), [Some(1), Some(0)], "the one only the first gets to is theirs");
         assert_eq!(share(&[near.clone(), by_one.clone()], &[Some(0), None]), [Some(0), Some(1)], "whoever has set out for one keeps it, and the other goes for the second");
+        assert_eq!(share(&[vec![hand(2.0, 0), hand(10.0, 1), None]], &[Some(0)]), [Some(1)], "but for one with no turn left");
         assert_eq!(share(std::slice::from_ref(&near), &[]), [Some(0)], "one alone goes to the nearest");
         assert_eq!(share(&[vec![hand(3.0, 1), None], vec![hand(5.0, 1), None]], &[]), [Some(0), Some(0)], "nobody else stands: both are theirs");
     }

@@ -12,6 +12,7 @@ use crate::play::combat::budget::Cost;
 use crate::play::combat::tactics::{self, Foe, MELEE_REACH};
 use crate::play::combat::{can_cast, cast, closing, mind, Turn, LOG};
 use crate::play::{story, Player};
+use serde_json::{json, Value};
 
 /// The tadpole's power of flight.
 pub(super) const FLIGHT: &str = "Projectile_TAD_Levitate";
@@ -111,6 +112,31 @@ const STONES: usize = 6;
 /// How far one has gone from where a flight or a jump began for it to have been made, in metres: it takes the metres it takes, however short it was.
 const SHUFFLED: f64 = 1.2;
 
+/// How far apart the ground under a run is asked about, in metres; how far off its line, above or below, that ground may lie; and how many such spots in a row with none end the run.
+const UNDERFOOT: (f64, f64, usize) = (0.5, 1.5, 2);
+
+/// Whether there is ground under a run of `who` from `from` up to an enemy at `to`, all along the straight line it takes. (Lae'zel ran at an imp on its wings with her Springing Attack, over the
+/// edge of the platform in Hope's prison, and lay dead at the chasm's bottom, 2026-12-30.)
+pub(in crate::play::combat) fn footing(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let long = flat_distance(from, to);
+    let at = |i: usize| {
+        let along = (i as f64 * UNDERFOOT.0 / long.max(0.1)).min(1.0);
+        [from[0] + (to[0] - from[0]) * along, from[1] + (to[1] - from[1]) * along, from[2] + (to[2] - from[2]) * along]
+    };
+    let spots: Vec<Pos> = (1..=(long / UNDERFOOT.0).floor() as usize).map(at).collect();
+    let asks: Vec<Value> = spots.iter().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], UNDERFOOT.0, who, 0, null, null, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let ground: Vec<bool> = answers.iter().zip(&spots).map(|(answer, spot)| found(answer).is_some_and(|at| (at[1] - spot[1]).abs() <= UNDERFOOT.1)).collect();
+    Ok(ground.len() == spots.len() && crate::map::falls::bare_stretch(&ground) < UNDERFOOT.2)
+}
+
+/// The spot the game names in its answer to where one can stand; None where there is none.
+fn found(answer: &Value) -> Option<Pos> {
+    let args = answer.get("args").filter(|_| answer.get("ok").and_then(Value::as_bool) == Some(true))?;
+    let at = |i: usize| args.get(i).and_then(Value::as_f64);
+    Some([at(6)?, at(7)?, at(8)?])
+}
+
 /// What is left to `who` of its turn's metres: what the game says, less what its flights took and the game did not count.
 pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) -> Result<f64, BridgeError> {
     let left = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
@@ -188,6 +214,10 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
             }
         }
         let Some(at) = spot(player, who, foes, way, (from, target), movement, leader.is_some())? else { continue };
+        // (The rush alone keeps to the ground.)
+        if way.spell == TUNNEL && !footing(player, who, from, at)? {
+            continue;
+        }
         log_info!(LOG, "{who} goes over to {} with {} ({d:.0} m away, landing {:.0} m from it)", target.name, way.spell, apart(at, target.at));
         go(player, who, t, way, &cost, (from, at))?;
         return Ok(true);
@@ -340,6 +370,13 @@ fn sides(to: Pos, back: f64) -> Vec<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_s_answer_about_a_spot_is_read() {
+        let answer = json!({ "ok": true, "args": [1.0, 2.0, 3.0, 0.5, "a", 0, 1.5, 2.5, 3.5] });
+        assert_eq!(found(&answer), Some([1.5, 2.5, 3.5]));
+        assert_eq!(found(&json!({ "ok": false, "args": null })), None, "a chasm");
+    }
 
     #[test]
     fn a_landing_short_of_the_enemy_shortens_the_walk() {

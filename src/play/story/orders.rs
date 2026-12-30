@@ -341,7 +341,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = super::strikes::beam::step(player, o, who, npc)? {
                 return Ok(step);
             }
-            if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < TALK_OVER) {
+            if player.state.in_dialog() || player.story.just_talked(o.name) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
             // (A side talk with one who is not on the stage (a kid the hideout keeps out of sight, one the story took away) is not
@@ -600,15 +600,23 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // for it never ends: the level's teleporter, the road to the Mountain Pass, is walked to and used instead.)
                 // (Out of the wilderness there is no such teleporter: from the cursed lands after Ketheric's fall the map lists
                 // no land of the first act, and the journey there is given up at once.)
-                if player.travel.no_way >= NO_WAY_GIVE_UP || o.level != "WLD_Main_A" {
+                // (Nor did the Lower City's map list the waypoint of Wyrm's Rock: the way over the bridge was given up, and the party turned to Helsik, 330 m off, who had nothing to say to
+                // it yet, 2026-12-30. The bridge has its own gate.)
+                let teleporter = match (o.level, place) {
+                    ("WLD_Main_A", _) => Some(ROAD_TELEPORTER),
+                    ("CTY_Main_A", "Wyrm's Rock") => Some(super::walkthrough::TO_WYRMS_ROCK),
+                    ("BGO_Main_A", super::walkthrough::BY_HELSIK) => Some(super::walkthrough::TO_LOWER_CITY),
+                    _ => None,
+                };
+                let Some(teleporter) = teleporter.filter(|_| player.travel.no_way < NO_WAY_GIVE_UP) else {
                     // (A road no walk of the map finds, tried again and again, is given up as a walk that leads nowhere is:
                     // the story goes on by its other objectives instead of standing here.)
                     log_info!(LOG, "{}: no way to {place} or its teleporter in {} tries: given up", o.name, NO_WAY_GIVE_UP);
                     player.travel.no_way = 0;
                     player.story.give_up(o.name);
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
-                }
-                return ordered(player, who, &Objective { goal: Goal::Use(ROAD_TELEPORTER), ..*o });
+                };
+                return ordered(player, who, &Objective { goal: Goal::Use(teleporter), ..*o });
             }
             // (Barred where the party stands, the journey is begun a walk away: the party stood at the towers' gate, barred,
             // until the journey was given up.)
@@ -768,6 +776,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             // (A big thing's middle is never nearer than its sides let: the blow's own order steps in the rest. The rubble before the
             // burning inn's door has its middle five metres in.)
+            if crate::play::combat::things::mends(player, obj)? {
+                return super::strikes::blows::volley(player, o, who, obj);
+            }
             if struck && !reach && !travel::walk_up(player, who, obj, 1.5, 6.0, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
             }

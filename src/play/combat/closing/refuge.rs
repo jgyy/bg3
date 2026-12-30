@@ -10,6 +10,7 @@ use super::{standing, walk_nearer, HEALING_WORD, TRIFLING};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::deeds::Deed;
 use crate::play::combat::tactics::{self, Foe, HEAL_RANGE};
 use crate::play::combat::{arts, can_cast, mind, Doing, Turn, LOG};
 use crate::play::{story, Player};
@@ -94,13 +95,35 @@ pub(in crate::play::combat) fn step_off(player: &mut Player, who: &str, t: &mut 
 /// Gives back what an order the game refused took of the turn's time: its action, and the bonus action of a flight or a step clear of the enemies, which is not
 /// tried again that turn and leaves the bonus action to a quickened spell. (The storm's flight was refused in Moonrise's docks and the bonus action lost with it,
 /// 2026-12-23.)
-pub(in crate::play::combat) fn given_back(t: &mut Turn, doing: &Doing) {
+pub(in crate::play::combat) fn given_back(player: &mut Player, t: &mut Turn, doing: &Doing) {
     if doing.action {
         t.actions += 1;
     }
     let clear = |spell: &str| spell == STORM.1 || MISTS.0.contains(&spell);
     if doing.charged.as_ref().is_some_and(|(spell, cost)| cost.bonus && clear(spell) && t.used.contains(spell)) {
         t.bonus += 1;
+    }
+    // (A jump refused is refused again from there: Lae'zel, flown up to the hag's mushroom, ordered the same one off its ledge in four rounds on end while the rest of the party was cut down
+    // below, 2026-12-30.)
+    if let Some((from, landing)) = t.leapt.take().filter(|_| doing.deed == Deed::Spell(super::JUMP.to_string())) {
+        (t.bonus, t.no_leap) = (t.bonus + 1, false);
+        player.travel.chart.give_up_jump(&[from, landing]);
+    }
+}
+
+/// Flies `who` back to the nearest of the party in the fight, where it stands cut off from them, no walk leading there; whether a flight was ordered.
+pub(super) fn back_on_the_wing(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let mut nearest: Option<(f64, String, Pos)> = None;
+    for ally in story::party(player)?.into_iter().filter(|ally| !same(ally, who)) {
+        let Some(at) = player.bridge.position(&ally)?.filter(|at| nearest.as_ref().is_none_or(|(d, ..)| flat_distance(from, *at) < *d)) else { continue };
+        if player.bridge.is("IsInCombat", &ally)? && story::chart::walk_length(player, who, from, at)?.is_none() {
+            nearest = Some((flat_distance(from, at), ally, at));
+        }
+    }
+    match nearest.filter(|(d, ..)| *d >= super::CUT_OFF) {
+        Some((_, ally, at)) => arts::over_to(player, who, t, &ally, at, movement),
+        None => Ok(false),
     }
 }
 

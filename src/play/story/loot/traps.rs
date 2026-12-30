@@ -187,22 +187,29 @@ impl Traps {
     /// The spots the walks keep off: what sets off each armed trap, spotted or not (not a trapped chest, which is walked up to and
     /// opened once it is safe).
     pub(crate) fn spots(&self) -> impl Iterator<Item = Kept> + '_ {
-        self.armed.iter().chain(&self.hidden).flat_map(|(name, at)| {
-            let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
-            sets_off(name, template, *at, yaw)
-        })
+        self.armed.iter().chain(&self.hidden).flat_map(|trap| self.set_off_by(trap))
+    }
+
+    /// What sets off the trap `name` that stands at `at`.
+    fn set_off_by(&self, (name, at): &(String, Pos)) -> Vec<Kept> {
+        let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
+        sets_off(name, template, *at, yaw)
+    }
+
+    /// The spots of the spotted traps that are gone up to and disarmed where one bars the way (see [`Traps::barring`]).
+    pub(crate) fn to_be_disarmed(&self) -> impl Iterator<Item = Kept> + '_ {
+        self.armed.iter().filter(|(name, _)| self.can_be_undone(name)).flat_map(|trap| self.set_off_by(trap))
+    }
+
+    /// Whether the party goes up to `trap` to disarm it: none it lets be, lost its rolls against, or found no walk to a moment ago.
+    fn can_be_undone(&self, trap: &str) -> bool {
+        !let_be(trap) && !self.left.contains(trap) && !self.waits(trap)
     }
 
     /// The spotted, armed trap that bars a way ending at `end`, by what sets it off lying within `near` metres of there on that floor: one the party can
     /// go up to and disarm (none it let be, or lost its rolls against).
     pub(crate) fn barring(&self, end: Pos, near: f64) -> Option<&str> {
-        let bars = |(name, at): &&(String, Pos)| {
-            let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
-            !let_be(name)
-                && !self.left.contains(name)
-                && !self.waits(name)
-                && sets_off(name, template, *at, yaw).iter().any(|(spot, _)| flat_distance(*spot, end) <= near && (spot[1] - end[1]).abs() <= SAME_FLOOR)
-        };
+        let bars = |trap: &&(String, Pos)| self.can_be_undone(&trap.0) && self.set_off_by(trap).iter().any(|(spot, _)| flat_distance(*spot, end) <= near && (spot[1] - end[1]).abs() <= SAME_FLOOR);
         self.armed.iter().filter(bars).min_by(|a, b| flat_distance(a.1, end).total_cmp(&flat_distance(b.1, end))).map(|(name, _)| name.as_str())
     }
 
@@ -337,18 +344,9 @@ pub(crate) fn look(player: &mut Player) -> Result<(), BridgeError> {
         player.story.loot.traps.all = Some((level, found));
     }
     let Some((_, all)) = player.story.loot.traps.all.clone() else { return Ok(()) };
-    let asks: Vec<Value> = all
-        .iter()
-        .flat_map(|id| {
-            [
-                json!({ "query": "IsTrapArmed", "args": [id, null] }),
-                json!({ "query": "IsTrapDiscovered", "args": [id, null] }),
-                json!({ "query": "IsOnStage", "args": [id, null] }),
-                json!({ "query": "GetPosition", "args": [id, null, null, null] }),
-                json!({ "query": "IsDestroyed", "args": [id, null] }),
-            ]
-        })
-        .collect();
+    let args = |query: &str, id: &str| if query == "GetPosition" { json!([id, null, null, null]) } else { json!([id, null]) };
+    let queries = ["IsTrapArmed", "IsTrapDiscovered", "IsOnStage", "GetPosition", "IsDestroyed"];
+    let asks: Vec<Value> = all.iter().flat_map(|id| queries.map(|query| json!({ "query": query, "args": args(query, id) }))).collect();
     let answers = player.bridge.batch(&asks)?;
     let (armed, hidden) = sorted(&all, &answers);
     let traps = &mut player.story.loot.traps;

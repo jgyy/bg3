@@ -75,8 +75,6 @@ const SHORT_TRIES: u32 = 12;
 
 /// The level the party must be at to go down into the second act.
 pub(super) const ACT_TWO_LEVEL: i64 = 6;
-/// How lately a journey to a waypoint counts as the one made for the side matter now found cut off.
-const JOURNEY_LATELY: Duration = Duration::from_secs(120);
 /// How often, while it is held, the party goes back to the wild country for what it still holds.
 const TRIP_EVERY: Duration = Duration::from_secs(20 * 60);
 /// Given up once the first act's loose ends were taken up again at the road down, the party's level made (it is not done twice).
@@ -285,6 +283,8 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::LeftLevel(l) => level != l,
         Done::InParty(c) => player.bridge.in_party(c)?,
         Done::Apart(c) => !player.bridge.in_party(c)?,
+        Done::Home(c) => !holds(player, host, level, &Done::Astray(c))?,
+        Done::Astray(c) => !player.bridge.in_party(c)? && player.bridge.distance(c, super::WITHERS)?.is_some_and(|d| d > super::undone::city::THE_CAMP),
         Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
         Done::AllNear(obj, r) => {
             let mut all = true;
@@ -521,17 +521,6 @@ impl crate::play::story::Story {
         self.fruitless.entry(name).or_insert(at);
     }
 
-    /// Gives up a side matter that no way leads to, looked at afresh: one the party journeyed to a moment ago is given up for nothing (the
-    /// journey was made to the waypoint nearest it, and no walk leads on from there: it was journeyed to three times in one sweep and
-    /// left each time, Sovereign Spaw's refuge, 2026-12-19), any other as it was.
-    pub(crate) fn give_up_cut_off(&mut self, name: &'static str) {
-        if self.waypoints.journeyed_within(JOURNEY_LATELY) {
-            self.give_up_for_nothing(name);
-        } else {
-            self.give_up(name);
-        }
-    }
-
     /// The objectives nothing came of, each with when that was first found (seconds of the calendar), to be kept across runs.
     pub fn fruitless_kept(&self) -> BTreeMap<String, u64> {
         self.fruitless.iter().map(|(name, at)| (name.to_string(), *at)).collect()
@@ -652,7 +641,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             }
         }
     }
-    if let Some(step) = super::urge::pressing(player, &host, &level)? {
+    if let Some(step) = super::gone::pressing(player, &host, &level)? {
         return Ok(Some((step, host)));
     }
     super::questing::hunts_again(player, &host, &level)?;

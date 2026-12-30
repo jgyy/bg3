@@ -25,6 +25,7 @@ use crate::play::story::upkeep::{RAISES_DEAD, REVIVIFY_SCROLL};
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
+pub(in crate::play) use beside::fallen_of;
 pub(super) use channel::{hide, keep, unseen};
 pub(super) use goal::{casts_there, go_through, goes_on, make_for, stays_out, story_cast};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE, SLIPS_OFF};
@@ -84,7 +85,8 @@ pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe],
         }
     }
     let went = match to {
-        Some((towards, to)) => leap_nearer(player, who, t, &towards, to, movement)?,
+        // (And one set down where neither a walk nor a jump leads back flies back as it came.)
+        Some((towards, to)) => leap_nearer(player, who, t, &towards, to, movement)? || refuge::back_on_the_wing(player, who, t, movement)?,
         None => false,
     };
     t.no_leap = !went;
@@ -180,13 +182,14 @@ fn leap_over(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Po
     }
     let Some(landing) = story::chart::leap_to(player, who, at)? else { return Ok(false) };
     log_info!(LOG, "{who} jumps the gap towards {towards} ({:.0} m across, {:.0} m down)", flat_distance(from, landing), from[1] - landing[1]);
-    leapt(player, who, t, from)?;
+    leapt(player, who, t, (from, landing))?;
     Ok(true)
 }
 
-/// Notes that `who` was ordered to jump from `from`: the bonus action and the metres it takes, and what is waited for.
-fn leapt(player: &Player, who: &str, t: &mut Turn, from: Pos) -> Result<(), BridgeError> {
-    t.bonus -= 1;
+/// Notes that `who` was ordered to jump from the first of `stretch` to the second: the bonus action and the metres it takes, and what is waited for.
+fn leapt(player: &Player, who: &str, t: &mut Turn, stretch: (Pos, Pos)) -> Result<(), BridgeError> {
+    let from = stretch.0;
+    (t.bonus, t.leapt) = (t.bonus - 1, Some(stretch));
     // (The game takes neither for a jump the story orders: the metres are counted like a flight's.)
     t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), LEAP_TAKES));
     t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
@@ -553,7 +556,7 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
     let mut spots: Vec<(f64, f64, Pos)> =
         out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way + A_BLOW_COSTS * free_blows(&foes, from, *p) as f64 + if caster { 0.0 } else { nearest(*p) }, way, *p))).collect();
     spots.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, way, spot) in spots.iter().filter(|(_, way, _)| *way <= walk).take(WAYS_OUT) {
+    for (_, way, spot) in spots.iter().filter(|(_, way, _)| *way >= LEAST_WALK && *way <= walk).take(WAYS_OUT) {
         let Some(at) = story::chart::approach(player, who, *spot, walk)?.filter(|at| heard(&spheres, *at)) else { continue };
         if steps_out(player, who, t, from, at)? {
             log_info!(LOG, "{who} is silenced: it walks out of the silence ({way:.0} m) before it casts");
@@ -569,7 +572,7 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
             if let Some(landing) = story::chart::leap_to(player, who, *landing)?.filter(|at| heard(&spheres, *at)) {
                 log_info!(LOG, "{who} is silenced: it jumps out of the silence ({:.0} m) before it casts", flat_distance(from, landing));
                 t.mute = true;
-                leapt(player, who, t, from)?;
+                leapt(player, who, t, (from, landing))?;
                 return Ok(true);
             }
         }
@@ -701,8 +704,8 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
     let own = allies.len();
     // (Those beside it are raised while the party holds a scroll more than the one kept for its own, and each is read over once: a
     // scroll raises none of the soldiers the last battle's allies call in, and two were read over one of them in vain, 2026-12-17.)
-    if carries && scrolls_held(player)? > KEPT_SCROLLS {
-        allies.extend(beside::fallen_beside(player, who)?.into_iter().filter(|dead| !player.combat.helped.contains_key(guid(dead))));
+    if carries && spare_scrolls(player)? {
+        allies.extend(beside::raised_now(player, who)?);
     }
     let beside = own..allies.len();
     allies.extend(story::party(player)?);
@@ -765,6 +768,11 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
 
 /// How many scrolls of revivify the party keeps for its own, not read over the allies beside it.
 const KEPT_SCROLLS: i64 = 1;
+
+/// Whether the party has a scroll of revivify more than it keeps for its own.
+pub(in crate::play) fn spare_scrolls(player: &mut Player) -> Result<bool, BridgeError> {
+    Ok(scrolls_held(player)? > KEPT_SCROLLS)
+}
 
 /// How many scrolls of revivify the party's living carry in all.
 fn scrolls_held(player: &mut Player) -> Result<i64, BridgeError> {

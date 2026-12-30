@@ -81,6 +81,12 @@ impl Zone {
         let fold = |k: usize, least: bool| self.ground.iter().map(|p| p[k]).fold(if least { f64::MAX } else { f64::MIN }, |a, b| if least { a.min(b) } else { a.max(b) });
         [fold(0, true), fold(0, false), fold(1, true), fold(1, false)]
     }
+
+    /// The box about it: its bounds east, north and in height, the least and the greatest of each.
+    pub fn boxed(&self) -> [f64; 6] {
+        let [west, east, south, north] = self.bounds();
+        [west, east, south, north, self.low, self.high]
+    }
 }
 
 /// A vector turned by a quaternion (x, y, z, w).
@@ -180,9 +186,8 @@ pub fn lurking(bytes: &[u8]) -> Result<Vec<([f64; 3], f64)>, String> {
         .collect())
 }
 
-/// The guarded ground of a level's `Triggers/_merged.lsf` file, where the story watches for trespassers: each box's name, and
-/// its bounds (east, north and height, the least and the greatest of each).
-pub fn guarded(bytes: &[u8]) -> Result<Vec<(String, [f64; 6])>, String> {
+/// The guarded ground of a level's `Triggers/_merged.lsf` file, where the story watches for trespassers: each trigger's name, and the space it bounds.
+pub fn guarded(bytes: &[u8]) -> Result<Vec<(String, Zone)>, String> {
     let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents"])?;
     Ok(all
         .iter()
@@ -191,8 +196,8 @@ pub fn guarded(bytes: &[u8]) -> Result<Vec<(String, [f64; 6])>, String> {
         .filter_map(|(i, trigger)| {
             let name = trigger.text("Name").filter(|n| n.contains(GUARDED))?;
             let zone = shape(&all, i)?;
-            let [west, east, south, north] = zone.bounds();
-            (west.is_finite() && east.is_finite() && west < east).then(|| (name.to_string(), [west, east, south, north, zone.low, zone.high]))
+            let [west, east, ..] = zone.bounds();
+            (west.is_finite() && east.is_finite() && west < east).then(|| (name.to_string(), zone))
         })
         .collect())
 }

@@ -225,10 +225,15 @@ impl Bridge {
     /// could not carry out stays at the head of the character's queue, and nothing after it is heard: Karlach, walked off as she was
     /// about to jump, was told to jump sixty times over in five minutes and never did, 2026-12-22.)
     pub fn jump_to(&self, who: &str, to: Pos, afresh: bool) -> Result<bool, BridgeError> {
+        self.over_with(who, "Projectile_Jump", to, afresh)
+    }
+
+    /// Has `who` go over to `to` through the air with `spell`, a jump or a flight (see [`Self::jump_to`]).
+    pub fn over_with(&self, who: &str, spell: &str, to: Pos, afresh: bool) -> Result<bool, BridgeError> {
         if afresh {
             self.call_unchanging("PurgeOsirisQueue", &[json!(who), json!(1)])?;
         }
-        self.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(to[0]), json!(to[1]), json!(to[2]), json!(0)])
+        self.call("UseSpellAtPosition", &[json!(who), json!(spell), json!(to[0]), json!(to[1]), json!(to[2]), json!(0)])
     }
 
     /// Whether a story flag is set (`obj` is the flag's owner; NULL GUID for global flags).

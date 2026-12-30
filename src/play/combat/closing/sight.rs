@@ -31,6 +31,9 @@ const BADLY: f64 = 0.35;
 /// How many enemies in sight send it there at the least, and what share of them may see it still.
 const SEEN_BY: (usize, f64) = (2, 0.5);
 
+/// For how many rounds after its own a shot that got nowhere holds against another between the same two places, where the map knows of nothing between them.
+const DOUBTED: i64 = 1;
+
 /// How near an enemy is struck at past whatever stands about, in metres: a wall between two so near is a doorpost.
 const AT_HAND: f64 = 2.5;
 /// How near the places a shot went wrong between another is taken to go wrong the same way, in metres.
@@ -43,8 +46,8 @@ const HUGE: [&str; 4] = ["HitProxy", "HitboxProxy", "Dragon", "Netherbrain"];
 pub(in crate::play::combat) struct Walls {
     /// where enemies stood behind a wall the map does not know
     behind: Vec<Pos>,
-    /// the shots that came to nothing: from where, and at where
-    lost: Vec<(Pos, Pos)>,
+    /// the shots that came to nothing: from where, at where, and the last round that holds against another
+    lost: Vec<(Pos, Pos, i64)>,
     /// the round each member last looked in for a spot with a clear shot: in that round it shoots past what the map alone says is in the way
     sought: std::collections::BTreeMap<String, i64>,
     /// the round the party last cast daylight in (see `arts::light`)
@@ -52,9 +55,9 @@ pub(in crate::play::combat) struct Walls {
 }
 
 impl Walls {
-    /// Whether a shot between about these two places came to nothing in this fight.
-    fn lost_between(&self, from: Pos, at: Pos) -> bool {
-        self.lost.iter().any(|(a, b)| flat_distance(*a, from) <= SAME_LINE && flat_distance(*b, at) <= SAME_LINE)
+    /// Whether a shot between about these two places came to nothing in this fight, and none is loosed there in this `round` for it.
+    fn lost_between(&self, from: Pos, at: Pos, round: i64) -> bool {
+        self.lost.iter().any(|(a, b, until)| round <= *until && flat_distance(*a, from) <= SAME_LINE && flat_distance(*b, at) <= SAME_LINE)
     }
 }
 
@@ -64,7 +67,7 @@ pub(in crate::play::combat) fn shut_off(player: &Player, who: &str, from: Pos, f
     if flat_distance(from, at) <= AT_HAND || HUGE.iter().any(|huge| foe.contains(huge)) {
         return false;
     }
-    if player.combat.walls.lost_between(from, at) {
+    if player.combat.walls.lost_between(from, at, player.state.round) {
         return true;
     }
     let looked = player.combat.walls.sought.get(guid(who)).is_some_and(|round| *round == player.state.round);
@@ -96,8 +99,11 @@ pub(in crate::play::combat) fn landed(player: &mut Player, who: &str, doing: &Do
         return Ok(());
     }
     let what = if shut { "a wall of the map" } else { "nothing the map knows" };
-    log_info!(LOG, "{who}'s shot at {target}, {far:.0} m off, got nowhere near: something stands between ({what}): none is loosed from there at it again");
-    player.combat.walls.lost.push((from, at));
+    // (Where the map has the line open it may have been the throw alone that went wrong: two flasks thrown at the last imp of Hope's prison struck nobody, the line was shut for the whole fight,
+    // and the party of four stood through nine rounds eight metres from it, "nothing to do", 2026-12-30.)
+    let until = if shut { i64::MAX } else { player.state.round + DOUBTED };
+    log_info!(LOG, "{who}'s shot at {target}, {far:.0} m off, got nowhere near: something stands between ({what}): none is loosed from there at it again{}", if shut { "" } else { " for a round" });
+    player.combat.walls.lost.push((from, at, until));
     Ok(())
 }
 

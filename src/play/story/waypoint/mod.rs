@@ -59,12 +59,12 @@ pub(crate) const AFTER_SAVE: Duration = Duration::from_millis(2500);
 /// How long the map is given, once asked for, before its list is clicked (a click while it opens goes unheard), in the
 /// game's time: the map opens by the game's clock, and is open the sooner the faster that runs. (Two seconds of the bot's
 /// own time whatever the speed stood the party before every journey, a hundred and fifty times in a day's play, with the
-/// map up within a quarter of a second nearly every time.) A map that lists no waypoint yet is given the whole of it.
+/// map up within a quarter of a second nearly every time.) A map that lists no waypoint yet is given the whole of it, one that does half (2026-12-30: 38 journeys a day stood 3 s each).
 const SETTLE: Duration = Duration::from_secs(2);
 /// The least of that in the bot's own time.
 const LEAST_SETTLE: Duration = Duration::from_millis(600);
 /// How long after a click on a waypoint the map may stay open before the click is given again.
-const RECLICK: Duration = Duration::from_secs(3);
+const RECLICK: Duration = Duration::from_secs(2);
 /// How near its target a waypoint known to be there is taken before one not known yet is tried.
 const CLOSE: f64 = 150.0;
 /// How long the map is given to open before its key is pressed again.
@@ -223,6 +223,7 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
     // them leads to is not asked about again for a while.)
     let mut places: Vec<(String, Pos)> = player.story.waypoints.shown().filter(|(name, _)| !tried.contains(name) && !kept_from(player, name)).collect();
     places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
+    walks::shortest_first(player, host, to, &mut places)?;
     for (name, at) in places.into_iter().take(ASKED) {
         // (A waypoint the party stands by is no way on: the next one is asked, not the same again and again.)
         if already_there(player, &name) {
@@ -768,9 +769,9 @@ fn shown(screen: &Screen) -> bool {
 }
 
 /// Whether the map, asked for `since` ago with the game running at `speed` times its pace, is open to be read and clicked
-/// ([`SETTLE`] of the game's time, where it lists its waypoints already: `listed`).
+/// ([`SETTLE`]; half of it, of the game's time, where it lists its waypoints already: `listed`).
 fn settled(since: Duration, speed: f64, listed: bool) -> bool {
-    since >= if listed { SETTLE.div_f64(speed.max(1.0)).max(LEAST_SETTLE) } else { SETTLE }
+    since >= if listed { (SETTLE / 2).div_f64(speed.max(1.0)).max(LEAST_SETTLE) } else { SETTLE }
 }
 
 /// Goes on with a fast travel under way; the step, or None when none is.
@@ -980,8 +981,8 @@ mod tests {
     #[test]
     fn the_map_is_open_the_sooner_the_faster_the_game_runs() {
         let ms = Duration::from_millis;
-        assert!(!settled(ms(1900), 1.0, true) && settled(SETTLE, 1.0, true), "the whole of it at the game's own pace");
-        assert!(!settled(ms(600), 2.0, true) && settled(ms(1000), 2.0, true), "half of it at twice the pace");
+        assert!(!settled(ms(900), 1.0, true) && settled(SETTLE / 2, 1.0, true), "half of it at the game's own pace");
+        assert!(!settled(ms(590), 2.0, true) && settled(ms(600), 2.0, true), "less at twice the pace");
         assert!(!settled(ms(550), 4.0, true) && settled(LEAST_SETTLE, 4.0, true), "never less than the least");
         assert!(!settled(ms(1900), 4.0, false) && settled(SETTLE, 4.0, false), "a map that lists nothing yet is not read early");
         assert!(LEAST_SETTLE < Duration::from_secs(1));

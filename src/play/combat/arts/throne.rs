@@ -360,6 +360,18 @@ pub(super) fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: P
             return Ok(Some(Step::Acted("surged".into())));
         }
     }
+    // (Flown along the tunnels and the halls, home as far as the ladder; not through the dock's floor, and not again this turn where
+    // the game refused it. Nor where the turn's walk gets there: two in the Foundry's laboratory were refused flights to a switch within their walk, and the game ran
+    // one of them out of metres looking for a spot to fly from, 2026-12-28.)
+    // (And before the dash, which takes the action what is run for asks of whoever gets there: Gale dashed and then stepped through the mists to a motivator at his feet, had nothing left to
+    // take it apart with, and it burnt the Gondians, 2026-12-30.)
+    let over = if to[1] > DOCK { player.bridge.position(LADDER)? } else { Some(to) };
+    let here = player.bridge.position(who)?.filter(|at| at[1] < DOCK);
+    if let (Some(over), Some(here), 0) = (over, here, t.refused) {
+        if flat_distance(over, here) > WORTH_A_FLIGHT && far + 1.0 > movement && reach::over_to(player, who, t, what, over, movement)? {
+            return Ok(Some(Step::Acted(format!("went over, for {what}"))));
+        }
+    }
     if hurry && !t.dashed && far > movement {
         for dash in DASHES {
             let Some(cost) = can_cast(player, who, t, dash, 0.0)? else { continue };
@@ -367,16 +379,6 @@ pub(super) fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: P
             log_info!(LOG, "{who} dashes, for {what}");
             cast(player, who, t, dash, &cost, who)?;
             return Ok(Some(Step::Acted("dashed".into())));
-        }
-    }
-    // (Flown along the tunnels and the halls, home as far as the ladder; not through the dock's floor, and not again this turn where
-    // the game refused it. Nor where the turn's walk gets there: two in the Foundry's laboratory were refused flights to a switch within their walk, and the game ran
-    // one of them out of metres looking for a spot to fly from, 2026-12-28.)
-    let over = if to[1] > DOCK { player.bridge.position(LADDER)? } else { Some(to) };
-    let here = player.bridge.position(who)?.filter(|at| at[1] < DOCK);
-    if let (Some(over), Some(here), 0) = (over, here, t.refused) {
-        if flat_distance(over, here) > WORTH_A_FLIGHT && far + 1.0 > movement && reach::over_to(player, who, t, what, over, movement)? {
-            return Ok(Some(Step::Acted(format!("went over, for {what}"))));
         }
     }
     let walk = movement - 0.2;
