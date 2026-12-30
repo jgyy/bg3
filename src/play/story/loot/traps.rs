@@ -214,6 +214,13 @@ impl Traps {
         self.bars.as_ref().is_some_and(|(bars, _)| bars == trap)
     }
 
+    /// Whether the host, at `here`, is all but at the trap it walks up to: that is made safe before anything else is turned to. (Four metres from a mine of the Zhentarim's the party went for a
+    /// chest 36 m off, came back for the mine with the chest's door just opened, and went to the chest again, 2026-12-30.)
+    pub(super) fn nearly_at(&self, here: Pos) -> bool {
+        let near = |going: &str| self.armed.iter().any(|(name, at)| name == going && flat_distance(*at, here) <= REACHES.0 && (at[1] - here[1]).abs() <= SAME_FLOOR);
+        self.going.as_ref().is_some_and(|(going, since)| since.elapsed() < WALK_TIME && !self.left.contains(going) && near(going))
+    }
+
     /// Whether `trap` is let be for now: no walk got to it a moment ago.
     fn waits(&self, trap: &str) -> bool {
         self.unreached.get(trap).is_some_and(|(_, since)| since.elapsed() < LATER.0)
@@ -734,8 +741,9 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         let near = flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING);
         !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && near
     };
-    // (The one walked to stays the one: the nearest changes as the walk goes.)
-    let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
+    // (The one walked to stays the one: the nearest changes as the walk goes. But not from beside a container the party has gone to meanwhile, see [`Traps::nearly_at`].)
+    let elsewhere = |at: Pos| player.story.loot.foraging.is_some() && flat_distance(at, here) > reach;
+    let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going) && !elsewhere(t.1)));
     let barring = traps.armed.iter().find(|(name, _)| traps.in_the_way(name) && !traps.left.contains(name) && !traps.waits(name));
     let nearest = kept.or(barring).or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
     let Some((trap, at)) = nearest.cloned() else { return Ok(None) };
@@ -913,6 +921,14 @@ mod tests {
         assert_eq!(traps.barring([-57.0, 31.0, 787.5], 6.0), None, "a floor above");
         traps.left.insert(wire);
         assert_eq!(traps.barring([-57.0, 22.1, 787.5], 6.0), None, "its rolls are lost");
+    }
+
+    #[test]
+    fn a_trap_all_but_reached_is_done_before_another_errand() {
+        let mut traps = Traps { armed: vec![("S_Mine".into(), [0.0; 3])], going: Some(("S_Mine".into(), Instant::now())), ..Traps::default() };
+        assert!(traps.nearly_at([4.0, 0.0, 0.0]) && !traps.nearly_at([9.0, 0.0, 0.0]) && !traps.nearly_at([4.0, 9.0, 0.0]));
+        traps.left.insert("S_Mine".into());
+        assert!(!traps.nearly_at([4.0, 0.0, 0.0]), "its rolls are lost");
     }
 
     #[test]

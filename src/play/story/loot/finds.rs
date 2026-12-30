@@ -36,8 +36,12 @@ use crate::play::{Player, Step};
 const REACH: (f64, f64) = (60.0, 12.0);
 /// How long a way leads through a passage noticed at the most, in metres, to where it sets the party down.
 const THROUGH: f64 = 90.0;
-/// The longest way still walked to something noticed, once it is turned to, in metres: at most, and for one of the best pieces of the land.
+/// The longest way still walked to something noticed, once it is turned to, in metres: at most, and for one of the best pieces of the land (or, where that was farther off as it was chosen, how
+/// many times that).
 const ROUND_BY: (f64, f64) = (70.0, 120.0);
+/// See [`ROUND_BY`]. (The step that fetches a land's best goes as far as seven hundred metres for one: every one farther off than 120 was let be as "a long way round" the moment it was turned to, and
+/// the four vaults of the monastery's treasury, 258 m off, stayed shut, 2026-12-30.)
+const AS_CHOSEN: f64 = 1.25;
 /// How near where a passage sets one down the party has been to have been behind it.
 const BEEN: f64 = 9.0;
 /// How near a piece of equipment the map's way to it must end for the party to be led there, in metres.
@@ -122,8 +126,8 @@ struct Find {
     since: Option<Instant>,
     /// until when it is left, and how many times it was
     left: Option<(Instant, u32)>,
-    /// whether it is one of the best pieces of equipment, gone for from far off (see `gear::prizes`)
-    prize: bool,
+    /// for one of the best pieces of equipment, gone for from far off (see `gear::prizes`): the longest way walked to it, in metres
+    prize: Option<f64>,
 }
 
 /// What is remembered of the finds.
@@ -175,7 +179,7 @@ impl Finds {
         if !self.known.insert(guid(what).to_string()) || self.seen_to.contains_key(guid(what)) {
             return false;
         }
-        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: false });
+        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: None });
         let over = self.open.len().saturating_sub(KEPT);
         self.open.drain(..over);
         true
@@ -191,10 +195,10 @@ impl Finds {
     }
 
     /// Has the party go for `what`, one of the best pieces of equipment (or what holds it), however far off it stands.
-    pub(crate) fn go_for(&mut self, what: &str) {
+    pub(crate) fn go_for(&mut self, what: &str, way: f64) {
         self.known.insert(guid(what).to_string());
         self.open.retain(|f| f.what != what);
-        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: true });
+        self.open.push(Find { what: what.to_string(), since: None, left: None, prize: Some((way * AS_CHOSEN).max(ROUND_BY.1)) });
     }
 
     /// The party is in `level`: what it was on its way to in another is let go of. (A skeleton's ring left behind in the well held up the search of the monastery for
@@ -202,19 +206,24 @@ impl Finds {
     pub(crate) fn arrived(&mut self, level: &str) {
         if self.level != level {
             self.level = level.to_string();
-            self.open.retain(|f| !f.prize);
+            self.open.retain(|f| f.prize.is_none());
             self.open.iter_mut().for_each(|f| f.since = None);
         }
     }
 
     /// Whether one of the best pieces of equipment is gone for now.
     pub(crate) fn going_for(&self) -> bool {
-        self.open.iter().any(|f| f.prize)
+        self.open.iter().any(|f| f.prize.is_some())
     }
 
     /// Whether `what` is gone for as one of the best pieces of equipment.
     fn is_prize(&self, what: &str) -> bool {
-        self.open.iter().any(|f| f.prize && f.what == what)
+        self.round_by(what).is_some()
+    }
+
+    /// The longest way walked to `what`, gone for as one of the best pieces of equipment, in metres.
+    fn round_by(&self, what: &str) -> Option<f64> {
+        self.open.iter().find(|f| f.what == what).and_then(|f| f.prize)
     }
 
     /// Whether `what`, a thing lying about, was seen to.
@@ -256,7 +265,7 @@ impl Finds {
     fn put_off(&mut self, what: &str, now: Instant) -> bool {
         let Some(find) = self.open.iter_mut().find(|f| f.what == what) else { return false };
         // (One of the best pieces is let go of at once, and gone for again from nearer by, or once whoever stands by it is gone.)
-        if find.prize {
+        if find.prize.is_some() {
             self.open.retain(|f| f.what != what);
             return false;
         }
@@ -375,6 +384,9 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
     }
     let can_wait = !(o.held || o.stays || o.sleepless || o.alone);
     if !can_wait || player.travel.solo || player.story.loot.foraging() || player.story.loot.opening() {
+        return Ok(None);
+    }
+    if player.bridge.position(host)?.is_some_and(|here| player.story.loot.traps.nearly_at(here)) {
         return Ok(None);
     }
     // (The best of the equipment that stands about here, noticed or not, as one who has read of it goes for it.)
@@ -555,7 +567,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
     if !travel::walk_up(player, host, what, BY_IT.0, BY_IT.1.max(super::about::opened_from(what)), NAME)? {
         // (Not by a long way round, which the way becomes where the short one turns out shut: a wardrobe noticed 16 m off was gone to by 305 m, out of the cellar it stood in, 2026-12-29.)
         let left = player.bridge.position(host)?.and_then(|here| player.travel.chart.left(what, here));
-        if left.is_some_and(|left| left > if prize { ROUND_BY.1 } else { ROUND_BY.0 }) {
+        if left.is_some_and(|left| left > player.story.loot.finds.round_by(what).unwrap_or(ROUND_BY.0)) {
             log_info!(LOG, "{what}: only a long way round leads to it now ({:.0} m): left for now", left.unwrap_or_default());
             player.story.loot.finds.put_off(what, Instant::now());
             player.travel.walk = None;

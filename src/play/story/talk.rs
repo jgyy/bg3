@@ -187,9 +187,12 @@ impl Story {
     }
 
     /// The answers the walkthrough wants picked (texts to prefer) and avoided, for the dialog running now.
-    pub fn dialog_wishes(&self, _state: &GameState) -> (Vec<&'static str>, Vec<&'static str>) {
+    pub fn dialog_wishes(&self, state: &GameState) -> (Vec<&'static str>, Vec<&'static str>) {
         let mut avoid = ALWAYS_AVOID.to_vec();
-        if let Some(wished) = self.errand {
+        // (Somebody of the party had spoken up on the way, and the objective's own talk began before that was over and done with: the drider was answered as Shadowheart had been, "Thank you - let's
+        // go.", the convoy joined and the save loaded, 2026-12-30. What is said to them is said in their own talk.)
+        let spoken_up = self.errand == Some(crate::play::talkers::WISHES) && !state.dialogs.values().any(|d| crate::play::dialog::idle_chat(d));
+        if let Some(wished) = self.errand.filter(|_| !spoken_up) {
             // An errand (a companion to raise) has its own answers to look for.
             return (wished.to_vec(), avoid);
         }
@@ -200,6 +203,9 @@ impl Story {
             }
             None => Vec::new(),
         };
+        if spoken_up {
+            prefer.extend_from_slice(crate::play::talkers::WISHES);
+        }
         prefer.extend_from_slice(ALWAYS_PREFER);
         (prefer, avoid)
     }
@@ -276,6 +282,7 @@ const WORD_AFTER: Duration = Duration::from_millis(300);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::story::walkthrough::MAIN_LINE;
 
     #[test]
     fn a_talk_holds_up_its_own_objective_only() {
@@ -287,6 +294,18 @@ mod tests {
         assert!(!story.just_talked("talk with Scratch"), "the talk before was another's");
         story.dialog_seen = Some(now);
         assert!(story.just_talked("talk with Scratch"), "a talk begun of itself since");
+    }
+
+    #[test]
+    fn who_spoke_up_on_the_way_is_answered_in_their_own_talk_only() {
+        let drider = MAIN_LINE.iter().find(|o| o.name == "talk the drider out of his lantern").expect("in the line");
+        let story = Story { errand: Some(crate::play::talkers::WISHES), current: Some((drider.name, Instant::now())), ..Story::default() };
+        let mut state = GameState::default();
+        state.dialogs.insert(1, "ShadowHeart_InParty_95ca3833-09d0-5772-b16a-c7a5e9208fe5".into());
+        assert_eq!(story.dialog_wishes(&state).0, crate::play::talkers::WISHES.to_vec());
+        state.dialogs.insert(1, "SCL_Drider_PlayersAmbush_95ca3833-09d0-5772-b16a-c7a5e9208fe5".into());
+        let (prefer, avoid) = story.dialog_wishes(&state);
+        assert!(prefer.starts_with(drider.prefer) && avoid.contains(&"let's go"), "the drider's own talk");
     }
 
     #[test]

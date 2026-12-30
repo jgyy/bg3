@@ -271,7 +271,7 @@ fn asks(host: &str, body: &Body) -> Vec<Value> {
         json!({ "query": "IsTagged", "args": [who, SPOKEN, null] }),
         json!({ "query": "GetPosition", "args": [who, null, null, null] }),
     ];
-    asks.extend(body.told.iter().chain(body.needs).map(|flag| json!({ "query": "GetFlag", "args": [flag, NULL, null] })));
+    asks.extend(body.told.iter().chain(body.needs).chain(body.moot).map(|flag| json!({ "query": "GetFlag", "args": [flag, NULL, null] })));
     asks
 }
 
@@ -285,10 +285,11 @@ fn worth(bodies: &[&'static Body], answers: &[Value]) -> Vec<(f64, Pos, &'static
     let mut k = 0;
     for body in bodies {
         let flags = k + BODY_ASKS;
-        let next = flags + body.told.len() + body.needs.len();
+        let next = flags + body.told.len() + body.needs.len() + body.moot.len();
         let at = place(k + 4);
         let untold = (0..body.told.len()).any(|j| !yes(flags + j, 2));
-        let ready = (0..body.needs.len()).all(|j| yes(flags + body.told.len() + j, 2));
+        let moot = (0..body.moot.len()).any(|j| yes(flags + body.told.len() + body.needs.len() + j, 2));
+        let ready = !moot && (0..body.needs.len()).all(|j| yes(flags + body.told.len() + j, 2));
         if let (Some(d), Some(at)) = (arg(k, 2).and_then(Value::as_f64), at) {
             if yes(k + 1, 1) && yes(k + 2, 2) && !yes(k + 3, 2) && untold && ready {
                 out.push((d, at, *body));

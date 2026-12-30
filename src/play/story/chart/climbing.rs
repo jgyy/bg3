@@ -604,6 +604,15 @@ impl super::Chart {
         self.way = None;
     }
 
+    /// Gives up the jump `who` was told last and has not made: another way is found for it.
+    pub(crate) fn leave_jump_of(&mut self, who: &str) {
+        if let Some(last) = self.ordered.remove(guid(who)) {
+            let spots: Vec<Pos> = last.spots.iter().copied().chain([last.from]).collect();
+            self.give_up_jump(&spots);
+        }
+        self.way = None;
+    }
+
     /// The landings about `landing` the game has said no to of late.
     pub(super) fn no_landings(&self, landing: Pos) -> Vec<Pos> {
         let near = |(at, when): &&(Pos, Instant)| when.elapsed() < NO_LANDING.0 && flat_distance(*at, landing) < NO_LANDING.1;

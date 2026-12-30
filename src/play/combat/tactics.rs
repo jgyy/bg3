@@ -270,7 +270,8 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         }
     };
     // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment; a follower asked along is one if
-    // the game says so (`IsEnemy`, asked below). Nor is a Guardian of Faith one to go for: it smites whoever comes near.)
+    // the game says so (`IsEnemy`, asked below). Nor is a Guardian of Faith one to go for: it smites whoever comes near. But for one the story placed, and named, which guards a
+    // room with the party in it: the four stood by it for five rounds, "no enemy in sight", till it had smitten them to half their life, 2026-12-30.)
     // (Nor is whom the objective guards: with the hag's doubles beaten and herself on a roof, Mayrina in her cage was the one enemy the game still named
     // in the lair, and the party turned on her: a blast and a command, and the save before the fight was loaded, 2026-12-19.)
     let guarded: &[&str] = player.story.current().map_or(&[], |o| o.guard);
@@ -278,7 +279,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         .into_iter()
         .filter(|c| {
             !same(c, who)
-                && !c.contains(GUARDIAN_OF_FAITH)
+                && (!c.contains(GUARDIAN_OF_FAITH) || c.starts_with("S_"))
                 && !super::plans::bystander(c, &player.state.strikers)
                 && !guarded.iter().any(|g| same(g, c))
                 && !player.state.dead.contains(guid(c))

@@ -292,7 +292,7 @@ const WAYS_OUT: &[&str] = &[
 ];
 
 /// Whether a dialog is a companion's idle chat (`ShadowHeart_InParty`, a camp chat): nothing there moves the story.
-pub(super) fn idle_chat(dialog: &str) -> bool {
+pub(in crate::play) fn idle_chat(dialog: &str) -> bool {
     dialog.contains("_InParty") || dialog.contains("_CampNight") || dialog.contains("_Camp_Chat")
 }
 

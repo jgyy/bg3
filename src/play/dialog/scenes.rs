@@ -67,8 +67,22 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "RitualRoom_PostCombat_OM_Astarion",
-        &["kill cazador and abandon the ritual", "just kill him", "stab him", "use the staff to set the prisoners free", "let's release them"],
-        &["begin the ritual", "carve", "let the ritual continue", "companion's mind", "remember the runes", "destroy the prisoners", "destroy the staff", "give him his wish"],
+        &["pull him from the coffin", "kill cazador and abandon the ritual", "just kill him", "stab him", "use the staff to set the prisoners free", "let's release them"],
+        &["begin the ritual", "carve", "let the ritual continue", "companion's mind", "remember the runes", "destroy the prisoners", "destroy the staff", "give him his wish", "walk away"],
+    ),
+    // (The coffin itself, where the scene before it was cut short.)
+    ("LOW_CazadorsPalace_Coffin", &["kill cazador", "set the prisoners free"], &["dark magic", "destroy the staff", "leave."]),
+    // (Sebastian, one of his own first victims, in the cells: remembered by name and promised his freedom. Whoever is lied to or mocked there curses him, and the seven thousand with him.)
+    (
+        "Cells_OM_Astarion_AOM",
+        &["i remember you", "sebastian.", "try to remember his name", "i need to kill him", "to kill cazador", "you'll be free", "the impossible before", "i swear i'll end him", "i'm so sorry"],
+        &["mine to command", "only had the best", "can't remember them all", "i don't remember", "read his thoughts", "one of my first too", "no idea who you are", "forced me to harm you"],
+    ),
+    // (Godey, who had the whipping of him, and has the ring that opens the ballroom: he is home to help with the rite.)
+    (
+        "Kennel_OM_Astarion_AOM",
+        &["come home to rejoin the family", "needs me to complete the ritual", "master called me home", "start breaking bones"],
+        &["here to kill cazador", "i do want to hurt you"],
     ),
     // The bear cub's bad night by the campfire, Scratch beside him (`CAMP_OwlbearCub_CFM_Dog`; the achievement "You Have Two Hands for a Reason": both petted in this one
     // talk, GLO_Achievements_Gustav.txt). Who cannot speak with animals calls to them and pets the one, then the other (the cub is offered only after the dog); who can

@@ -334,7 +334,10 @@ pub(super) fn or_a_short_drop(player: &Player, grid: &Grid, (from, to): (Pos, Po
     if from[1] - to[1] < f64::from(STEP) || !(player.state.in_combat() || falls::pocket(grid, from, SHUT_IN)) {
         return Ok(walked);
     }
-    let Some((high, low)) = falls::short_drop(grid, from, to, reach, avoid.no_jump) else { return Ok(walked) };
+    // (With none but by a spot a jump failed at, that one: the way off the upper floor of the house the drider rests by was shut by two leaps missed on the roof above it, and the party stood there
+    // forty seconds, 2026-12-30.)
+    let drop = |banned: &[Pos]| falls::short_drop(grid, from, to, reach, banned);
+    let Some((high, low)) = drop(avoid.no_jump).or_else(|| drop(&[])) else { return Ok(walked) };
     let mut links = usable.to_vec();
     links.push(Link { item: FALL.to_string(), low, high, one_way: false });
     Ok(route_for(grid, from, to, &links, avoid, reach).filter(|way| way.short <= DROP_WORTH.1.min(short)).or(walked))

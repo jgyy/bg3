@@ -960,10 +960,11 @@ pub(super) const EXIT: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say. (Level 9 for the third act: the user's table, and what the guides read on
-    // 2026-12-11 say of it, "at least level eight or nine", ten for a party that left nothing behind. Ten: "get as much exp as possible till level 10 before act 3", the user, 2026-12-29.)
+    // 2026-12-11 say of it, "at least level eight or nine", ten for a party that left nothing behind. Ten: "get as much exp as possible till level 10 before act 3", the user, 2026-12-29.
+    // With no more to be had it goes on short of the tenth, but never of the ninth: "be at least level 9 when entering act 3", the user, 2026-12-30.)
     grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 10),
     Objective {
-        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 10)),
+        needs: Some(&Done::Both(&Done::PartyLevel(9), &grown!("grow strong enough to leave the shadow-cursed lands", 10))),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))

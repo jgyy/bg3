@@ -480,6 +480,7 @@ pub(crate) mod act1;
 pub(crate) use act1::after::{DEPTHS_HUNT, PATROL_MET, RAN_AHEAD};
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
 pub(crate) use act1::side::inquisitor::{TURNED_HALLS, TURNED_HUNT};
+pub(crate) use act1::side::lathander::BLOOD_TAKEN;
 pub(crate) use act1::side::underdark::{BLOOMS, FOR_THE_TOWER, TAKEN_BY};
 pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
 pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR, LEADERS_DEAD};

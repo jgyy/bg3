@@ -6,6 +6,7 @@ use super::super::budget::{self, Cost};
 use super::super::odds::sums;
 use super::super::tactics::{CANTRIPS, SLOT_SPELLS};
 use super::{book, odds};
+use crate::bridge::osi::flat_distance;
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
@@ -166,6 +167,17 @@ fn reaches(mean: f64, least: f64) -> f64 {
     ((mean * (1.0 + SWING) - least) / (2.0 * SWING * mean)).clamp(0.0, 1.0)
 }
 
+/// The one of [`HEAVY`] that bursts, and how near the thing it takes in whoever stands by, in metres.
+const BURST: (&str, f64) = ("Target_Shatter", 5.0);
+
+/// Whether one of the party stands where a burst at the thing `obj` would take them in.
+fn party_by(player: &mut Player, obj: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(obj)? else { return Ok(false) };
+    let members = crate::play::story::party(player)?;
+    let members: Vec<&str> = members.iter().map(String::as_str).collect();
+    Ok(player.bridge.positions(&members)?.into_iter().flatten().any(|p| flat_distance(p, at) <= BURST.1 && (p[1] - at[1]).abs() <= BURST.1))
+}
+
 /// How `by`, who stands `beside` the thing `obj` or not and `sees` it or not, best harms it where a blow under `least` does nothing to it, from a slot too, and how much that does on the whole;
 /// None where nothing it has comes through. (The Arcane Tower's turret, eleven hit points behind such a guard, was struck three times over by all five with swords, a dagger and a staff that
 /// did nothing to it, while it shot at them; Gale stood by with lightning, which harms it twice over, 2026-12-28.)
@@ -175,7 +187,10 @@ pub(crate) fn through(player: &mut Player, by: &str, obj: &str, (beside, sees): 
     sums::ready(player, by, &[])?;
     let has = player.bridge.hitpoints(obj)?.unwrap_or(1).max(1) as f64;
     let mut ways = Vec::new();
-    for spell in HEAVY.into_iter().filter(|_| sees) {
+    // (What bursts is for a thing none of the party stands by: the rusted statue of the creche took a shatter of Wyll's with Lae'zel and Astarion beside it, 25 points of harm to the two of them
+    // to loosen it, 2026-12-30.)
+    let crowded = party_by(player, obj)?;
+    for spell in HEAVY.into_iter().filter(|spell| sees && !(crowded && *spell == BURST.0)) {
         let Some(skill) = book().find(|m| m.spell == spell) else { continue };
         let odds = odds(player, by, skill, obj, false);
         let does = odds.lands * reaches(skill.hurt * odds.takes, least) * (skill.hurt * odds.takes).min(has);

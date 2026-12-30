@@ -42,7 +42,7 @@ const RING: i64 = 7;
 const BODY: i64 = 1;
 
 /// The wishes, act by act, the most wanted and the cheapest first.
-pub(crate) const WISHES: [Wish; 62] = [
+pub(crate) const WISHES: [Wish; 65] = [
     // Act 1.
     Wish { stat: "UNI_MassHealRing", who: SHADOWHEART, slot: 7, act: 1, rank: 1, worth: 42, trader: "3c9f9d17-835c-46bf-929d-240e3b4adb55", name: "The Whispering Promise" },
     Wish { stat: "MAG_Safeguard_Shield", who: WYLL, slot: 4, act: 1, rank: 1, worth: 54, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Safeguard Shield" },
@@ -72,7 +72,12 @@ pub(crate) const WISHES: [Wish; 62] = [
     Wish { stat: "MAG_Duergar_Sword_KingsKnife", who: ASTARION, slot: 3, act: 1, rank: 2, worth: 480, trader: "ffb0ec61-5739-4b34-8d27-e61b1f4500ad", name: "Knife of the Undermountain King" },
     // Act 2.
     Wish { stat: "MAG_PHB_CloakOfProtection_Cloak", who: SHADOWHEART, slot: 2, act: 2, rank: 1, worth: 202, trader: "f769815c-d437-4a45-9ae4-aebd53ec8f7c", name: "Cloak of Protection" },
-    Wish { stat: "MAG_PoR_OfVigilance_Halberd", who: LAEZEL, slot: 3, act: 2, rank: 1, worth: 960, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Halberd of Vigilance" },
+    // (A die of an element and a point to hit on every blow for the day: `upkeep::day`. Its trader is gone once Moonrise is stormed.)
+    Wish { stat: "MAG_BG_DragonsBreath_Glaive", who: LAEZEL, slot: 3, act: 2, rank: 1, worth: 960, trader: "646936f3-8d8d-484e-9361-cd1ed484c615", name: "Drakethroat Glaive" },
+    // (Three bolts that never miss, once between short rests.)
+    Wish { stat: "MAG_MagicMissile_HandCrossbow", who: ASTARION, slot: 5, act: 2, rank: 2, worth: 307, trader: "646936f3-8d8d-484e-9361-cd1ed484c615", name: "Ne'er Misser" },
+    Wish { stat: "MAG_PHB_OfLifestealing_Shortsword", who: ASTARION, slot: 3, act: 2, rank: 1, worth: 480, trader: "e2ad06ec-8034-479a-9f69-b86faea6dc79", name: "Sword of Life Stealing" },
+    Wish { stat: "MAG_PoR_OfVigilance_Halberd", who: LAEZEL, slot: 3, act: 2, rank: 2, worth: 960, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Halberd of Vigilance" },
     Wish { stat: "MAG_BarbMonk_Cloth_Hat_A_1_Late", who: SHADOWHEART, slot: 0, act: 2, rank: 2, worth: 72, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Fistbreaker Helm" },
     // (Clothes: with the Gloves of Dexterity on, no hide protects a barbarian as well, and her blows gain with every turn of her rage.)
     Wish { stat: "MAG_Barbarian_Magic_Armor_1", who: KARLACH, slot: 1, act: 2, rank: 2, worth: 800, trader: "8cb1cace-ef98-4387-8b76-2e8efc5cfe89", name: "Enraging Heart Garb" },
@@ -151,38 +156,70 @@ pub(crate) fn points(wish: &Wish) -> f64 {
     2.5 + f64::from(wish.act) + 0.5 * f64::from(3 - wish.rank.min(3))
 }
 
-/// What the party comes by on its way that does more for one of it than its numbers tell: its entry in the game's stats, whom it is for, and what it is worth to them.
-const FOUND: [(&str, &str, f64); 12] = [
+/// What the party comes by on its way that does more for one of it than its numbers tell: its entry in the game's stats, whom it is for, and what it is worth to them. A thing listed more than
+/// once is for the first of those who is of the party. ("Make sure all the best gears are coded out on how to get and equip and use it all", the user, 2026-12-30: a dozen of these belonged to one
+/// member alone, and to nobody by name in a campaign without them.)
+const FOUND: [(&str, &str, f64); 32] = [
     // (The Blood of Lathander: a beam of 6d8 a day, its bearer raised once a day, and a light that blinds the undead of the second act.)
     ("CRE_BloodOfLathander", SHADOWHEART, 6.5),
     // (Killer's Sweetheart: a kill makes the next blow a critical one, once a rest; with a greatsword the most.)
     ("MAG_Critical_CriticalExecution_Ring", LAEZEL, 6.0),
+    ("MAG_Critical_CriticalExecution_Ring", KARLACH, 6.0),
+    // What a thankful one lets the party choose from: Counsellor Florrick's staff, charged by every ray that hits, ...
+    ("MAG_ChargedLightning_Quarterstaff", WYLL, 5.5),
+    ("MAG_ChargedLightning_Quarterstaff", GALE, 5.0),
+    // ... and Alfira's robe, their charisma on every ray of a cantrip. (Armour: a point here is a third of one of its class.)
+    ("MAG_CharismaCaster_Robe", WYLL, 12.0),
+    // (The rapier of Wyll's own patron: a point on his spells, and a cambion called up for the day.)
+    ("ORI_Wyll_Infernal_Rapier", WYLL, 7.0),
     // The last act's, off those the party beats (bg3.wiki, "Legendary items"): Ansur's greatsword, that adds its bearer's strength to every blow twice; ...
     ("MAG_Giantslayer_Greatsword", LAEZEL, 9.0),
+    ("MAG_Giantslayer_Greatsword", KARLACH, 9.0),
+    // ... the githyanki's own, a die of the mind on every blow of one of them; ...
+    ("MAG_GreaterSilver_Greatsword", LAEZEL, 7.5),
     // ... Raphael's armour, worn by anybody; ...
     ("MAG_Infernal_Plate_Armor", LAEZEL, 9.0),
+    ("MAG_Infernal_Plate_Armor", SHADOWHEART, 9.0),
+    // ... his gloves, a point to hit and a die of fire on every blow, the more the more blows there are; ...
+    ("MAG_Infernal_Metal_Gloves", ASTARION, 9.0),
+    ("MAG_Infernal_Metal_Gloves", KARLACH, 9.0),
+    // ... the gauntlets of the House of Hope, a strength of 23; ...
+    ("UNI_ARM_OfGiantHillStrength_Gloves", LAEZEL, 7.0),
+    ("UNI_ARM_OfGiantHillStrength_Gloves", KARLACH, 7.0),
     // ... Sarevok's helmet, whose wearer strikes true more often and fears nothing; ...
     ("UNI_ARM_Sarevok_Horned_Helmet", LAEZEL, 7.0),
+    ("UNI_ARM_Sarevok_Horned_Helmet", KARLACH, 7.0),
     // ... Viconia's shield, that throws spells back; ...
     ("MAG_TheBulwark_Shield", SHADOWHEART, 9.0),
     // ... the devout's amulet, two points on every spell nobody of Shar's house withstands; ...
     ("MAG_OfTheDevout_Amulet", SHADOWHEART, 8.0),
     // ... the amulet of the House of Hope, a constitution of 23: her life and, unarmoured, her armour; ...
     ("MAG_ofGreaterHealth_Amulet", KARLACH, 8.0),
+    ("MAG_ofGreaterHealth_Amulet", LAEZEL, 6.5),
     // ... Balduran's helmet, whose wearer heals every turn and is neither stunned nor struck critically; ...
     ("MAG_WYRM_OfBalduran_Helmet", KARLACH, 7.5),
+    ("MAG_WYRM_OfBalduran_Helmet", SHADOWHEART, 7.5),
     // ... Cazador's dagger, stronger with each kill; ...
     ("UNI_Cazador_RitualDagger", ASTARION, 8.5),
-    // ... Orin's shortsword, and the mask that sees every blow come.
+    // ... Orin's dagger, whose victims take every thrust twice over, her shortsword for the other hand, and the mask that sees every blow come; ...
+    ("MAG_WYR_Orin_Bhaalist_Dagger", ASTARION, 8.7),
     ("MAG_TheCrimson_Shortsword", ASTARION, 8.0),
     ("MAG_Monk_SoulPerception_Hat", ASTARION, 6.0),
+    // ... the dagger of Dolor, the murderer, ...
+    ("MAG_Vicious_Dagger", ASTARION, 4.5),
+    // ... the rapier Lora gives for her daughter (it wants the other hand empty: good till there are two blades to hold), ...
+    ("MAG_TheDueller_Rapier", ASTARION, 4.5),
+    // ... and the bow the Steel Watch's Titan guards: it hastens its archer once a day.
+    ("MAG_TheVictory_Longbow", ASTARION, 8.0),
+    ("MAG_TheVictory_Longbow", LAEZEL, 8.0),
 ];
 
 /// Whom of `party` the thing of this entry is meant for, and what it is worth to them: None where it is on no list, or the one it is
 /// for is not of the party (it is anybody's then, for what its numbers tell).
 pub(crate) fn meant(stat: &str, party: &[String]) -> Option<(&'static str, f64)> {
-    let found = FOUND.iter().find(|(name, ..)| *name == stat).map(|&(_, who, worth)| (who, worth));
-    found.or_else(|| wish(stat).map(|wish| (stands_for(stat, wish.who, party), points(wish)))).filter(|(who, _)| party.iter().any(|member| same(member, who)))
+    let there = |who: &str| party.iter().any(|member| same(member, who));
+    let found = FOUND.iter().find(|(name, who, _)| *name == stat && there(who)).map(|&(_, who, worth)| (who, worth));
+    found.or_else(|| wish(stat).map(|wish| (stands_for(stat, wish.who, party), points(wish))).filter(|(who, _)| there(who)))
 }
 
 /// The act a land of the game is of.
@@ -227,6 +264,8 @@ mod tests {
         assert_eq!(meant("MAG_Invisible_Pike", &party), None, "its fighter is not of the party");
         assert_eq!(meant("ARM_Plate_Body", &party), None, "on no list");
         assert_eq!(meant("CRE_BloodOfLathander", &party).map(|(who, _)| who), Some(SHADOWHEART), "found, not bought");
+        assert_eq!(meant("MAG_Infernal_Plate_Armor", &party).map(|(who, _)| who), Some(SHADOWHEART), "the next in line where its first is away");
+        assert_eq!(meant("MAG_TheCrimson_Shortsword", &party), None, "nobody's by name");
         let (ring, gloves) = (wish("UNI_MassHealRing").map(points), wish("MAG_Warlock_Quickened_Gloves").map(points));
         assert!(gloves > ring, "what the last act sells is worth more than the first's");
     }

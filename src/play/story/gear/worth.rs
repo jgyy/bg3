@@ -47,7 +47,7 @@ const ON_CONDITION: f64 = 0.4;
 /// What a passive that does something by itself (heals its wearer, harms whoever strikes it) is worth beside its boosts.
 const DOES: f64 = 0.5;
 /// Things worth more, or less, than their boosts tell, by a part of the name: to strikers, to casters.
-const KNOWN: [(&str, Gift); 23] = [
+const KNOWN: [(&str, Gift); 24] = [
     // (Two points more on every spell for each fire thrown, up to ten: no hat does more for a wizard with a fireball.)
     ("ArcaneAcuityOnFireDamage_Hat", Gift { striker: 0.0, caster: 5.0 }),
     ("ArcaneAcuity", Gift { striker: 0.5, caster: 3.0 }),
@@ -66,6 +66,8 @@ const KNOWN: [(&str, Gift); 23] = [
     ("OfSpeed_Scimitar", Gift { striker: 3.0, caster: 0.0 }),
     // (A slot of every level but the highest given back a day, and the storm it is bound to.)
     ("TheChromatic_Staff", Gift { striker: 0.0, caster: 4.0 }),
+    // (A slot of the caster's own choosing given back a day: the amulet of Moonrise's warden.)
+    ("SpellSlotRestoration", Gift { striker: 0.0, caster: 3.0 }),
     ("OfSpellPower_Quarterstaff", Gift { striker: 0.0, caster: 2.0 }),
     ("TheAmplifier", Gift { striker: 0.0, caster: 1.0 }),
     ("ArcaneTrickster_Ring", Gift { striker: 0.8, caster: 1.0 }),
@@ -146,7 +148,13 @@ fn one(name: &str, args: &[&str]) -> Gift {
             "Dexterity" => Gift::both(0.5 * n(1)),
             _ => Gift { striker: 0.1 * n(1), caster: 0.9 * n(1) },
         },
-        "AbilityOverrideMinimum" => Gift::both(1.0),
+        // (Strength 23, constitution 23, dexterity 18: a point or three on every blow, or a life longer by a third.)
+        "AbilityOverrideMinimum" => match arg(0) {
+            "Strength" => Gift { striker: (n(1) - 15.0).max(1.0) * 0.6, caster: 0.2 },
+            "Constitution" => Gift::both((n(1) - 14.0).max(1.0) * 0.4),
+            "Dexterity" => Gift::both((n(1) - 14.0).max(1.0) * 0.4),
+            _ => Gift { striker: 0.2, caster: 1.0 },
+        },
         "DamageReduction" => Gift::both(if arg(0) == "All" { 1.5 } else { 0.3 } * n(2)),
         "Resistance" => Gift::both(0.6),
         "Advantage" => Gift::both(match arg(0) {

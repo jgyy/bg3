@@ -26,11 +26,13 @@ pub(crate) struct Body {
     pub told: &'static [&'static str],
     /// the flags without which the question that matters is not put to it at all
     pub needs: &'static [&'static str],
+    /// the flags with any of which set what it tells is of no use any more
+    pub moot: &'static [&'static str],
 }
 
 /// A body that needs nothing before its talk.
 const fn body(who: &'static str, level: &'static str, tells: &'static str, ask: &'static [&'static str], told: &'static [&'static str]) -> Body {
-    Body { who, level, tells, ask, told, needs: &[] }
+    Body { who, level, tells, ask, told, needs: &[], moot: &[] }
 }
 
 /// The first act's wilderness, the Underdark and Grymforge.
@@ -126,6 +128,7 @@ pub(crate) const BODIES: &[Body] = &[
     ),
     Body {
         needs: &[LOOKING_FOR_KEY],
+        moot: &[],
         ..body("S_PLA_TollCollector_001_43421d3b-74b7-4107-b0a3-c765ee282700", WILDS, "who had the tollhouse's key", &["where is the key to the locked door", "leave."], &[HAD_KEY])
     },
     body("S_PLA_TollCollector_002_d11a407d-9d16-40f1-a4de-fce659462383", WILDS, "where the tollhouse's key is", &["do you have any valuables", "where is the tollhouse key", "leave."], &[HAD_KEY]),
@@ -154,13 +157,17 @@ pub(crate) const BODIES: &[Body] = &[
         &["what were you doing here", "where did you come from", "why did the githyanki attack you", "leave."],
         &[MENTIONED_KETHERIC, MENTIONED_MOONRISE],
     ),
-    body(
-        "S_GLO_ChokepointScout_627e03ed-d23c-42fa-90c8-1e8d6f927fd6",
-        PASS,
-        "of the Blood of Lathander in the crèche",
-        &["how did you end up", "what did you remember", "who killed you", "what did they want with you", "leave."],
-        &[PILGRIM_WEAPON],
-    ),
+    // (Not with the Blood in the party's hands: it was asked of it for nine seconds a minute after the mace was taken, 2026-12-30.)
+    Body {
+        moot: &[crate::play::story::walkthrough::BLOOD_TAKEN],
+        ..body(
+            "S_GLO_ChokepointScout_627e03ed-d23c-42fa-90c8-1e8d6f927fd6",
+            PASS,
+            "of the Blood of Lathander in the crèche",
+            &["how did you end up", "what did you remember", "who killed you", "what did they want with you", "leave."],
+            &[PILGRIM_WEAPON],
+        )
+    },
     // The shadow-cursed lands (HAV_CursedFist_Dead_CursedFist, HAV_TakingIsobel_FlamingSpy_Dead).
     body("S_HAV_AncientFist_MartCullagh_378938e2-2193-49a3-a06e-8e26cc128055", CURSED, "where Thaniel is", &["thaniel", "what happened to you", "leave."], &[KNOWS_BREATH]),
     body("S_HAV_FlamingSpy_acb1dd9e-952b-4281-8e30-ec6f671493a6", CURSED, "where the real Fist's body is hidden", &["did you leave anything valuable behind", "leave."], &[HIDDEN_CORPSE]),

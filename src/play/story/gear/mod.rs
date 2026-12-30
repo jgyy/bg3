@@ -55,6 +55,7 @@ pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
 use kinds::{load, weapons, Armour, Weapon};
 pub(crate) use lay::{drag_aside, kind_held, kinds_anew, lay_out, Laid};
+pub(crate) use wardrobe::{betters, in_hand};
 use worth::Gift;
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.

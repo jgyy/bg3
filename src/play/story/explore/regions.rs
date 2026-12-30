@@ -4,16 +4,56 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{guide, GROUND_PER_PLACE, GROUP, LOG, WORTH_WALKING};
+use super::{focus, guide, BOUND_WALK, GROUND_PER_PLACE, GROUP, LOG, WORTH_WALKING};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::tiles::Tile;
 use crate::play::story::waypoint::{homes, LONG_WALK};
+use crate::play::story::{chart, loot::touch::everything_on};
 use crate::play::Player;
 
 /// How many patches of bare ground make a region worth a journey where none of a guide's places is left in it.
 const BARE_REGION: usize = 2 * GROUND_PER_PLACE;
+/// How far the walk is to one of the leftovers of a ground at most, in metres.
+pub(super) const LEFT_TRIP: f64 = 45.0;
+/// How many times as much of a ground as is left of it must have been seen for the rest to be leftovers.
+const ALL_BUT: usize = 3;
+
+/// Whether the `left` places the pass `name` of `level` has before it (those of its own areas alone where `focused`) are but leftovers: a party that plays for its quests has seen
+/// all but these of the ground. They are taken where they lie at hand, and nothing is set out for: no walk across the land, no journey by the map. (With 1,340 spots of the wild country and
+/// the Underdark seen, the party went 177 m through Grymforge for a mould, 533 m back the way it had come for a bare patch, and by the map to the beach for the place Astarion had been met
+/// at: "still walking back and forth fix it", the user, 2026-12-30.)
+pub(super) fn leftovers(player: &Player, name: &str, level: &str, left: usize, focused: bool) -> bool {
+    let (lead, explorer) = (&player.story.lead, &player.story.explore);
+    if !lead.quests || lead.everywhere || everything_on(level) {
+        return false;
+    }
+    let (Some((of, all)), Some(seen)) = (&explorer.tiles, explorer.seen.get(level)) else { return false };
+    let own = if focused { focus::own(player, name, level) } else { Vec::new() };
+    of == level && all_but_seen(all.iter().filter(|t| seen.contains(&t.key) && (own.is_empty() || own.iter().any(|a| a.holds(t.spot)))).count(), left)
+}
+
+/// Whether with `seen` places of a ground seen the `left` ones are but leftovers.
+fn all_but_seen(seen: usize, left: usize) -> bool {
+    seen >= ALL_BUT * left
+}
+
+/// The place the last journey by the map was made for, of those `open`, where a walk leads to it from `from`: the party goes there first. (It chose anew from the waypoint, went for a mound, a
+/// crypt and a rock at the other end of the land, and came back for the cove it had travelled for by a walk of 880 m: "i still seeing it revisiting back old places", the user, 2026-12-29.)
+pub(super) fn arrived_for(player: &mut Player, who: &str, name: &str, level: &str, from: Pos, open: &[Tile]) -> Result<Option<super::tour::Next>, BridgeError> {
+    let Some(key) = player.story.explore.bound.take() else { return Ok(None) };
+    let Some(tile) = open.iter().find(|t| t.key == key).copied() else { return Ok(None) };
+    let walk = chart::walks_to(player, who, from, &[tile.spot])?.and_then(|walks| walks.first().copied().flatten());
+    match walk {
+        Some(walk) if walk <= BOUND_WALK => Ok(Some(super::tour::Next::Ground(tile, walk))),
+        _ => {
+            log_info!(LOG, "{name}: no walk leads from here to the place the journey was made for ([{:.0}, {:.0}, {:.0}]): left", tile.spot[0], tile.spot[1], tile.spot[2]);
+            player.story.explore.set_aside(level, key);
+            Ok(None)
+        }
+    }
+}
 
 /// A place left.
 #[derive(Debug, Clone, Default)]
@@ -142,6 +182,12 @@ mod tests {
     /// The same, one of a guide's places.
     fn place(x: f64, home: (&str, f64), walk: Option<f64>) -> Left {
         Left { guided: Some((x as i32, 0)), ..patch(x, home, walk) }
+    }
+
+    #[test]
+    fn a_land_is_all_but_seen_with_a_quarter_of_it_left() {
+        assert!(all_but_seen(1349, 308) && all_but_seen(150, 44), "the wild country and Grymforge, 2026-12-30");
+        assert!(!all_but_seen(200, 300), "a land the party has come to but lately");
     }
 
     #[test]

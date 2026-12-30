@@ -26,8 +26,9 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::walkthrough::Goal;
 use crate::{log_debug, log_info, log_warning};
+pub(in crate::play) use answers::idle_chat;
 pub use answers::{choose, PARTING, STAYS};
-use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SPLITS, SURRENDERS};
+use answers::{dead_end, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SPLITS, SURRENDERS};
 use scenes::SCENES;
 use worth::{company, leads, pleasing};
 

@@ -215,6 +215,8 @@ pub struct Explorer {
     pub(crate) thorough: bool,
     /// whether every part of every land is walked over in this campaign (see `walkthrough::questing`): bare ground is worth a walk there as a guide's places are
     everywhere: bool,
+    /// whether what the pass walks to now is but the leftovers of its ground (see [`regions::leftovers`])
+    leftovers: bool,
     /// which quest steps lie near the party's way (see `walkthrough::act1::nearest`)
     pub(crate) nearness: super::walkthrough::act1::nearest::Nearness,
     /// the walks between the places of the tour (see [`tour`])
@@ -636,8 +638,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
         let open = with_their_chests(player, &level, open)?;
         let (open, focused) = focus::narrow(player, name, &level, open);
+        player.story.explore.leftovers = regions::leftovers(player, name, &level, open.len(), focused);
         // (Ground, chests, things lying about and levers in one tour; for experience alone the ground that pays, and nothing on the way.)
-        let mut planned = match arrived_for(player, who, name, &level, from, &open)? {
+        let mut planned = match regions::arrived_for(player, who, name, &level, from, &open)? {
             Some(next) => Some(next),
             None if focus::xp_first(player, name, &level) => None,
             None => tour::next(player, who, name, &level, from, &open, (&dangers, &closed))?,
@@ -651,6 +654,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
         let spots: Vec<Pos> = open.iter().map(|t| t.spot).collect();
         let Some(mut walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
+        if player.story.explore.leftovers {
+            walks.iter_mut().for_each(|walk| *walk = walk.filter(|walk| *walk <= regions::LEFT_TRIP));
+        }
         // (Only what is a short walk off is walked to: spot after spot at the other end of the land, each a long walk
         // or a journey for itself, was the roaming the player saw.)
         let mut whole = walks.clone();
@@ -732,6 +738,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             let nearest = walked.iter().enumerate().filter_map(|(i, w)| w.map(|w| (i, w))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| (i, None));
             let chosen = match () {
                 () if ship => nearest,
+                () if player.story.explore.leftovers => None,
                 () if player.story.lead.everywhere => regions::chosen(player, who, name, &open, &whole)?.map(|(i, place)| (left.iter().position(|&l| l == i).unwrap_or(0), place)),
                 () => group(&spots, &places, &walked, &by_map, &worth, (GROUND_PER_PLACE, WORTH_A_JOURNEY)),
             };
@@ -808,22 +815,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
-}
-
-/// The place the last journey by the map was made for, of those `open`, where a walk leads to it from `from`: the party goes there first. (It chose anew from the waypoint, went for a mound, a
-/// crypt and a rock at the other end of the land, and came back for the cove it had travelled for by a walk of 880 m: "i still seeing it revisiting back old places", the user, 2026-12-29.)
-fn arrived_for(player: &mut Player, who: &str, name: &str, level: &str, from: Pos, open: &[Tile]) -> Result<Option<tour::Next>, BridgeError> {
-    let Some(key) = player.story.explore.bound.take() else { return Ok(None) };
-    let Some(tile) = open.iter().find(|t| t.key == key).copied() else { return Ok(None) };
-    let walk = super::chart::walks_to(player, who, from, &[tile.spot])?.and_then(|walks| walks.first().copied().flatten());
-    match walk {
-        Some(walk) if walk <= BOUND_WALK => Ok(Some(tour::Next::Ground(tile, walk))),
-        _ => {
-            log_info!(LOG, "{name}: no walk leads from here to the place the journey was made for ([{:.0}, {:.0}, {:.0}]): left", tile.spot[0], tile.spot[1], tile.spot[2]);
-            player.story.explore.set_aside(level, key);
-            Ok(None)
-        }
-    }
 }
 
 /// The tiles of `open` without a guide's chests that are opened already, or stand on another floor than the tile.

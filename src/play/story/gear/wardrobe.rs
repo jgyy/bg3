@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use super::kinds::{Armour, Weapon};
 use super::worth::Gift;
 use super::{
-    armours_known, first_fit, foresee_slots, gifts_known, modifier, stat_names, text, theirs, undressed, weapons_known, worth_to, BODY, GIFT_ARMOUR, HANDS, LOG, MAIN_HAND, RANGED_HAND, SHIELD_HAND,
-    WORN,
+    armours_known, first_fit, foresee_slots, gifts_known, modifier, numbers, stat_names, text, theirs, undressed, weapons_known, worth_to, BODY, GIFT_ARMOUR, HANDS, LOG, MAIN_HAND, RANGED_HAND,
+    SHIELD_HAND, WORN,
 };
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
@@ -135,27 +135,58 @@ impl Wardrobe {
     }
 }
 
+/// What `who` strikes with, where they hold anything.
+pub(crate) fn in_hand(player: &Player, who: &str) -> Result<Option<String>, BridgeError> {
+    text(player, "GetEquippedItem", &[json!(who), json!(HANDS.0), Value::Null], 2)
+}
+
+/// How much each of `items` would better one of the party over what is worn or held in its place now: 0 where it betters nobody (or is nothing to wear).
+pub(crate) fn betters(player: &mut Player, items: &[String]) -> Result<Vec<f64>, BridgeError> {
+    let (stats, slots) = (stat_names(player, items)?, numbers(player, "GetEquipmentSlotForItem", items)?);
+    let wardrobe = Wardrobe::read(player)?;
+    let of = |(stat, slot): (&Option<String>, &Option<i64>)| wardrobe.best_gain(stat.as_ref()?, (*slot)?).map(|(gain, _)| gain.max(0.0));
+    Ok(stats.iter().zip(&slots).map(|pair| of(pair).unwrap_or(0.0)).collect())
+}
+
+/// How much better a blade has to be to take the place of the one the other hand holds.
+const BETTER_SECOND: f64 = 1.5;
 /// How many times a second blade is put in the off hands of the party while the bot runs, before it is taken that the game puts it elsewhere.
 const SECONDS: u32 = 4;
 
 /// Puts a second light blade in the free hand of `who`, who fights with one already, out of the `spare` weapons (each with who carries it) that lie with them, with the `host` or in the
-/// camp's `chest`; whether one was. What it brings its bearer it brings in either hand, and it strikes once more a turn. (Astarion's other hand was empty through three campaigns.)
+/// camp's `chest`, or a better one than that hand holds; whether one was. What it brings its bearer it brings in either hand, and it strikes once more a turn. (Astarion's other hand was empty
+/// through three campaigns.)
 pub(super) fn second_blade(player: &mut Player, who: &str, able: (i64, i64), spare: &mut Vec<(String, Weapon, String)>, (host, chest): (&str, &str)) -> Result<bool, BridgeError> {
-    if caster(who) || player.story.gear.seconds >= SECONDS || text(player, "GetEquippedItem", &[json!(who), json!(HANDS.2), Value::Null], 2)?.is_some() {
+    if caster(who) || player.story.gear.seconds >= SECONDS {
         return Ok(false);
     }
+    let second = text(player, "GetEquippedItem", &[json!(who), json!(HANDS.2), Value::Null], 2)?;
     let Some(first) = text(player, "GetEquippedItem", &[json!(who), json!(HANDS.0), Value::Null], 2)? else { return Ok(false) };
     let known = weapons_known(player);
     let light = stat_names(player, std::slice::from_ref(&first))?.pop().flatten().and_then(|stat| known.get(&stat).map(|w| w.light)).unwrap_or(false);
     if !light {
         return Ok(false);
     }
+    // (What the other hand holds: a shield stays, a blade makes room for a better one.)
+    let held = match &second {
+        Some(blade) => {
+            let stat = stat_names(player, std::slice::from_ref(blade))?.pop().flatten();
+            let gifts = gifts_known(player);
+            let party = super::bare::dressed(player)?;
+            match stat.and_then(|stat| known.get(&stat).filter(|w| w.light).and_then(|w| w.of(&stat, &gifts, &party).serves_to(who, able, false))) {
+                Some(worth) => worth + BETTER_SECOND,
+                None => return Ok(false),
+            }
+        }
+        None => f64::MIN,
+    };
     let theirs = |owner: &str| [host, who, chest].iter().any(|at| same(owner, at));
     let mut fit: Vec<(f64, usize)> = spare
         .iter()
         .enumerate()
         .filter(|(_, (item, weapon, owner))| weapon.light && !weapon.ranged && !weapon.two_handed && theirs(owner) && !same(item, &first))
         .filter_map(|(i, (_, weapon, _))| Some((weapon.serves_to(who, able, false)?, i)))
+        .filter(|(worth, _)| *worth > held)
         .collect();
     fit.sort_by(|a, b| b.0.total_cmp(&a.0));
     let Some((_, i)) = first_fit(player, who, fit, |i| spare[i].0.as_str())? else { return Ok(false) };
@@ -164,6 +195,9 @@ pub(super) fn second_blade(player: &mut Player, who: &str, able: (i64, i64), spa
     log_info!(LOG, "{who} takes {item} in the other hand, beside {first}");
     if !same(who, &owner) {
         player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
+    }
+    if let Some(worse) = second {
+        player.bridge.call("Unequip", &[json!(who), json!(worse)])?;
     }
     player.bridge.call("Equip", &[json!(who), json!(item), json!(0), json!(0), json!(1)])?;
     Ok(true)

@@ -486,7 +486,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     }
     player.travel.walk = Some(w);
     if !w.leap && leaps::cut_by_a_cast(player, who, &w) {
-        player.travel.walk = None;
+        (player.travel.walk, player.story.last_order) = (None, None);
         return Ok(Walking::Idle);
     }
     // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk. A climber goes up, not across: taken for stalled half a second up a ladder, its

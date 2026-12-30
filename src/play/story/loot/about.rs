@@ -10,6 +10,7 @@ use super::{food, forage, guarded, lock, loose, Cache, AT_HAND, CACHES, DETOUR, 
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::gear;
 use crate::play::{story, Player, Step};
 
 /// The window a reward is given in.
@@ -407,8 +408,8 @@ pub(crate) fn follow(player: &mut Player, host: &str) -> Result<Option<Step>, Br
 }
 
 /// The window a quest or an act gives its reward in, when it asks which of its things to take (its Accept stays shut
-/// until one is chosen): the most valuable is chosen, one at a time. The window is accepted as any pop-up is. The
-/// step, or None when there is nothing to choose.
+/// until one is chosen): what betters one of the party the most is chosen, the most valuable where nothing does, one at a time. (By gold alone Counsellor Florrick's three weapons are one like
+/// another, 2026-12-30.) The window is accepted as any pop-up is. The step, or None when there is nothing to choose.
 pub fn reward(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     let Some(shown) = screen.widget(REWARD) else {
         player.story.loot.chosen.clear();
@@ -424,29 +425,37 @@ pub fn reward(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
         return Ok(Some(Step::Waited("a reward is being chosen".into())));
     }
     let options: Vec<i64> = shown.walk().into_iter().filter(|n| n.is_button() && n.name.is_empty()).map(|n| n.id).collect();
-    let mut best: Option<(i64, i64)> = None;
-    let chosen = player.story.loot.chosen.clone();
-    for &id in options.iter().filter(|id| !chosen.contains(id)) {
-        let worth = worth_of(player, id)?;
-        if best.is_none_or(|(w, _)| worth > w) {
-            best = Some((worth, id));
+    let left: Vec<i64> = options.into_iter().filter(|id| !player.story.loot.chosen.contains(id)).collect();
+    let held: Vec<(i64, Option<String>)> = left.iter().map(|&id| (id, held_by(player, id))).collect();
+    let items: Vec<String> = held.iter().filter_map(|(_, item)| item.clone()).collect();
+    let gains = gear::betters(player, &items)?;
+    let mut best: Option<((f64, i64), i64, String)> = None;
+    for (id, item) in held {
+        let gain = item.as_ref().and_then(|item| items.iter().position(|i| i == item)).map_or(0.0, |nth| gains[nth]);
+        let worth = (gain, item.as_ref().map_or(Ok(0), |item| worth_of(player, item))?);
+        if best.as_ref().is_none_or(|(most, ..)| worth > *most) {
+            best = Some((worth, id, item.unwrap_or_default()));
         }
     }
-    let Some((worth, id)) = best else {
+    let Some(((gain, worth), id, item)) = best else {
         player.story.loot.chosen.clear();
         return Ok(Some(Step::Waited("no reward to choose".into())));
     };
-    log_info!(LOG, "choosing a reward worth {worth} gold");
+    log_info!(LOG, "choosing a reward, {item}: it betters one of the party by {gain:.1}, and is worth {worth} gold");
     player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
     player.story.loot.chosen.push(id);
     player.story.loot.choosing = Some(Instant::now());
     Ok(Some(Step::Acted("chose a reward".into())))
 }
 
-/// The gold the thing a reward's choice (the button `id`) holds is worth, 0 when that cannot be told.
-fn worth_of(player: &mut Player, id: i64) -> Result<i64, BridgeError> {
-    let Ok(data) = player.bridge.ui_data_at(id, &["Object"]) else { return Ok(0) };
-    let Some(item) = data.value("EntityUUID").and_then(Value::as_str) else { return Ok(0) };
+/// The thing a reward's choice (the button `id`) holds, where that can be told.
+fn held_by(player: &mut Player, id: i64) -> Option<String> {
+    let data = player.bridge.ui_data_at(id, &["Object"]).ok()?;
+    data.value("EntityUUID").and_then(Value::as_str).map(str::to_string)
+}
+
+/// The gold `item` is worth, 0 when that cannot be told.
+fn worth_of(player: &Player, item: &str) -> Result<i64, BridgeError> {
     Ok(player.bridge.query("ItemGetGoldValue", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
 }
 

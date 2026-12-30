@@ -520,7 +520,7 @@ fn go_for(player: &mut Player, host: &str, here: Pos, mut standing: Vec<(&'stati
         log_info!(LOG, "one of the best pieces of the land, {}, is to be had {long:.0} m off: the party goes for it ({})", prize.piece, prize.held);
         let tried = player.story.gear.prizes.tried.entry(prize.held).or_insert((0, Instant::now()));
         *tried = (tried.0 + 1, Instant::now());
-        player.story.loot.finds.go_for(prize.held);
+        player.story.loot.finds.go_for(prize.held, long);
         return Ok(true);
     }
     Ok(false)

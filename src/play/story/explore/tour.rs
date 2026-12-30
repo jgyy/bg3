@@ -210,6 +210,7 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
         explorer.everywhere && walk <= FAR_TRIP && explorer.route.contains_key(&(t.key[0], t.key[1])) && !explorer.unreached.1.contains(&t.key) && worth_walking(Some(level), open, t, walk, true)
     };
     let taken = |stop: &Stop, walk: f64| match stop {
+        _ if explorer.leftovers && !ship && walk > super::regions::LEFT_TRIP => false,
         Stop::Tool(_) if quests && !ship => walk <= super::tinker::TOOL_TRIP,
         Stop::Thing(Had::Loose, _) if quests && !ship => walk <= LOOSE_TRIP,
         // (Bare ground far off is no trip of its own where a guide tells what the land holds, nor is a mere way in: what it leads into has places of its own.)

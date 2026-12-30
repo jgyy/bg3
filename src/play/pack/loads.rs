@@ -145,6 +145,10 @@ fn shared_out(stacks: &[f64], loads: &[(f64, f64)], giver: usize) -> Vec<(usize,
 /// Has the strongest of `members` take over what weighs most on the one farthest over what it is to carry (see [`Thing::lendable`]): the step, or
 /// None where nobody is over it, has such things, or has room for them.
 pub(super) fn lend(player: &mut Player, members: &[String], pressed: bool) -> Result<Option<Step>, BridgeError> {
+    // (Nor while things are laid where the story wants them: handed on as the host stood by its place, each of the monastery's three weapons was laid two and three times over, 2026-12-30.)
+    if !pressed && player.story.current().is_some_and(|o| matches!(o.goal, story::walkthrough::Goal::Lay(_))) {
+        return Ok(None);
+    }
     let weights = weights(player);
     let mut loads = Vec::with_capacity(members.len());
     for member in members {

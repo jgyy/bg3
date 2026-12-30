@@ -108,7 +108,7 @@ pub(crate) fn casts(who: &str) -> bool {
 /// The flag the camp sets for its night (talks around the fire, then sleep).
 const NIGHT: &str = "GLO_CAMP_State_NightMode_fb53edc2-9a89-4ad2-af83-20b5fe425cdd";
 /// Answers that ask Withers to raise the fallen.
-const RAISE: &[&str] = &["resurrect", "raise", "revive", "bring back", "fallen"];
+const RAISE: &[&str] = &["here's the gold", "resurrect", "raise", "revive", "bring back", "fallen"];
 
 /// How far around the host the camp's people are.
 const CAMP: f64 = 40.0;

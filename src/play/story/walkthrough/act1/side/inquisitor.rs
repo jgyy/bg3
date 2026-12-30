@@ -211,12 +211,22 @@ pub(crate) const LINE: &[Objective] = &[
         focus: &["S_CRE_SecurityOfficer01", "S_CRE_SecurityOfficer02", "S_CRE_IntelligenceOfficer03", "S_CRE_IntelligenceOfficer04", "S_CRE_Templar_"],
         ..plain("strike the Inquisitor down", "CRE_Main_A", Goal::Attack(INQUISITOR), Done::Either(&Done::Flag(FALLEN), &Done::Dead(INQUISITOR)))
     },
-    Objective { optional: true, ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), needs: Some(&Done::Flag(TURNED)), ..plain(TURNED_HUNT, "CRE_Main_A", Goal::Hunt, Done::GivenUp(TURNED_HUNT)) },
+    // (Not from the chamber of the Blood, which no walk leads out of: taken up there with the mace in hand, it had six of the warriors out of reach and was given up, and the party came back among
+    // them for the infirmary's parasites a minute later, 2026-12-30.)
+    Objective {
+        optional: true,
+        ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
+        needs: Some(&Done::Both(&Done::Flag(TURNED), &Done::Far(super::lathander::PANEL, BLOOD_WIDE))),
+        ..plain(TURNED_HUNT, "CRE_Main_A", Goal::Hunt, Done::GivenUp(TURNED_HUNT))
+    },
 ];
 
 /// Its halls, dormitories and stores with nobody left to mind: come back for later they are a land away. (After the infirmary's parasites, where the hunt ends: explored first, the party went out
 /// by the upper floor, by the map to the entrance and 146 m back down for them, 2026-12-29.)
 pub(crate) const HALLS: &[Objective] = &[Objective { optional: true, needs: Some(&Done::Flag(TURNED)), ..plain(TURNED_HALLS, "CRE_Main_A", Goal::Explore, Done::GivenUp(TURNED_HALLS)) }];
+
+/// How far the chamber of the Blood of Lathander and the corridor before it reach from its panel, in metres (the crèche's halls begin some 150 m off).
+const BLOOD_WIDE: f64 = 100.0;
 
 /// How far the rocks of the Astral Prism reach from the guardian's cave, in metres (the crèche lies some 1,100 m off).
 const PRISM_WIDE: f64 = 150.0;

@@ -461,7 +461,13 @@ pub(in crate::play::combat) fn join_fight(player: &mut Player) -> Result<bool, B
                     }
                     // (Or its way is shut by a jump refused: the three on a ledge over the host's fight with the necromancer's dead were let be after ten seconds, 2026-12-29.)
                     log_info!(LOG, "{m} does not come to the fight: another way over is looked for");
-                    player.travel.chart.try_afresh();
+                    // (Once: with the landings refused and the jumps given up forgotten each time, Shadowheart and Lae'zel were told one jump under the monastery's brewery thirty times over
+                    // while two fought seventeen, 2026-12-30.)
+                    if *times == 1 {
+                        player.travel.chart.try_afresh();
+                    } else {
+                        player.travel.chart.leave_jump_of(&m);
+                    }
                 }
                 if let Some(stands) = stands {
                     player.combat.joined_from.insert(m.clone(), stands);

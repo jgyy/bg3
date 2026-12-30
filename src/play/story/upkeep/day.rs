@@ -30,6 +30,8 @@ enum Aim {
     One(&'static str),
     /// a spot beside its caster (what is called appears there)
     Spot,
+    /// its caster, for the weapon they hold: what it leaves is on that
+    Blade,
 }
 
 /// A spell that lasts the day.
@@ -44,8 +46,11 @@ struct DaySpell {
     aim: Aim,
 }
 
+/// What an element laid on a weapon is called, one for each element.
+const ELEMENTS: [&str; 5] = ["ELEMENTAL_WEAPON_ACID", "ELEMENTAL_WEAPON_COLD", "ELEMENTAL_WEAPON_FIRE", "ELEMENTAL_WEAPON_LIGHTNING", "ELEMENTAL_WEAPON_THUNDER"];
+
 /// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
-const DAY_SPELLS: [DaySpell; 9] = [
+const DAY_SPELLS: [DaySpell; 10] = [
     // (A githyanki's knowledge of the astral plane, for nothing and till the next long rest: Persuasion, Deception, Intimidation and Performance are Lae'zel's trade for the day, who speaks for
     // the party with a Charisma of 8. "Improve chances", the user, 2026-12-27, of the rolls that bring the companions round to their tadpoles.)
     DaySpell { spell: "Shout_AstralKnowledge_Charisma", statuses: &["ASTRAL_KNOWLEDGE_CHARISMA"], slot: 0, aim: Aim::Oneself },
@@ -59,6 +64,8 @@ const DAY_SPELLS: [DaySpell; 9] = [
     DaySpell { spell: "Target_Fiendish_Resilience_Slashing", statuses: &["FIENDISH_RESILIENCE_SLASHING"], slot: 0, aim: Aim::Oneself },
     DaySpell { spell: "Target_MageArmor", statuses: &["MAGE_ARMOR"], slot: 1, aim: Aim::Unarmoured },
     DaySpell { spell: "Shout_Aid", statuses: &["AID_5", "AID_4", "AID_3", "AID"], slot: 4, aim: Aim::Oneself },
+    // (The Drakethroat Glaive's: a point to hit and a die of an element on every blow, for nothing.)
+    DaySpell { spell: "Target_MAG_ElementalWeapon", statuses: &ELEMENTS, slot: 0, aim: Aim::Blade },
     DaySpell { spell: "Target_DeathWard", statuses: &["DEATH_WARD"], slot: 4, aim: Aim::One(GALE) },
 ];
 /// What something worn gives back once between long rests, in the order it is used: the skill, the one of its things it is used up with (an amulet's choice of slots is one choice), and what it
@@ -183,7 +190,14 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
                 Aim::One(one) => members.iter().find(|m| guid(m) == guid(one)).unwrap_or(member).clone(),
                 _ => member.clone(),
             };
-            if bears(player, &target, day.statuses)? || day.aim == Aim::Unarmoured && !(gear::wards_itself(player, member)? && gear::unarmoured(player, member)?) {
+            let bearer = match day.aim {
+                Aim::Blade => match gear::in_hand(player, member)? {
+                    Some(blade) => blade,
+                    None => continue,
+                },
+                _ => target.clone(),
+            };
+            if bears(player, &bearer, day.statuses)? || day.aim == Aim::Unarmoured && !(gear::wards_itself(player, member)? && gear::unarmoured(player, member)?) {
                 continue;
             }
             let Some(paid) = payable(player, member, day.spell, &cost, 0.0)?.filter(|paid| paid.slot.is_none_or(|slot| slot <= day.slot)) else { continue };
@@ -199,7 +213,7 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
             }
             log_info!(LOG, "{member} casts {order} for the day{}", if target == *member { String::new() } else { format!(", on {target}") });
             player.combat.ledger.charge(member, &paid, day.spell);
-            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, target), paid, order: (order, player.state.cursor) });
+            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, bearer), paid, order: (order, player.state.cursor) });
             // (Looked at again soon: whether it took hold, and the next of the day's spells.)
             player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
             return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));

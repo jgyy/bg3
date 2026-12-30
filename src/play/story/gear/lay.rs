@@ -38,6 +38,8 @@ const CLEAR: (f64, f64) = (1.5, 2.2);
 const TRIES: (u32, u32) = (8, 4);
 /// How long the story is given to take notice of a thing laid, and how long a step aside takes.
 const NOTICED: Duration = Duration::from_millis(1200);
+/// How long a thing handed over takes to lie in the other's pack.
+const HANDED: Duration = Duration::from_millis(250);
 
 /// How long what the party carries of a kind is taken to be as it was looked at.
 const KIND_AGE: Duration = Duration::from_secs(20);
@@ -128,8 +130,13 @@ fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Op
                     (item, "steps aside for")
                 } else {
                     let owner = player.bridge.query("GetInventoryOwner", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+                    // (In its own pack first, which takes the game a moment: told to drop it in the same breath, it drops nothing, and the thing was laid again two seconds on, 2026-12-30.)
                     if !owner.is_some_and(|owner| same(&owner, who)) {
+                        log_info!(LOG, "{name}: {who} takes {item} over to lay it");
                         player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
+                        laying.at = Instant::now().checked_sub(NOTICED.saturating_sub(HANDED)).unwrap_or(laying.at);
+                        player.story.gear.laid = Some(laying);
+                        return Ok(Some(Step::Acted(format!("{name}: takes one over"))));
                     }
                     player.bridge.call("DropTo", &[json!(item), json!(there[0]), json!(height), json!(there[2])])?;
                     laying.item = Some(item.clone());

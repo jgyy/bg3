@@ -180,8 +180,12 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
     let least = super::threshold(player, obj)?;
     // (What mends itself is whole again before every round but the one that breaks it.)
     let mends = things::mends(player, obj)?;
+    // (What has no life left and stands all the same has taken all a blow can do to it, once more to be sure: the rusted statue of the creche, loose by the first, was struck three times over,
+    // 2026-12-30.)
     let most = if mends {
         VOLLEYS
+    } else if life == Some(0) {
+        1
     } else if least.is_some() {
         2 * IN_VAIN
     } else {

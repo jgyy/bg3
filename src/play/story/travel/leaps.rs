@@ -320,10 +320,20 @@ fn led_round(closing: &mut Option<Closing>, at: Pos, to: Pos) -> Option<Pos> {
     }
 }
 
+/// How long one who has landed stands at the least before the walk ordered as it landed is ordered again.
+const LOST_AFTER: Duration = Duration::from_millis(450);
+
+/// Whether the walk `w` was ordered as the walker came down from a jump, at `landed`, and lost: the game drops what is ordered while the jumper picks itself up. (Waited for till it was taken for
+/// stalled, two seconds went by after 36 of a day's 206 jumps, and the way was found anew each time, 2026-12-30.)
+fn lost_on_landing(landed: Option<Instant>, w: &Walk) -> bool {
+    !w.leap && landed.is_some_and(|t| w.ordered >= t && t.elapsed() < super::LANDING) && w.moved.elapsed() >= LOST_AFTER
+}
+
 /// Whether the walk `w` of `who` was broken off by a spell of its own: one cast to its end since the walk was ordered, or since the walker was last seen to move. (The engine does one thing
 /// after the other, and drops the walk for the spell: with each of the day's spells called on the way the party stood five seconds until the walk was taken for stalled, 2026-12-29.)
 pub(super) fn cut_by_a_cast(player: &Player, who: &str, w: &Walk) -> bool {
-    player.state.casts.get(guid(who)).and_then(|casts| casts.last()).is_some_and(|cast| cast.at > w.ordered && w.moved.elapsed() >= Duration::from_millis(250))
+    lost_on_landing(player.travel.landed, w)
+        || player.state.casts.get(guid(who)).and_then(|casts| casts.last()).is_some_and(|cast| cast.at > w.ordered && w.moved.elapsed() >= Duration::from_millis(250))
 }
 
 /// Whether the host, `who`, now at `at`, was led away from the end of its walk, `to` (see [`led_round`]): it is stopped where it
@@ -437,6 +447,18 @@ pub(crate) fn led_ones_turned_away(player: &mut Player) -> Result<(), BridgeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walk_ordered_as_the_jumper_lands_is_ordered_again() {
+        let now = Instant::now();
+        let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).unwrap_or(now);
+        let walk = |ordered: u64, leap: bool| Walk { to: [5.0, 0.0, 0.0], last: [0.0; 3], moved: ago(ordered), looked: now, leap, ordered: ago(ordered) };
+        assert!(lost_on_landing(Some(ago(600)), &walk(590, false)));
+        assert!(!lost_on_landing(Some(ago(200)), &walk(190, false)), "it picks itself up still");
+        assert!(!lost_on_landing(Some(ago(600)), &walk(700, false)), "ordered before it landed");
+        assert!(!lost_on_landing(Some(ago(600)), &walk(590, true)), "a jump or a climb");
+        assert!(!lost_on_landing(Some(ago(9000)), &walk(8900, false)) && !lost_on_landing(None, &walk(600, false)), "no jump of late");
+    }
 
     #[test]
     fn one_sent_over_a_gap_is_back_once_beside_another() {

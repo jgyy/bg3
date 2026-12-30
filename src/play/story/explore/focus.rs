@@ -126,6 +126,12 @@ fn last_pass(name: &str, land: &str) -> bool {
     !MAIN_LINE[at + 1..].iter().any(|o| o.level == land && matches!(o.goal, Goal::Explore))
 }
 
+/// The areas of `land` the pass `name` is named for.
+pub(super) fn own(player: &Player, name: &str, land: &str) -> Vec<Area> {
+    let listed: &[&str] = NAMED.iter().find(|(pass, _)| *pass == name).map_or(&[], |(_, areas)| areas);
+    player.travel.chart.maps.areas_read().iter().flat_map(|all| all.iter()).filter(|a| a.land == land && listed.contains(&a.listed.as_str())).cloned().collect()
+}
+
 /// Whether `tile` lies in one of `areas`.
 fn in_any(tile: &Tile, areas: &[&Area]) -> bool {
     areas.iter().any(|a| a.holds(tile.spot))

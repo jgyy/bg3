@@ -169,6 +169,10 @@ pub(super) fn extras(player: &mut Player, who: &str, level: &str, from: Pos, nam
         Some(_) => player.story.explore.cut_off.1 = None,
         None => {}
     }
+    // (Nor is a marker or a buried chest gone back for across a land all but seen.)
+    if player.story.explore.leftovers {
+        return shrines(player, who, level, from, name);
+    }
     if let Some(step) = quests(player, who, level, from, name, None)? {
         return Ok(Some(step));
     }

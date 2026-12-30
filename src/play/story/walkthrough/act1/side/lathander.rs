@@ -26,7 +26,7 @@ use crate::play::story::gear::Laid;
 /// The Dawnmaster's Crest, the key to the panel (Act1b_CRE_Lance.txt:1126; given by the puzzle's bag).
 const CREST: &str = "S_CRE_DawnmasterCrest_b0b3322f-c707-4f96-a3c9-ab4265a7452a";
 /// The Lance's control panel in the Blood's chamber: what the crest is set in.
-const PANEL: &str = "S_CRE_LanceRooftopControlPanel_6f85585b-0c85-4247-b13f-2ce8de6ce7cc";
+pub(crate) const PANEL: &str = "S_CRE_LanceRooftopControlPanel_6f85585b-0c85-4247-b13f-2ce8de6ce7cc";
 /// The Blood of Lathander, the amber mace (Act1b_CRE_Lance.txt:376).
 const BLOOD: &str = "S_CRE_BloodOfLathander_e26f0c19-6185-43a7-b7f7-7155b936c59c";
 /// The note to the next Dawnmaster in the puzzle's bag (Act1b_CRE_WeaponsPuzzle.txt, its use sets "DiscoveredLathanderNote").
@@ -84,7 +84,7 @@ const LOST: [&str; 2] = [CAPTAIN_FIGHT, COUNTDOWN];
 /// Set once the Lance is disarmed by the crest (Act1b_CRE_Lance.txt:1131).
 const DISARMED: &str = "CRE_Lance_State_Disarmed_a17b9bbd-43e1-4ba2-8f88-a33ecdb07a96";
 /// Set once the Blood has been taken (Act1b_CRE_Lance.txt:376).
-const BLOOD_TAKEN: &str = "CRE_BloodOfLathander_Event_TakenBlood_baf03563-0160-4e9d-833b-92b42c1a7cb8";
+pub(crate) const BLOOD_TAKEN: &str = "CRE_BloodOfLathander_Event_TakenBlood_baf03563-0160-4e9d-833b-92b42c1a7cb8";
 /// Set once the party has come out of the traps' corridor (the flag of its exit area, the journal's "GotThroughTraps").
 const THROUGH_TRAPS: &str = "CRE_BloodOfLathander_Event_ExitTrapsArea_1803b51d-2cb9-4000-813b-be2f51d4211a";
 /// The place the traps' corridor ends in: stood in, it sets [`THROUGH_TRAPS`].
