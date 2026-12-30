@@ -122,6 +122,8 @@ pub struct Gear {
     dressed: (Vec<String>, u32),
     /// since when the party is in its camp
     camped: Option<Instant>,
+    /// who was of the party and how many things lay in the camp's chest when it was last looked through: nothing new in it, it is not walked to
+    seen_through: Option<(Vec<String>, usize)>,
     /// since when the host walks up to the camp's chest in this stay
     to_chest: Option<Instant>,
     /// what was sent to the camp's chest to learn which chest it is

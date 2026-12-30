@@ -240,6 +240,18 @@ impl Warned {
     }
 }
 
+/// Whether one of the party stands on guarded ground of its land whose name begins with `whose`.
+pub(crate) fn stands_on(player: &mut Player, whose: &str) -> Result<bool, BridgeError> {
+    let Some(map) = player.state.level.as_deref().and_then(|level| player.travel.chart.maps.peek(level)) else { return Ok(false) };
+    let boxes: Vec<[f64; 6]> = map.guarded.iter().filter(|(name, _)| name.starts_with(whose)).map(|(_, boxed)| *boxed).collect();
+    for who in crate::play::story::party(player)? {
+        if player.bridge.position(&who)?.is_some_and(|at| within(&boxes, at)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Heeds a guard's warning: where the talk `talk` running now is one about a crime and the host stands on guarded ground, that
 /// ground is kept out of from now on.
 pub(crate) fn heed(player: &mut Player, talk: i64) -> Result<(), BridgeError> {
@@ -249,10 +261,13 @@ pub(crate) fn heed(player: &mut Player, talk: i64) -> Result<(), BridgeError> {
     if crime.and_then(|a| a.get(1).and_then(Value::as_i64)) != Some(1) {
         return Ok(());
     }
+    // (But for the goblins' with their leaders dead: whoever warns the party off there is fought, see `dialog::scenes::prey_on_guard`.)
+    let prey = player.bridge.flag(crate::play::story::walkthrough::LEADERS_DEAD, crate::play::story::NULL_GUID)?;
+    let grounds: Vec<(String, [f64; 6])> = map.guarded.iter().filter(|(name, _)| !(prey && name.starts_with("S_GOB_"))).cloned().collect();
     // (Each of the party may be the one caught.)
     for who in crate::play::story::party(player)?.into_iter().chain([host]) {
         let Some(at) = player.bridge.position(&who)? else { continue };
-        for name in player.story.explore.warned.note(&level, at, &map.guarded) {
+        for name in player.story.explore.warned.note(&level, at, &grounds) {
             log_info!(LOG, "warned off {name}, guarded ground: kept out of from now on");
         }
     }

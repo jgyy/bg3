@@ -57,6 +57,7 @@ pub(super) fn hoard(player: &mut Player, host: &str) -> Result<Vec<(String, Stri
         .filter(|(item, stat)| gifts.contains_key(stat) && wearable_by_name(item) && wearable_by_name(stat) && !walkthrough::needed(item))
         .collect();
     log_info!(LOG, "the camp's chest holds {total} things, {} of them to wear or to fight with", held.len());
+    player.story.gear.seen_through = Some((party(player)?, total));
     player.story.gear.hoard = Some((Instant::now(), held.clone()));
     Ok(held)
 }
@@ -90,7 +91,12 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
         }
     }
     let members = party(player)?;
-    if player.story.gear.dressed.0 != members && player.story.gear.dressed.1 < DRESSINGS {
+    // (Nothing came to it and nobody to the party since it was last looked through: no walk to it.)
+    let new = |player: &mut Player| -> Result<bool, BridgeError> {
+        let Some(chest) = player.pack.chest.clone() else { return Ok(true) };
+        Ok(player.story.gear.seen_through.as_ref() != Some(&(members.clone(), player.bridge.inventory(&chest)?.len())))
+    };
+    if player.story.gear.dressed.0 != members && player.story.gear.dressed.1 < DRESSINGS && new(player)? {
         if let Some(step) = up_to_it(player, host)? {
             return Ok(Some(step));
         }

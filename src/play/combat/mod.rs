@@ -181,6 +181,12 @@ pub struct Turn {
     used: Vec<String>,
     /// whether the member is silenced now (it casts nothing that takes words)
     silenced: bool,
+    /// whether the bonus action is held back for the step out from under Grym's hammer, and how many of them (see [`plans`])
+    held_back: bool,
+    /// (see `held_back`)
+    spared: u32,
+    /// since when it waits by the hammer's lever for that step
+    awaits: Option<Instant>,
     /// whether the way out of that silence was sought in vain, or gone as far as it goes, this turn
     mute: bool,
     /// how many orders the game refused
@@ -342,6 +348,8 @@ pub struct Combat {
     pub sparing: bool,
     /// when the party was last looked at for guardians still about it with no fight on
     pub(super) called_off: Option<Instant>,
+    /// who hid in the fight under way, or in the one just over, and is to come out of it after
+    hid: Option<String>,
     /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
     /// has taken at it
     to_draw: Option<(Vec<String>, u32)>,
@@ -490,6 +498,9 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
     if let Some((radius, at)) = moves::lying(spell).zip(player.bridge.position(target)?) {
         player.combat.laid.grounds.push((at, radius));
     }
+    if spell == moves::rogue::HIDE.0 {
+        player.combat.hid = Some(who.to_string());
+    }
     t.doing = Some(Doing {
         since: Instant::now(),
         seq: player.state.cursor,
@@ -609,6 +620,10 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let foes = if posted { plans::drawn(player, who, foes)? } else { foes };
     let movement = if posted || story::gear::forge::flooded(player, who)? { 0.0 } else { arts::metres(player, who, t)? };
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
+    // (A rogue's sneak attack lands on whoever another of the party stands beside.)
+    if focus.is_empty() {
+        focus.extend(moves::rogue::prey(player, who, t, &foes, reach)?);
+    }
     // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once all stand.)
     if let Some(struck) = player.combat.last_target.clone().filter(|struck| foes.iter().any(|f| f.name == *struck && f.seen && f.distance <= reach && !f.asleep)) {
         focus.push(struck);
@@ -686,6 +701,11 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     }
     if let Some(step) = closing::keep(player, who, t, objective, movement)?.map_or_else(|| arts::ward(player, who, t, &foes), |step| Ok(Some(step)))? {
         return Ok(Some(step));
+    }
+    if free && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if let Some(step) = moves::rogue::turn(player, who, t, &to_shoot_at(&foes, objective), focus)? {
+            return Ok(Some(step));
+        }
     }
     if t.bonus > 0 && t.blows == 0 && !moves::quickens(player, who, t, &foes)? {
         // (A spiritual weapon's blows kill: it is not set on those to be knocked out.)

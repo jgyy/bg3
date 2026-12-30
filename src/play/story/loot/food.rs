@@ -85,9 +85,10 @@ pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeErro
     Ok(reach_for(supplies, afield, if player.story.lead.quests { FEW_NIGHTS } else { HUNGRY }))
 }
 
-/// The stock from which a party that plays for its quests leaves food where it lies: ten nights. (Two dozen mugs and bottles of an inn's bar were picked up one by one, half a minute long, with
+/// The stock from which a party that plays for its quests leaves food where it lies: six nights (ten, and a dozen half-eaten apples were picked up one by one on the way to Karlach, 14 seconds
+/// long, with seven nights in hand, 2026-12-30). (Two dozen mugs and bottles of an inn's bar were picked up one by one, half a minute long, with
 /// eleven nights in hand, 2026-12-27.)
-const NIGHTS_ENOUGH: i64 = 400;
+const NIGHTS_ENOUGH: i64 = 240;
 
 /// The same in the last act, whose nights are few: four. (Ten bottles and a jug of the Elfsong's cellar were picked up on the way through it, with six nights in hand: "fix all the idling and
 /// walking around doing nothing", the user, 2026-12-28.)

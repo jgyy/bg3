@@ -979,10 +979,10 @@ mod tests {
         assert_eq!(refused.failing_jumps().1, [(String::new(), vec![[50.0, -1.0, -700.0]])].into());
         let landing = [77.75, 17.0, -238.25];
         let (here, there) = ([40.0, 0.0, 40.0], [90.0, 0.0, 90.0]);
-        assert!((1..climbing::REFUSALS).all(|_| refused.once_more(here, landing)), "refused a few times: ordered again");
-        assert!(refused.once_more(there, [0.0, 0.0, 0.0]) && !refused.once_more(here, landing) && refused.once_more(here, landing), "each on its own, afresh once given up");
-        assert!((2..climbing::REFUSALS).all(|_| refused.once_more(here, [60.0, 0.0, 0.0])), "wherever to, from one spot");
-        assert!(!refused.once_more(here, [0.0, 0.0, 60.0]), "the last time in a row from one spot it is none, wherever to");
+        assert!((1..climbing::REFUSALS).all(|_| refused.once_more(here, landing, false)), "refused a few times: ordered again");
+        assert!(refused.once_more(there, [0.0, 0.0, 0.0], false) && !refused.once_more(here, landing, false) && refused.once_more(here, landing, false), "each on its own, afresh once given up");
+        assert!((2..climbing::REFUSALS).all(|_| refused.once_more(here, [60.0, 0.0, 0.0], false)), "wherever to, from one spot");
+        assert!(!refused.once_more(here, [0.0, 0.0, 60.0], false), "the last time in a row from one spot it is none, wherever to");
         assert_eq!(refused.no_jumps().len(), 1);
         let mut again = Chart::default();
         let kept: (jumps::Spots, jumps::Spots) = ([(String::new(), vec![[1.0, 0.0, 1.0]])].into(), [("other".to_string(), vec![[50.0, -1.0, -700.0]])].into());

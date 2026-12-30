@@ -269,7 +269,7 @@ pub(crate) fn make_room(player: &mut Player, from: Pos, ahead: &[Pos]) -> Option
 /// its nearest ground and ordered as it was: the game walked the host back up to the ledge it had come down from, the others were called up after it, and down and up it went again on each of the
 /// terraces by Rivington's well, for eighty seconds: "stuck looping fix it", the user, 2026-12-27.)
 fn ground_aside(player: &Player, from: Pos, spot: Pos) -> Option<Pos> {
-    let near = chart::ground_about(player, spot, OFF_SPOT, 0.5).into_iter().filter(|p| (p[1] - from[1]).abs() <= LEVEL_WITH);
+    let near = chart::ground_about(player, spot, OFF_SPOT, 0.5).into_iter().filter(|p| (p[1] - from[1]).abs() <= LEVEL_WITH && !super::harm::lava::on(player, *p));
     let there = near.min_by(|a, b| flat_distance(*a, spot).total_cmp(&flat_distance(*b, spot)))?;
     (chart::clear(player, from, there) == Some(true)).then_some(there)
 }
@@ -621,7 +621,7 @@ fn comes_over(player: &mut Player, stray: &str, host: &str) -> Result<bool, Brid
 }
 
 /// How far from the host one is who has stayed behind on the far side of a passage, at the least, in metres.
-const PASSAGE_OFF: f64 = 150.0;
+pub(super) const PASSAGE_OFF: f64 = 150.0;
 /// How long one called back has been called before it is seen whether a way joins it and the host at all.
 const CALLED_FOR: Duration = Duration::from_secs(3);
 /// How long the host waits for one no way joins it to, with no journey by the map to be had, before it goes on.
@@ -757,7 +757,13 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         // together, each from wherever it stands. One on a ledge the host's jumps did not land on was gone back for five minutes, jump
         // after jump, with the lever the party came for in sight.)
         let long = player.travel.recalls.get(&stray).and_then(|r| r.fetched).is_some_and(|t| t.elapsed() > FETCH_BY_MAP) || back_again(player, &stray)?;
-        if long && waypoint::start(player, GATHERING) {
+        // (As near as the map leads already, a ledge below it: it comes over itself, or all are brought together by the map, at once. Astarion walked on the spot for forty seconds, four metres
+        // under Wyll, before that was thought of, 2026-12-30.)
+        let at_the_end = player.bridge.position(host)?.is_some_and(|here| player.travel.chart.at_its_end(&stray, here));
+        if at_the_end && comes_over(player, &stray, host)? {
+            return Ok(Some(Step::Acted(format!("{stray} comes over to the host"))));
+        }
+        if (long || at_the_end) && waypoint::start(player, GATHERING) {
             player.travel.gone_back.clear();
             log_info!(LOG, "{stray} is not come at by going back for it: by the map to a waypoint, where the party is set down together");
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));

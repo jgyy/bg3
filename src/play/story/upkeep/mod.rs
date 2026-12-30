@@ -364,10 +364,10 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // an hour, "going back to camp doing nothing", the user, 2026-12-18). (And those the party fell to worn are worth another try
     // once it is whole: once a level.)
     if player.story.current().is_some_and(|o| o.goal == Goal::Hunt) {
-        let worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full;
+        let level = player.bridge.level(host)?;
+        let worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full && !level.is_some_and(|level| player.story.hunt.no_match(level, &player.state.dead));
         if worn && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
             log_info!(LOG, "the camp has a night's supplies to spare and the party is worn ({left:.0} of {full:.0} spell slots left): long rest before the hunt");
-            let level = player.bridge.level(host)?;
             if player.story.upkeep.retried != level && !player.story.hunt.too_strong.is_empty() {
                 log_info!(LOG, "rested whole, the party may fight again the enemies it fell to");
                 player.story.upkeep.retried = level;
@@ -398,11 +398,12 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
                 tired |= max > 0 && hp > 0 && (hp as f64) < rules.share(FRESH) * max as f64;
             }
         }
-        if tired && short_left && nights::breather_due(player) {
+        worn &= crate::play::trade::supplies(player)? >= crate::play::trade::NIGHT;
+        // (No short rest where a night is to be slept all the same.)
+        if tired && !worn && short_left && nights::breather_due(player) {
             log_info!(LOG, "{name}: a hard fight ahead and somebody is not at its best: short rest first");
             return Ok(Some(Rest::Short));
         }
-        worn &= crate::play::trade::supplies(player)? >= crate::play::trade::NIGHT;
         if worn {
             // (Told once; counted as taken once it was asked for, see `step`: a rest called for while the game
             // was saving used to be forgotten, and the party went into the hard fight as it was.)
@@ -483,7 +484,7 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // a while means somebody is to be spoken to first.
     // (What the party has no use for is laid in the camp's chest first, the host standing by it, and the books in it not read in this save taken
     // out to read, the achievement "Bookworm".)
-    if let Some(step) = camp::stow(player, host)? {
+    if let Some(step) = camp::stow(player, host)?.map_or_else(|| camp::dress(player, host), |s| Ok(Some(s)))? {
         return Ok(Some(step));
     }
     // (And a ball thrown for Scratch to fetch, the achievement "Fetch Quest".)

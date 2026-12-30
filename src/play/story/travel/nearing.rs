@@ -252,7 +252,7 @@ const OFF_IT: (f64, f64, f64) = (1.2, 3.0, 1.0);
 
 /// The ground about a `landing` to step aside to for one who stands at `from`: the farthest of it with a clear line there.
 pub(super) fn off_the_landing(player: &Player, landing: Pos, from: Pos) -> Option<Pos> {
-    let level = |p: &Pos| (p[1] - from[1]).abs() <= OFF_IT.2 && flat_distance(*p, landing) >= OFF_IT.0;
+    let level = |p: &Pos| (p[1] - from[1]).abs() <= OFF_IT.2 && flat_distance(*p, landing) >= OFF_IT.0 && !super::harm::lava::on(player, *p);
     let mut near: Vec<Pos> = chart::ground_about(player, landing, OFF_IT.1, 0.5).into_iter().filter(level).collect();
     near.sort_by(|a, b| flat_distance(*b, landing).total_cmp(&flat_distance(*a, landing)));
     near.into_iter().find(|p| chart::clear(player, from, *p) == Some(true))

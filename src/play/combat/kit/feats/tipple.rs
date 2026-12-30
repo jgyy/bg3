@@ -38,7 +38,8 @@ fn prey(foes: &[Foe]) -> bool {
 
 /// The bottle `who`, a bonus action to spare, drinks out of its own pack to be drunk at its next blows, while "Punch Drunk" is not had.
 pub(super) fn tipple(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
-    if !prey(foes) || player.steam.had(PUNCH_DRUNK) {
+    // (Once is enough: a thief's two bonus actions were both drunk away, 2026-12-30.)
+    if !prey(foes) || player.steam.had(PUNCH_DRUNK) || player.bridge.has_status(who, "DRUNK")? {
         return Ok(None);
     }
     let asked: Vec<(&str, &str)> = CHEAP.iter().map(|template| (*template, who)).collect();

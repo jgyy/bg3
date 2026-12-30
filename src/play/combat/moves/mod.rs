@@ -9,6 +9,7 @@
 //! The areas are chosen among the [blasts], which know whom a burst must not catch; everything else here.
 
 mod read;
+pub(super) mod rogue;
 pub(super) mod slayer;
 pub(crate) mod things;
 pub(super) mod veiled;
@@ -262,11 +263,19 @@ fn best(player: &Player, who: &str, skills: Vec<(&'static Move, Cost)>, enemy: &
         if !meets(player, &enemy.name, &skill.asks, Some(enemy.hp))? {
             continue;
         }
+        // (A sneak attack, by its dice at this level, and only where the game allows one: elsewhere it is refused, and after two refusals it was left for the rest of the fight.)
+        let mut sharper = None;
+        if rogue::SNEAKS.contains(&skill.spell.as_str()) {
+            if !rogue::unawares(player, who, enemy)? {
+                continue;
+            }
+            sharper = Some(Move { hurt: rogue::dice(player.bridge.level(who)?.unwrap_or(1)), ..skill.clone() });
+        }
         let fresh = match &skill.status {
             Some(status) => !player.bridge.has_status(&enemy.name, status)?,
             None => true,
         };
-        let worth = does(skill, odds(player, who, skill, &enemy.name, badly), enemy.hp, fresh) - price(&cost);
+        let worth = does(sharper.as_ref().unwrap_or(skill), odds(player, who, skill, &enemy.name, badly), enemy.hp, fresh) - price(&cost);
         if found.as_ref().is_none_or(|(w, ..)| worth > *w) {
             found = Some((worth, skill, cost));
         }

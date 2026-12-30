@@ -34,6 +34,8 @@ const WALK_TIME: Duration = Duration::from_secs(20);
 const THERE: (f64, Duration) = (2.5, Duration::from_secs(4));
 /// How far from the spot of another's clear shot the host stands to go along to it, and how far from the thing itself such a spot is, in metres: no nearer, what is shot at may burst.
 const ALONG: (f64, f64) = (3.0, 6.0);
+/// How long the host goes along to another's clear shot before the other is sent on alone.
+const ALONG_TIME: Duration = Duration::from_secs(6);
 /// How much of the line to a thing, at its end, is the thing's own: rubble and doors are walls to the map themselves, in metres.
 const OWN: f64 = 2.0;
 
@@ -85,13 +87,20 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
     player.travel.heading(&towards, o.name);
     // (The host goes along with one of the others: whoever is linked to it follows it, and was drawn back from half way, every time. Gale went to and fro two metres from where he was to
     // cast from, the host still behind him, till the doll that hexed Mayrina was given up, 2026-12-29.)
+    // (The host first, and the other once it is there: the two went by one way of the map, each found at the other's end of it, and both were ordered on at every step. Gale stood four metres
+    // from his clear shot at the barrel in the counsellor's way till it was given up, fifteen seconds in the burning inn, 2026-12-30.)
     if let Some(host) = player.story.host().filter(|host| !same(host, who) && !o.stays && flat_distance(spot, at) > ALONG.1).map(str::to_string) {
-        if let Some(here) = player.bridge.position(&host)?.filter(|here| flat_distance(*here, spot) > ALONG.0) {
-            if chart::hop(player, &host, here, spot, &towards, o.name)? != Some(true) {
+        if let Some(here) = player.bridge.position(&host)?.filter(|here| flat_distance(*here, spot) > ALONG.0 && since.elapsed() < ALONG_TIME) {
+            if chart::hop(player, &host, here, spot, &format!("{towards}, along with who takes it"), o.name)? != Some(true) {
                 travel::walk_to(player, &host, spot, "bg3bot_stand")?;
             }
+            return Ok(Some(Step::Acted(format!("{}: going along to a clear shot", o.name))));
         }
     }
+    if player.story.shot.sent.as_ref().is_some_and(|(sent, at)| same(sent, who) && at.elapsed() < ORDERED_ON) {
+        return Ok(Some(Step::Waited(format!("{}: walking to a clear shot", o.name))));
+    }
+    player.story.shot.sent = Some((who.to_string(), Instant::now()));
     if chart::hop(player, who, from, spot, &towards, o.name)? != Some(true) {
         travel::walk_to(player, who, spot, "bg3bot_stand")?;
     }

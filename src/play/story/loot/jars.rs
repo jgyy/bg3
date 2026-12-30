@@ -19,6 +19,8 @@ use crate::play::{Player, Step};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.jars");
 
+/// How long after a thing was told to be picked up its vanishing is taken for that.
+const STACKED_FOR: Duration = Duration::from_secs(10);
 /// What the game makes the specimens of: a True Soul's parasite, and the Absolute's gift to her own.
 const JARS: [&str; 2] = ["UNI_TadpolePowerJar_1ec327be-3b7f-4502-9586-860e057e09ae", "UNI_TadpolePowerJar_Absolute_d1f2b294-fdf8-43df-8d11-19743077cb68"];
 /// How soon after a specimen the next is taken out (it is out of the crate by then).
@@ -243,6 +245,11 @@ impl Taking {
         }
         now.duration_since(self.ordered) < LED_FOR && now.duration_since(self.moved.1) < STANDS_FOR
     }
+}
+
+/// Whether `item`, told to be picked up a moment ago, is no more: one stack now with others of its kind in the pack.
+pub(crate) fn stacked(player: &Player, item: &str) -> Result<bool, BridgeError> {
+    Ok(player.story.loot.taking.as_ref().is_some_and(|t| t.item == item && t.ordered.elapsed() < STACKED_FOR) && !player.bridge.is("Exists", item)?)
 }
 
 /// Whether the engine still leads `who` to `item`, told to pick it up a moment ago. (Its way may lead off first, round a wall: the painting in the tombstone

@@ -433,6 +433,20 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     Ok(Some(Step::Acted("opened the camp's chest".into())))
 }
 
+/// At the camp's chest already, in the evening, dresses and arms the party out of it: the step, or None where the host is not by it or all have the best there is for them. (Seen to once the
+/// party was up again, it was a second walk to the chest every morning, 20 to 40 m, and four to eight seconds of it, 2026-12-30.)
+pub(super) fn dress(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if !super::super::gear::by_the_chest(player, host)? {
+        return Ok(None);
+    }
+    let step = super::super::gear::in_camp(player, host)?;
+    if step.is_some() {
+        // (Gone on with at the next look, not at the pace of the night's talks.)
+        player.story.upkeep.last_night = None;
+    }
+    Ok(step)
+}
+
 /// The template of Scratch's ball (the story's own is `S_FOR_Courier_Ball`).
 const BALL: &str = "LOOT_Toy_Ball_Small_530fd43f-4587-47ec-868d-e9120d6610f8";
 /// How many throws are made at most for the game of fetch.

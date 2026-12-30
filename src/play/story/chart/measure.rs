@@ -332,6 +332,16 @@ pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, Bridge
     Ok(super::super::waypoint::round_trip(player, who, from, &walks)? == Some(false))
 }
 
+impl super::Chart {
+    /// Whether the way being followed to `target` is walked to its end by one who stands at `from`, and ends short of it all the same.
+    pub(crate) fn at_its_end(&self, target: &str, from: Pos) -> bool {
+        self.way.as_ref().is_some_and(|way| way.target == target && way.short > ENDS_SHORT.0 && left_of(from, &way.legs) < ENDS_SHORT.1)
+    }
+}
+
+/// How far short of its target a way ends that does not lead to it, and how much of it is left where it is walked, in metres.
+const ENDS_SHORT: (f64, f64) = (2.5, 1.0);
+
 /// How much of a way's stretches is left to walk from `from`: from the one nearest it on. A door that leads elsewhere counts as the search for ways counts it, however far
 /// off it sets its user down. (Counted as far as it leads, the village 187 m from the spiders' depths by the ladder out of them was "1,037 m, not the 187 m it was chosen
 /// for", and a dozen stops above were left one after another, 2026-12-23.)

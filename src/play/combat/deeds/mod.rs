@@ -81,6 +81,9 @@ fn cast_after(player: &Player, who: &str, seq: i64) -> Option<Instant> {
     player.state.casts.get(guid(who))?.iter().rev().find(|c| c.seq > seq && !c.refused).map(|c| c.at)
 }
 
+/// How long an order the game tells nothing of is waited for, at the game's own speed.
+const UNBEGUN: Duration = Duration::from_secs(8);
+
 /// Whether what `who` was ordered is done with (landed, refused or timed out); a refusal is taken off the books.
 pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
     let Some(doing) = t.doing.as_mut() else { return Ok(true) };
@@ -101,7 +104,9 @@ pub(super) fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     t.refusal = None;
     let (landing, patience) = (paced(player, if doing.deed == Deed::Blow { LANDING.0 } else { LANDING.1 }), paced(player, doing.wait));
     let landed = refused || doing.done.is_some_and(|d| d.elapsed() >= landing);
-    if !landed && doing.since.elapsed() < patience {
+    // (What never even began is not waited for as long as what is under way: a blow ordered as a potion was still being drunk was lost, and nine seconds with it, 2026-12-30.)
+    let begun = doing.deed == Deed::Quiet || player.state.begun.get(guid(who)).is_some_and(|(at, ..)| *at > doing.seq);
+    if !landed && doing.since.elapsed() < if begun { patience } else { patience.min(paced(player, UNBEGUN)) } {
         return Ok(false);
     }
     let Some(doing) = t.doing.take() else { return Ok(true) };

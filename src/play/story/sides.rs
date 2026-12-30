@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::upkeep::busk;
+use super::walkthrough::Done;
 use super::{gear, loot, target, travel, Goal, Ground, Objective, Player, Step, Story};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
@@ -332,6 +333,16 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     Ok(None)
 }
 
+/// Whether what `done` waits for is something other than `item` to open: a button's wall or door, which moves for longer than a door swings, and which a press while it moves shuts again.
+/// (Philomeen's secret door at Grymforge was opened, shut, opened and shut by four presses in seven seconds, and her powder given up, 2026-12-30.)
+pub(super) fn slides(done: &Done, item: &str) -> bool {
+    match done {
+        Done::Opened(door) => *door != item,
+        Done::Either(a, b) | Done::Both(a, b) => slides(a, item) || slides(b, item),
+        _ => false,
+    }
+}
+
 /// How many uses of an optional objective's item, with the objective not done after them, are all it is given.
 const USE_TRIES: u32 = 4;
 
@@ -365,6 +376,14 @@ pub(super) fn led_elsewhere(player: &mut Player, who: &str, o: &Objective, item:
 mod tests {
     use super::super::walkthrough::MAIN_LINE;
     use super::*;
+
+    #[test]
+    fn a_button_s_wall_is_given_its_time() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"));
+        let slid = |name: &str| matches!(step(name).goal, Goal::Use(item) if slides(&step(name).done, item));
+        assert!(slid("press the hidden button in Grymforge's old refectory") && slid("open Hope's cell"));
+        assert!(!slid("open Counsellor Florrick's cell"), "a door used is the door that opens");
+    }
 
     /// A quarter of a second on from `t`, `n` times.
     fn later(t: Instant, n: u32) -> Instant {

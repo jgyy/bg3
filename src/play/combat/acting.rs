@@ -171,7 +171,7 @@ fn idle(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Op
 /// where the others are still on their way in).
 fn part_done(player: &Player, who: &str, done: &Done) -> Result<bool, BridgeError> {
     match done {
-        Done::AllNear(obj, r) => Ok(player.bridge.distance(who, obj)?.is_some_and(|d| d <= *r)),
+        Done::AllNear(obj, r) | Done::Looked(obj, r) => Ok(player.bridge.distance(who, obj)?.is_some_and(|d| d <= *r)),
         Done::Either(a, b) => Ok(part_done(player, who, a)? || part_done(player, who, b)?),
         _ => Ok(false),
     }
@@ -781,7 +781,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     // No enemy the weapon gets to this turn: at a hard fight, a scroll the pack holds read on itself (haste, a mirror
     // image, a stoneskin ...), once a fight; the round the party closes in is the round to ready oneself in.
     if whole && !caster && !t.silenced && !only_spared && !tactics::raging(player, who)? {
-        if let Some((scroll, spell, cost, hasted)) = kit::ward(player, who, foes)? {
+        // (Haste alone where a shot reaches one of them.)
+        if let Some((scroll, spell, cost, hasted)) = kit::ward(player, who, foes)?.filter(|ward| ward.3 || !shootable) {
             log_info!(LOG, "{who} reads a scroll of {spell} on itself");
             cast(player, who, t, spell, &cost, who)?;
             kit::spend(player, who, scroll)?;
@@ -831,7 +832,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if let Some((spell, mut cost)) = shot {
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
-            if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
+            let mark = if whole && spell == tactics::SHOT { moves::rogue::marks(player, who, t, &in_range)? } else { None };
+            if let Some(enemy) = mark.as_ref().or_else(|| tactics::target(&in_range, focus, &[], range)) {
                 player.combat.foes.insert(enemy.name.clone());
                 player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
@@ -948,6 +950,9 @@ pub(super) fn once_more(player: &mut Player, who: &str, t: &mut Turn, foes: &[Fo
         t.no_leap = false;
         t.out_of_reach.clear();
         t.stepped.clear();
+        return Ok(true);
+    }
+    if moves::rogue::vanishes(player, who, t)? {
         return Ok(true);
     }
     log_info!(

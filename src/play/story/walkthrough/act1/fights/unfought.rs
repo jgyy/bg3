@@ -56,10 +56,12 @@ const DISPOSER: &str = "S_UND_CorpseDisposer_Leader_5df19256-efcc-44c5-8fba-0add
 /// The first of the two who walk about the masons' hall.
 const PATROL: &str = "S_UND_DuergarRebelPatroller_01_0c7758f9-ed35-49cb-926c-8b24195ee978";
 
+/// What is left of the goblins, fought before the party leaves them: the temple's first, where the last of their leaders fell. (Behind the hunt of the Underdark in the line they came open once the
+/// party was back in the Blighted Village, and it went by the map for them, 2026-12-30.)
+pub(in crate::play::story::walkthrough) const GOBLINS: &[Objective] = &[goblins_left(TEMPLE_LEFT, TEMPLE), goblins_left(CAMP_LEFT, CAMP)];
+
 /// The stretch, one step to a post.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
-    goblins_left(CAMP_LEFT, CAMP),
-    goblins_left(TEMPLE_LEFT, TEMPLE),
     Objective {
         optional: true,
         prefer: &[

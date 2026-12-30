@@ -8,11 +8,12 @@
 
 use std::time::{Duration, Instant};
 
+use self::order::{AFTER, AFTER_WHERE_OPEN};
 use super::super::progress::{done, farming, flag_set, legs, open, rounds};
 use super::super::{gone, urge, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
-use super::{after, fights::unfought, kids, side, LEADERS_DEAD};
+use super::{after, fights::unfought, goblins, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -20,6 +21,8 @@ use crate::play::story::gear::forge::HAMMER;
 use crate::play::story::{chart, explore, roster, target, waypoint};
 use crate::play::Player;
 use crate::{log_debug, log_info};
+
+mod order;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -44,57 +47,6 @@ const HOLDS: Duration = Duration::from_secs(20);
 /// party went by it for the myconids' trader: shot at, it left by the map, and that quest was given up and eleven more put off, 2026-12-23.)
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
-/// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 34] = [
-    // (Doni opens his hatch to whoever names the Dragon's Lair, which the boy saved from the harpies tells of: asked before him he only stared, was given up, and Mol was never met, 2026-12-26.)
-    ("ask Doni for the Dragon's Lair", "hear the boy the harpies sang to"),
-    ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
-    ("meet Mol in the children's hideout", "go down Doni's hatch"),
-    ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
-    // (Meli hides the locket in the hideout once she got away with it, and Mattis has no trick left for the children's friend.)
-    (kids::MELI_HELPED, kids::BARTH_JOINED),
-    ("go down Doni's hatch", kids::MELI_HELPED),
-    ("meet Mol in the children's hideout", kids::TRICK_SEEN),
-    (kids::STASH_EMPTIED, "go down Doni's hatch"),
-    ("climb out of the children's hideout", kids::STASH_EMPTIED),
-    // (Nettie lets the party into the library the jar stands in, and minds a hand on it before.)
-    ("take the parasite from the druids' library", "tell the healer Nettie of the parasite"),
-    ("denounce Kagha before the druids", "find the shadow druids' letter in the swamp"),
-    ("open Jergal's tomb", "put down the crypt's skeletons"),
-    ("go to Volo's cage", "talk Volo's guard into giving him up"),
-    ("see Volo out of his cage", "go to Volo's cage"),
-    ("stand bare before the pain priest's strokes", "agree to the pain priest's penance"),
-    ("take Zevlor's reward for the goblin hunt", "hear Halsin out in the grove"),
-    ("slay the owlbear in its cave", "enter the owlbear's cave"),
-    ("take the blacksmith's apprentice's plans from the cellar", "take the masterwork cellar's key"),
-    ("take the infernal iron from the smith's cellar", "take the masterwork cellar's key"),
-    ("unmask BOOOAL at the kuo-toa's altar and put the false god down", "climb down the cragged rock into the kuo-toa's cove"),
-    ("sail on to the duergar's shore", "sail out on the Underdark's dark lake"),
-    // (One visit to the furnace, with the bark and the blade: the bark alone was set into it, and the blade lay in the depths under the village yet, 2026-12-28.)
-    (super::masterwork::FORGED, "take the plain greatsword from the spiders' depths"),
-    // (The way up stands two metres from where the way down ends: left at once, the hag 322 m on never seen, 2026-12-27.)
-    ("leave the hag's lair for the teahouse", "face Auntie Ethel in her lair"),
-    // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
-    // men and the elder's, eleven of them, 2026-12-23.)
-    ("break the cave-in over Nere", "take up the duergar elder's offer"),
-    ("break the cave-in over Nere", "talk the runaway gnome Philomeen out of her runepowder"),
-    (after::PUT_OUT_THE_EYE, "take up the duergar elder's offer"),
-    ("step over the lava to the Ancient Forge's waypoint", "break the cave-in over Nere"),
-    // (The Arcane Tower from without to its foot: each turret before what it looks down on, the mushrooms on the way down to the garden, and the bloom for the generator there.)
-    ("shoot down the turret by the Arcane Tower's entrance", "shoot down the turret on the way to the Arcane Tower"),
-    ("shoot down the first turret in the Arcane Tower's hall", "shoot down the turret by the Arcane Tower's entrance"),
-    ("shoot down the second turret in the Arcane Tower's hall", "shoot down the first turret in the Arcane Tower's hall"),
-    ("pick the Tongue of Madness on the Arcane Tower's first floor", "shoot down the second turret in the Arcane Tower's hall"),
-    ("pick the Timmask spore on the Arcane Tower's first floor", "shoot down the second turret in the Arcane Tower's hall"),
-    ("take a Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
-    ("take the other Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
-];
-
-/// The like, where the one before is waited for only as long as it can be done: with the rubble down the duergar draw, so Thrinn has had her boots back before (where the party has them), and the
-/// eye is out (where the elder asked for it).
-const AFTER_WHERE_OPEN: [(&str, &str); 3] =
-    [("break the cave-in over Nere", side::forge::BOOTS_BACK), ("break the cave-in over Nere", after::PUT_OUT_THE_EYE), (after::PUT_OUT_THE_EYE, side::forge::BOOTS_BACK)];
-
 /// The steps of the main story over the land's surface that nothing hangs on when they are done: in a campaign played for its quests they are taken up by their nearness as the side matters
 /// are. (The windmill's gnome cut the side matters in two: from the grove to the windmill, back to the grove for a squirrel, and out again to the crypt, 1,400 m, "still quite a lot of wasted
 /// walking fix it", the user, 2026-12-24.)
@@ -111,8 +63,9 @@ const CAMP_AHEAD: &str = "grow to level 4 for the goblin camp";
 /// The trader in the goblins' yard waits for the level the camp itself is gone to at: with 119 gold and 380 experience short of it, 420 m were to be walked there and back for a shop the party
 /// passes by an hour later ("so close to level 4 be efficient in farming the remaining exp", the user, 2026-12-26).
 /// (The owlbear at level 3, its cave's own level: a party of level 3 that puts ten goblins down in five rounds is a match for it, and it is well paid.)
-const RIPE: [(&str, i64); 8] = [
+const RIPE: [(&str, i64); 9] = [
     (after::GNOLLS, 3),
+    (after::BARN, 3),
     ("buy from the goblin camp's trader", 4),
     ("go down behind the teahouse's fireplace", 5),
     (after::BLIGHTED_HUNT, 3),
@@ -240,12 +193,15 @@ fn reach(o: &Objective) -> f64 {
     match o.goal {
         Goal::Attack(_) => STRUCK_FROM,
         Goal::Reach(_, within) => within.max(chart::THERE),
+        Goal::Forge => FORGES_SHORE,
         _ => chart::THERE,
     }
 }
 
 /// See [`reach`]: the way to the cave-in over Nere ends 6.4 m from its middle.
 const STRUCK_FROM: f64 = 10.0;
+/// See [`reach`]: the map's ground ends at the shore, 21.8 m from the lever on the forge's platform. (No walk was held to lead to the mace cast there, 2026-12-30.)
+const FORGES_SHORE: f64 = 24.0;
 
 /// Which of the steps (their places in the line's order) may be taken up first: those no step named before them in the line is done near by.
 fn first_of_their_place(places: &[Option<Pos>]) -> Vec<usize> {
@@ -301,11 +257,12 @@ fn flags(done: &Done) -> Vec<&'static str> {
     }
 }
 
-/// Whether `next` goes on with what `last` began: it waits for a flag that `last` was to set, or picks up what the thing it broke held.
+/// Whether `next` goes on with what `last` began: it waits for a flag that `last` was to set, or for the death of whom it felled, or picks up what the thing it broke held.
 fn goes_on(last: &Objective, next: &Objective) -> bool {
     let begun = flags(&last.done);
     let broken = matches!((last.goal, next.needs), (Goal::Attack(a), Some(Done::Destroyed(b))) if a == *b);
-    last.name != next.name && (broken || next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag))))
+    let felled = matches!((last.done, next.needs), (Done::Dead(a), Some(Done::Dead(b))) if a == *b);
+    last.name != next.name && (broken || felled || next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag))))
 }
 
 /// How far off the main story's next step is at hand, and how far the nearest side matter has to be for that step to go before it, in metres. (At the gate of the goblins' camp, its guards down,
@@ -608,7 +565,7 @@ const FIGHTS_FIRST: (i64, [&str; 14]) = (
 
 /// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth seven hundred and fifty points ("so close to
 /// level 6 fast earn exp", the user, 2026-12-25), the goblins' camp with its leaders dead and their temple's last guards seven hundred, and the gnolls the last of the third level. The toll collector of Reithwin pays 1,160.
-const WELL_PAID: [(&str, i64); 5] = [("face the toll collector of Reithwin", 7), (side::forge::CASTS, 5), (unfought::CAMP_LEFT, 4), (unfought::TEMPLE_LEFT, 4), (after::GNOLLS, 3)];
+const WELL_PAID: [(&str, i64); 5] = [("face the toll collector of Reithwin", 7), (side::forge::CASTS, 5), (unfought::TEMPLE_LEFT, 4), (unfought::CAMP_LEFT, 4), (after::GNOLLS, 3)];
 
 /// The steps on the way to the best paid fights of the depths, Nere's and Grym's, the farthest along first, for a party of the fifth level that wants the sixth: gone to before what lies as near or
 /// farther, once nothing is left at the party's feet (see [`AT_ITS_FEET`]). ("getting close to level 6 faster level up", the user, 2026-12-29: a round of errands lay before both.)
@@ -753,6 +710,9 @@ pub(in crate::play::story::walkthrough) fn before(
     candidates: &[(usize, &'static Objective)],
     o: &'static Objective,
 ) -> Result<Option<&'static Objective>, BridgeError> {
+    if let Some(step) = goblins::before_the_temple(player, host, o)? {
+        return Ok(Some(step));
+    }
     let candidates = &not_come_back_for(player, host, candidates)?[..];
     if candidates.is_empty() {
         return Ok(None);
@@ -818,6 +778,9 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     };
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
+    // (Nor what nobody is to see and somebody looked at a moment ago: the scrying eye at Grymforge was put off for later and taken up again fourteen times in fifteen seconds, 2026-12-30.)
+    let seen = |o: &Objective| o.unwatched && target(&o.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what));
+    let steps: Vec<&'static Objective> = steps.into_iter().filter(|o| !seen(o)).collect();
     // (A bloom in a pack goes to the tower at once, however far that is: nobody casts beside its bearer. One picked in passing was carried into the bulette's fight, 2026-12-25.)
     if let Some(tower) = steps.iter().copied().find(|o| o.name == FOR_THE_TOWER) {
         if open(player, host, land, tower)? {

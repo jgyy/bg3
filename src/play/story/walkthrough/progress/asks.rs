@@ -50,6 +50,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         | Done::Purse(..)
         | Done::Laid(..)
         | Done::AllNear(..)
+        | Done::Looked(..)
         | Done::SetFoot(_)
         | Done::Waypoint(_)
         | Done::Emptied(_)

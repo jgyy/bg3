@@ -44,10 +44,12 @@ const BEEN: f64 = 9.0;
 const LED_TO: f64 = 7.5;
 /// How long the walk to one may take before it is left.
 const WALK: Duration = Duration::from_secs(60);
+/// How long after the last blow at a crumbling wall it is still being broken down, and how much longer than the walk to it that may take.
+const STRUCK_AT: Duration = Duration::from_secs(20);
 /// How many times that the walk to one of the best pieces of equipment may take.
 const FARTHER: u32 = 5;
 /// How near a trapped container is gone up to for its trap to be made safe: as near as that, or as near as it gets within the other; and how long that is given.
-const BY_A_TRAP: (f64, f64, Duration) = (7.0, 9.0, Duration::from_secs(25));
+const BY_A_TRAP: (f64, f64, Duration) = (3.5, 5.0, Duration::from_secs(25));
 /// How long a find somebody looked at is left before it is come back to, and how many times.
 const LATER: (Duration, u32) = (Duration::from_secs(180), 3);
 /// How long a mound takes to be dug open.
@@ -138,9 +140,24 @@ pub(crate) struct Finds {
     level: String,
     /// what is looked for that nobody of the party has noticed, and since when (see [`super::touch::unnoticed`])
     pub(super) looked_for: Option<(String, Instant)>,
+    /// since when the whole party has stood by something hidden, for its eyes to find it
+    stood_by: BTreeMap<&'static str, Instant>,
 }
 
+/// How long the party's eyes take to find what is hidden beside it: the check is thrown some seconds after it comes near. (It left the cover over the Zhentarim's cache as soon as all stood by it,
+/// saw through it four seconds later on its way to the next step, and came back for it over a quarter of a kilometre, 2026-12-30.)
+const EYES_TAKE: Duration = Duration::from_millis(4500);
+
 impl Finds {
+    /// Whether the party, all of it by the hidden thing `what` or not (`near`), has stood there for as long as its eyes take.
+    pub(crate) fn looked(&mut self, what: &'static str, near: bool) -> bool {
+        if !near {
+            self.stood_by.remove(what);
+            return false;
+        }
+        self.stood_by.entry(what).or_insert_with(Instant::now).elapsed() >= EYES_TAKE
+    }
+
     /// A save was loaded: what was seen to is told by [`Finds::rewind`], the rest is taken in anew.
     pub(super) fn loaded(&mut self) {
         *self = Finds { seen_to: std::mem::take(&mut self.seen_to), ..Finds::default() };
@@ -379,11 +396,7 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
             continue;
         }
         if kind == Kind::Trap {
-            // (Five gas vents of a temple's cellar, one after another, were half a minute there and back for nothing, 2026-12-28.)
-            if !player.story.lead.grown_up() {
-                log_info!(LOG, "{what}: a trap: gone up to and made safe");
-                player.story.loot.traps.notice(&what);
-            }
+            // (Undone only where it lies beside the way: see [`super::traps::reach`].)
             player.story.loot.finds.done(&what);
             continue;
         }
@@ -408,7 +421,10 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
             continue;
         }
         let far = flat_distance(at, from);
-        if prize || far <= REACH.0 && (at[1] - from[1]).abs() <= REACH.1 {
+        // (A mound whose shovel is being fetched is not let go of for how far off the shovel lies: up the hill to it and down again to the objective the party went seven times in half a minute,
+        // 2026-12-30.)
+        let fetching = kind == Kind::Mound && treasure::fetching(player) && player.story.loot.finds.open.iter().any(|f| f.what == what && f.since.is_some());
+        if prize || fetching || far <= REACH.0 && (at[1] - from[1]).abs() <= REACH.1 {
             near.push((far, what, look, kind, at));
         }
     }
@@ -441,6 +457,16 @@ fn led_to(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError>
     Ok(chart::walk_there(player, host, here, at)?.is_some_and(|(short, _)| short <= LED_TO))
 }
 
+/// Breaks the crumbling wall or the boards `what` at `at` down from where the host stands: the step, or None once it is down or nothing is done to it.
+fn broken(player: &mut Player, host: &str, what: &str, at: Pos) -> Result<Option<Step>, BridgeError> {
+    let from = player.bridge.position(host)?.unwrap_or(at);
+    if !player.bridge.is("IsDestroyed", what)? && crate::play::story::strikes::blows::break_down(player, host, what, &[from], NAME)? {
+        return Ok(Some(Step::Acted(format!("{NAME}: breaking it down"))));
+    }
+    player.story.loot.finds.done(what);
+    Ok(None)
+}
+
 /// Walks to the find and does with it what its kind asks: the step, or None where it is left.
 fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, at): (f64, &str, &Look, Kind, Pos)) -> Result<Option<Step>, BridgeError> {
     let since = player.story.loot.finds.open.iter().find(|f| f.what == what).and_then(|f| f.since);
@@ -457,6 +483,10 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         }
         return Ok(Some(Step::Acted(format!("{NAME}: turning to it"))));
     };
+    // (A wall already struck at is stood before, as near as the way goes: its breaking has a patience of its own. The one in Grymforge was blasted once and left that moment, twice over, 2026-12-30.)
+    if player.story.shot.breaks(what, STRUCK_AT) && since.elapsed() < WALK + STRUCK_AT {
+        return broken(player, host, what, at);
+    }
     if since.elapsed() > WALK * if prize { FARTHER } else { 1 } || (if prize { travel::walk_up_stalled(player, host, what) && !led_to(player, host, at)? } else { travel::in_vain(player, host, what) })
     {
         log_info!(LOG, "{what}: the party does not get to it: left");
@@ -513,7 +543,6 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
             return Ok(Some(Step::Acted(format!("{NAME}: walking up to a trapped one"))));
         }
         log_info!(LOG, "{what}: a trap is on it: made safe first");
-        player.story.loot.traps.notice(what);
         if let Some(find) = player.story.loot.finds.open.iter_mut().find(|f| f.what == what) {
             let times = find.left.map_or(0, |(_, times)| times) + 1;
             (find.since, find.left) = (None, Some((Instant::now() + BY_A_TRAP.2 / 4, times)));
@@ -545,10 +574,7 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
     }
     // (A crumbling wall gives way to blows, not to a hand.)
     if kind == Kind::Used && chart::ladders::is_boarded(what) {
-        let from = player.bridge.position(host)?.unwrap_or(at);
-        if crate::play::story::strikes::blows::break_down(player, host, what, &[from], NAME)? {
-            return Ok(Some(Step::Acted(format!("{NAME}: breaking it down"))));
-        }
+        return broken(player, host, what, at);
     }
     player.story.loot.finds.done(what);
     match kind {

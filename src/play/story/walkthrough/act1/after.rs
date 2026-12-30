@@ -214,6 +214,8 @@ pub(crate) const A: &[Objective] = &[
     // The Blighted Village first, for the experience the party is short of: every goblin and whatever else stands in the village is fought before any
     // errand is run or ground walked (the user, 2026-12-20: "the blighted village just kill goblins and everything there for exp").
     Objective { optional: true, ground: Ground::Around(BLIGHTED_WAYPOINT, BLIGHTED_WIDE), ..plain(BLIGHTED_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(BLIGHTED_HUNT)) },
+    // (The bugbear and the ogre behind the barn's door, who stand at peace till it is opened on them: the hunt's blows only brought up the talk at the door.)
+    Objective { optional: true, ..plain(BARN, "WLD_Main_A", Goal::Use(BARN_DOOR), Done::Either(&Done::Dead(BARN_OGRE), &Done::Flag(BARN_LEFT))) },
     // (The gnolls on the road's edge above it: four of level 4 with some 14 hit points each, the best paid of all a party of level 3 can take on.)
     Objective { optional: true, ground: Ground::Around(GNOLL, 35.0), ..plain(GNOLLS, "WLD_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp(GNOLLS), &Done::PartyLevel(5))) },
     // Then the spiders' depths under the village (the user, 2026-12-20: "there are underground maps below blighted village clear these too"): the well in the village's
@@ -254,6 +256,14 @@ const BLIGHTED_WIDE: f64 = 170.0;
 pub(crate) const BLIGHTED_HUNT: &str = "clear the Blighted Village of its goblins and all else there";
 /// One of the gnoll pack at the edge of the Risen Road, by the dying hyenas (Act1_PLA_DyingHyenas.txt), and the hunt of the pack.
 const GNOLL: &str = "S_PLA_DyingHyena_GnollPack_C_Gnawer_01_3348d3cd-745e-419e-a0a7-e4ae94cf496e";
+/// The step to the couple in the Blighted Village's barn (Act1_FOR_BugbearLove.txt).
+pub(crate) const BARN: &str = "open the barn's door on the bugbear and the ogre";
+/// The barn's door, whose use brings up the talk before it.
+const BARN_DOOR: &str = "S_FOR_CottageDoor_a3083cd4-313e-88a3-5bfe-1b04df964376";
+/// The ogre behind it.
+const BARN_OGRE: &str = "S_FOR_OgreMate_489c7f56-b461-41a6-b519-7ef5f1a1bbdc";
+/// Set once the two were laughed out of it.
+const BARN_LEFT: &str = "FOR_BugBear_Event_Intimidated_21daed99-a2dc-4895-9bb2-8f6fec083e59";
 /// See [`GNOLL`].
 pub(crate) const GNOLLS: &str = "hunt down the gnolls at the edge of the Risen Road";
 
@@ -388,6 +398,7 @@ pub(crate) const B2: &[Objective] = &[
         prefer: PHILOMEEN_HEARD.0,
         avoid: PHILOMEEN_HEARD.1,
         undo: &[PHILOMEEN_BLOWN],
+        needs: Some(&Done::Opened(REFECTORY.1)),
         ..plain(ASKS_PHILOMEEN, "WLD_Main_A", Goal::Talk(PHILOMEEN), POWDER_OVER)
     },
     // Find the Explosives, the way that needs nobody's leave (bg3.wiki; the explorer found the stash and its wall stands open): the satchels lie free

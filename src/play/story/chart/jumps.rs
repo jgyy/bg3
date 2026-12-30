@@ -411,7 +411,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         return false;
     }
     // (Of a walker at rest not one of 35 was made, ordered again to the same spot; told no, it is ordered to another beside it: made 1 m on.)
-    if refused && !about && (still_walking || told) && player.travel.chart.once_more(jump.from, jump.landing) {
+    if refused && !about && (still_walking || told) && player.travel.chart.once_more(jump.from, jump.landing, still_walking) {
         log_info!(LOG, "{name}: the game refused the jump to {:?}: ordered again from where {who} stands", jump.landing);
         (player.travel.chart.jumping, player.travel.chart.way) = (None, None);
         return false;
@@ -801,7 +801,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
         log_info!(LOG, "{who} cannot jump to {spot:?} now (it jumps {reach:.1} m): no jump is ordered");
         // (Planned again and again, and never made: the ways go without it for a while, as without one that did not land.)
-        if host_leads && !player.travel.chart.once_more(from, spot) {
+        if host_leads && !player.travel.chart.once_more(from, spot, false) {
             player.travel.chart.missed_jump(&[from, spot], false);
             player.travel.chart.way = None;
         }

@@ -113,6 +113,36 @@ pub(in crate::play::story) fn only_flames(at: Pos) -> bool {
     })
 }
 
+/// How near one of [`NARROWS`] a jump is held to be meant for it, in metres. (Told to land a metre short of it, where it burns, three of the party stayed behind, and the lava elemental beat the
+/// other one and then all of them, one after the other, 2026-12-30.)
+const BY_ITS_END: f64 = 1.6;
+/// How far on along the way one lands where another stands on the end already, in metres, and how near that other stands.
+const FARTHER_ON: ([f64; 3], f64) = ([0.0, 1.1, 2.0], 0.8);
+
+/// Where `who` lands by `end`, one of [`NARROWS`]: on it, or a step farther along the way where one of the party stands there.
+fn beyond_the_narrows(player: &mut Player, who: &str, end: Pos) -> Result<Pos, BridgeError> {
+    let mut taken = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if !crate::bridge::osi::same(&member, who) {
+            taken.extend(player.bridge.position(&member)?);
+        }
+    }
+    let spots = FARTHER_ON.0.map(|on| along(end, on));
+    Ok(spots.into_iter().find(|spot| taken.iter().all(|at| flat_distance(*at, *spot) >= FARTHER_ON.1)).unwrap_or(end))
+}
+
+/// The spot `on` metres along [`WAY_THROUGH`] from `end`, one of [`NARROWS`], away from the jump.
+fn along(end: Pos, on: f64) -> Pos {
+    let next = WAY_THROUGH.iter().find_map(|part| match part {
+        [first, second, ..] if flat_distance(*first, end) < 0.1 => Some(*second),
+        [.., second, last] if flat_distance(*last, end) < 0.1 => Some(*second),
+        _ => None,
+    });
+    let Some(next) = next else { return end };
+    let part = (on / flat_distance(end, next)).min(1.0);
+    std::array::from_fn(|k| end[k] + part * (next[k] - end[k]))
+}
+
 /// Whether `at` lies by one of [`NARROWS`].
 fn in_the_narrows(at: Pos) -> bool {
     NARROWS.iter().any(|end| super::super::distance3(*end, at) <= NARROW.0)
@@ -126,6 +156,15 @@ pub(in crate::play::story) fn berth(at: Pos) -> f64 {
         BERTH.1
     }
 }
+
+/// Whether `at` lies in lava the party knows of, or by its very edge. (A step aside from a landing by the Ancient Forge went into what the mephits had left there, and Astarion lost
+/// seventy-five hit points between it and the landing, 2026-12-30.)
+pub(in crate::play::story) fn on(player: &Player, at: Pos) -> bool {
+    player.story.lava.kept().any(|(spot, wide)| flat_distance(spot, at) <= wide + EDGE && (spot[1] - at[1]).abs() < 2.0)
+}
+
+/// How near the lava's own ground counts as in it, in metres.
+const EDGE: f64 = 0.3;
 
 /// Looks for it about the host, where any lies: the ways found before are found again where some is news.
 pub(super) fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
@@ -174,8 +213,8 @@ fn braves(hp: i64, most: i64) -> bool {
 /// burns out, by one hale enough: Gale was let out of the room of the burning inn's beam by no jump, its far side being on fire, and hopped about in it for half a minute, offered spots on his
 /// own side of the gap, while the others waited for him in the burning hall: "character just standing there taking fire damage", the user, 2026-12-26.)
 pub(crate) fn landing(player: &mut Player, who: &str, spot: Pos, others: Vec<Pos>) -> Result<Option<Pos>, BridgeError> {
-    if NARROWS.iter().any(|end| flat_distance(*end, spot) <= FLAMES.0 && (end[1] - spot[1]).abs() <= FLAMES.2) {
-        return Ok(Some(spot));
+    if let Some(end) = NARROWS.into_iter().find(|end| flat_distance(*end, spot) <= BY_ITS_END && (end[1] - spot[1]).abs() <= FLAMES.2) {
+        return beyond_the_narrows(player, who, end).map(Some);
     }
     let about = others.into_iter().filter(|at| flat_distance(*at, spot) <= ABOUT);
     let places: Vec<(String, Pos)> = std::iter::once(spot).chain(about).take(LANDING.1).map(|at| (who.to_string(), at)).collect();
@@ -239,6 +278,14 @@ mod tests {
         assert!(!only_flames([-600.25, -8.1, 220.75]), "three metres beside it: it may be lava");
         assert!(!only_flames([-592.5, -6.0, 218.0]), "what is jumped over");
         assert!(NARROWS.iter().all(|end| only_flames(*end) && berth(*end) < BERTH.1), "where one jumps and lands");
+    }
+
+    #[test]
+    fn one_after_the_other_lands_beyond_the_lava() {
+        assert_eq!(along(NARROWS[1], 0.0), NARROWS[1]);
+        let on = along(NARROWS[1], 1.1);
+        assert!((flat_distance(on, NARROWS[1]) - 1.1).abs() < 0.01 && on[0] < NARROWS[1][0], "on, away from the jump: {on:?}");
+        assert!(NARROWS.iter().all(|end| only_flames(along(*end, 2.0))), "on ground that is never lava");
     }
 
     #[test]

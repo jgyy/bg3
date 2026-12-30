@@ -265,9 +265,11 @@ const HARD_ONE: i64 = 90;
 /// How near an enemy is for a potion of speed or a coating to be worth it now, in metres.
 const KIT_NEAR: f64 = 20.0;
 
-/// Whether a fight against `foes` is hard: many of them, much life among them, or one strong one.
+/// Whether a fight against `foes` is hard: many of them (and more life among them than a round or two take: five goblins of four to ten hit points each were called hard, and a scroll read against
+/// them for the whole of a turn, 2026-12-30), much life among them, or one strong one.
 pub(super) fn hard(foes: &[Foe]) -> bool {
-    foes.len() >= HARD_MANY || foes.iter().map(|e| e.hp).sum::<i64>() >= HARD_LIFE || foes.iter().any(|e| e.hp >= HARD_ONE)
+    let life = foes.iter().map(|e| e.hp).sum::<i64>();
+    foes.len() >= HARD_MANY && life >= HARD_LIFE / 4 || life >= HARD_LIFE || foes.iter().any(|e| e.hp >= HARD_ONE)
 }
 
 /// How much life enemies have together for what a rest gives back to be spent on them: more than a round's blows take anyway.
@@ -364,6 +366,7 @@ mod tests {
         assert!(worthy(&[foe(30), foe(30)]) && !worthy(&[foe(9), foe(12)]), "worth a bonus action, and as good as over");
         assert!(hard(&[foe(95)]), "one strong one");
         assert!(hard(&[foe(10), foe(10), foe(10), foe(10)]), "many");
+        assert!(!hard(&[foe(3), foe(9), foe(4), foe(9), foe(4)]), "as many, and next to nothing left of them");
     }
 
     #[test]

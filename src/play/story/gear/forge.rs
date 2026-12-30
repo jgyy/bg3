@@ -148,6 +148,9 @@ const OVER: f64 = 6.2;
 /// How near the last of its ground the map is no longer asked for the way to the platform, in metres: it has none of the stair's foot, and the host stood before the "wall" it took that for, a
 /// minute and a half long, five metres short of the platform (2026-12-29).
 const ON_THE_STAIR: f64 = 9.0;
+/// How near the last of that ground each goes on foot before it is sent onto the platform, in metres, and how long that is tried. (From farther up the engine set them down on it at once,
+/// nineteen to twenty-three metres off, 2026-12-30.)
+const DOWN_THE_STAIR: (f64, Duration) = (3.5, Duration::from_secs(10));
 /// Where on the platform one steps from the shore's stair, with nothing but it above the pit.
 const ABOARD_AT: Pos = [-559.6, -7.4, 231.5];
 /// The height between the last of the shore and the platform's own ground.
@@ -162,6 +165,35 @@ const DOWN_TO_IT: Gap =
 const BELOW: f64 = 25.0;
 /// How near the rim one jumps from it, in metres, how long one part of the way is given before it is told again, and how long the whole of it.
 const LEAPING: (f64, Duration, Duration) = (0.3, Duration::from_secs(4), Duration::from_secs(120));
+
+/// How far from its middle one is on the platform for certain while it is down, in metres, and how far from where the hammer's lever stands. (The valve stands beside it, thirteen metres off.)
+const ON_IT: (f64, f64) = (10.0, 6.0);
+
+/// Calls those who stand beside the platform, down as it is, onto it; whether one is still to come. (Wyll, by the valve since Grym's fight, stayed below as it went up, and the party went the
+/// whole way round by the map for him, 2026-12-30.)
+fn gathering(player: &mut Player, o: &Objective) -> Result<bool, BridgeError> {
+    let since = *player.story.gear.forge.aboard.get_or_insert_with(Instant::now);
+    let lever = POSTS[1];
+    let mut off = Vec::new();
+    for member in party(player)? {
+        let beside = |at: &Pos| at[1] < DOWN && flat_distance(*at, HUB) < BELOW && flat_distance(*at, HUB) > ON_IT.0 && flat_distance(*at, lever) > ON_IT.1;
+        if player.bridge.position(&member)?.is_some_and(|at| beside(&at)) {
+            off.push(member);
+        }
+    }
+    if off.is_empty() || since.elapsed() > ABOARD {
+        player.story.gear.forge.aboard = None;
+        return Ok(false);
+    }
+    if player.story.gear.forge.called.is_none_or(|t| t.elapsed() >= CALLS) && !player.bridge.has_status(LAVA, "BURNING_LAVA")? {
+        player.story.gear.forge.called = Some(Instant::now());
+        for (member, spot) in off.into_iter().zip(POSTS.into_iter().skip(1)) {
+            log_info!(LOG, "{}: {member} comes onto the platform before it goes up", o.name);
+            player.bridge.move_to(&member, spot, "Run", "bg3bot_forge")?;
+        }
+    }
+    Ok(true)
+}
 
 /// Whether whoever stands at `at` is on the cave's side of the jump.
 fn in_the_cave(at: Pos) -> bool {
@@ -187,6 +219,9 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         // shore a minute, no walk leading down, 2026-12-29.)
         for member in party(player)? {
             if player.bridge.position(&member)?.is_some_and(|at| at[1] < DOWN && flat_distance(at, HUB) < BELOW) {
+                if gathering(player, o)? {
+                    return Ok(Step::Waited(format!("{}: the others come onto the platform before it goes up", o.name)));
+                }
                 return pull(player, &member, o, RAISER);
             }
         }
@@ -220,7 +255,8 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         come(player, who, o, HAMMER)?;
         return Ok(Step::Acted(format!("{}: on the way to the platform", o.name)));
     }
-    if player.story.gear.forge.crossing.0.get_or_insert_with(Instant::now).elapsed() > LEAPING.2 {
+    let since = player.story.gear.forge.crossing.0.get_or_insert_with(Instant::now).elapsed();
+    if since > LEAPING.2 {
         return Ok(given_up(player, "not all of the party got over"));
     }
     let mut told = None;
@@ -231,7 +267,9 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         if at[1] > GROUND.0 || flat_distance(at, HUB) > travel::MAX_ORDER || player.story.gear.forge.crossing.1.get(&member).is_some_and(|t| t.elapsed() < paced) {
             continue;
         }
-        if at[1] > PLANKS {
+        if at[1] > PLANKS && flat_distance(at, SHORE) > DOWN_THE_STAIR.0 && since < DOWN_THE_STAIR.1 {
+            player.bridge.move_to(&member, SHORE, "Run", "bg3bot_forge")?;
+        } else if at[1] > PLANKS {
             log_info!(LOG, "{}: {member} goes onto the platform from {at:.1?}", o.name);
             player.bridge.move_to(&member, ABOARD_AT, "Run", "bg3bot_forge")?;
         } else {
@@ -273,7 +311,7 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
     // (Its flags of what is in it are cleared with the casting.)
     if player.bridge.flag(CAST, NOBODY)? {
         if hammered(o) && player.bridge.is("IsDead", GRYM)? {
-            return fetch(player, o);
+            return fetch(player, who, o);
         }
         return Ok(Step::Waited(format!("{}: something is cast: Steam's word of it is on its way", o.name)));
     }
@@ -305,8 +343,8 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
 }
 
 /// Has whoever of the party stands nearest pick up what was cast, off the anvil: the journal pays for that, not for the casting. Nobody walks to
-/// it while the lava runs.
-fn fetch(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
+/// it while the lava runs. Where nobody is near, the party goes to the platform for it first (it goes up with it).
+fn fetch(player: &mut Player, host: &str, o: &Objective) -> Result<Step, BridgeError> {
     let cast: Vec<String> = player.state.fallen.iter().rev().filter(|thing| thing.contains(CASTING)).cloned().collect();
     for thing in cast {
         if !player.bridge.is("IsOnStage", &thing)? || jars::holder(player, &thing)?.is_some() {
@@ -320,7 +358,10 @@ fn fetch(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
                 nearest = Some((d, member));
             }
         }
-        let Some((away, who)) = nearest else { continue };
+        let Some((away, who)) = nearest else {
+            come(player, host, o, HAMMER)?;
+            return Ok(Step::Acted(format!("{}: on the way to what was cast", o.name)));
+        };
         if away > NEAR.1 && player.bridge.has_status(LAVA, "BURNING_LAVA")? {
             return Ok(Step::Waited(format!("{}: the lava still runs about the anvil", o.name)));
         }

@@ -422,7 +422,7 @@ pub(crate) fn call_off(player: &mut Player) -> Result<(), BridgeError> {
         log_info!(LOG, "no fight is on: {member} lets go of the guardians about it ({status})");
         player.bridge.call("RemoveStatus", &[json!(member), json!(status), json!(member)])?;
     }
-    Ok(())
+    super::moves::rogue::comes_out(player)
 }
 
 #[cfg(test)]

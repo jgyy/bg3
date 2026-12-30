@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::kit::LIGHTNING_WARD;
 use super::tactics::{self, Foe};
 use super::LOG;
-use crate::bridge::osi::{flat_distance, same};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::gear::forge::{self, ANVIL, GRYM, HAMMER, VALVE};
@@ -286,8 +286,11 @@ const UNDER: (f64, f64) = (3.4, 4.5);
 /// The hit points with which one of the party lives through the hammer's blow (12d8 and 15, blunt: 69 as a rule, more than 87 once in a hundred), raging and not: rage takes half of
 /// it. (Held to need 100, Lae'zel stood on the anvil with 98 beside him, the hammer hung over them, and the fight was lost in its seventeenth round, 2026-12-25.)
 const LIVES: (i64, i64) = (45, 88);
-/// The hit points of Grym's the hammer takes with hardly a doubt while he glows: 54 at the least, 138 as a rule.
-const ENDS: i64 = 90;
+/// The hit points of Grym's the hammer takes with hardly a doubt while he glows: 138 as a rule, under 105 once in fifty. (Held back at 97 of them for the sake of Lae'zel's 19, it hung over him for
+/// seven rounds more, 2026-12-30.)
+const ENDS: i64 = 105;
+/// The hit points of his at which the blows of all the party fell him within a round or two, wherever he stands.
+const WORN_DOWN: i64 = 75;
 /// The height over which one stands on dry ground while the lava runs, in metres: its bed lies at -21, the anvil's island and the daises at -20.
 const DRY: f64 = -20.5;
 /// How near its lever one stands who brings the hammer down, in metres.
@@ -321,8 +324,24 @@ pub(super) fn at_the_post(player: &mut Player, who: &str, t: &mut super::Turn, f
             return super::closing::take_bonus(player, who, t, rage).map(Some);
         }
     }
+    if draws {
+        if t.held_back && t.actions == 0 {
+            (t.bonus, t.spared) = (t.bonus.max(t.spared), 0);
+        }
+        if let Some(step) = steps_out(player, who, t, foes)? {
+            return Ok(Some(step));
+        }
+    }
     if hammer(player, who, t, foes)? || valve(player, who, t, foes, 1.0, true)? {
         return Ok(Some(Step::Acted("worked the forge against Grym".into())));
+    }
+    // (The one on the anvil is about to step out: the lever is not left before.)
+    if let Some(drawer) = drawer.as_deref().filter(|_| !draws && t.actions > 0) {
+        let by_it = player.bridge.distance(who, HAMMER)?.is_some_and(|d| d <= BY_THE_LEVER);
+        let since = t.awaits.get_or_insert_with(Instant::now).elapsed();
+        if by_it && since < STEPS_OUT && held_up(player, drawer, foes)? && player.bridge.resource(drawer, "BonusActionPoint", 0)?.is_some_and(|left| left >= 1.0) && has_mists(player, drawer)? {
+            return Ok(Some(Step::Waited("the hammer waits for the one on the anvil to step out".into())));
+        }
     }
     if !draws && calm && t.actions > 0 && player.bridge.distance(who, HAMMER)?.is_some_and(|d| d <= BY_THE_LEVER) {
         let round = player.state.round;
@@ -335,6 +354,78 @@ pub(super) fn at_the_post(player: &mut Player, who: &str, t: &mut super::Turn, f
         }
     }
     Ok(None)
+}
+
+/// The lever's dais, where one out from under the hammer steps to: dry ground, and Grym comes to it through the lava.
+const DAIS: Pos = [-557.0, -20.33, 221.4];
+/// The steps through the mists, which draw no free blow of his, and how far they go, in metres.
+const MISTS: ([&str; 5], f64) =
+    (["Target_MistyStep_Githyanki", "Target_UNI_MistyStep_NightWalkers", "Target_UNI_MistyStep_DrowCommander_Amulet", "Target_WYR_Circus_TeleportBoots_MistyStep", "Target_MistyStep"], 18.0);
+/// How long those by the lever wait for the one on the anvil to strike and step out.
+const STEPS_OUT: Duration = Duration::from_secs(15);
+
+/// Whether the hammer hangs over Grym, glowing, and over `drawer`, whom it would fell and he would outlive.
+fn held_up(player: &mut Player, drawer: &str, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let under = match foes.iter().find(|f| same(&f.name, GRYM)).map(|f| f.at) {
+        Some(at) => flat_distance(at, ANVIL) <= UNDER.0,
+        None => player.bridge.position(GRYM)?.is_some_and(|at| flat_distance(at, ANVIL) <= UNDER.0),
+    };
+    if !under || !player.bridge.has_status(GRYM, GLOWING)? || player.bridge.hitpoints(GRYM)?.is_none_or(|hp| hp <= ENDS) {
+        return Ok(false);
+    }
+    let needs = if tactics::raging(player, drawer)? { LIVES.0 } else { LIVES.1 };
+    Ok(player.bridge.position(drawer)?.is_some_and(|at| flat_distance(at, ANVIL) < UNDER.1) && player.bridge.hitpoints(drawer)?.is_some_and(|hp| hp > 0 && hp < needs))
+}
+
+/// The step through the mists `who` has yet, with what it costs (None where its bonus action is spent, or it knows none).
+fn mists(player: &Player, who: &str, t: &super::Turn) -> Result<Option<(&'static str, super::budget::Cost)>, BridgeError> {
+    for spell in MISTS.0.into_iter().filter(|spell| t.bonus > 0 && !t.used.iter().any(|u| u == spell)) {
+        if let Some(cost) = super::can_cast(player, who, t, spell, 0.0)? {
+            return Ok(Some((spell, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `drawer` knows a step through the mists and has not made it since its last rest.
+fn has_mists(player: &Player, drawer: &str) -> Result<bool, BridgeError> {
+    for spell in MISTS.0 {
+        let cost = player.combat.costs.of(spell);
+        if player.bridge.has_spell(drawer, spell)? && super::budget::payable(player, drawer, spell, &cost, 0.0)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the hammer's lever has somebody by it, other than `drawer`, with an action left to pull it.
+fn manned(player: &mut Player, drawer: &str) -> Result<bool, BridgeError> {
+    for (_, member) in standing(player)? {
+        if !same(&member, drawer) && player.bridge.distance(&member, HAMMER)?.is_some_and(|d| d <= BY_THE_LEVER) && player.bridge.resource(&member, "ActionPoint", 0)?.is_some_and(|left| left >= 1.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Has `drawer`, on the anvil with Grym and too hurt to live through the hammer, strike all it has and then step out from under it through the mists, onto the lever's dais: the hammer comes down
+/// the same round. The step, or None where it goes on with its blows, its bonus action kept from everything else meanwhile. (He was fought by one alone for fourteen rounds, down twice, with the
+/// hammer over them both and three of the party by its lever with nothing to do, 2026-12-30.)
+fn steps_out(player: &mut Player, drawer: &str, t: &mut super::Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if !held_up(player, drawer, foes)? || !manned(player, drawer)? {
+        return Ok(None);
+    }
+    let Some((spell, cost)) = mists(player, drawer, t)? else { return Ok(None) };
+    if t.actions > 0 && !t.held_back {
+        t.held_back = true;
+        (t.bonus, t.spared) = (0, t.bonus);
+        return Ok(None);
+    }
+    let Some(at) = player.bridge.valid_position(DAIS, 2.0, drawer)?.filter(|at| flat_distance(*at, ANVIL) > UNDER.1) else { return Ok(None) };
+    log_info!(LOG, "{drawer} steps out from under the hammer with {spell}, for it to come down on Grym");
+    t.used.push(spell.to_string());
+    super::arts::cast_at(player, drawer, t, spell, &cost, at)?;
+    Ok(Some(Step::Acted("stepped out from under the hammer".into())))
 }
 
 /// Those of the party who stand, and how far from the anvil, the nearest first.
@@ -382,6 +473,10 @@ fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe]) -> 
 /// `foes` for `who` in that fight: Grym goes for whoever hit him last, so only one strikes at him: whoever stands nearest the anvil, to whom he
 /// comes under the hammer; and where he has cooled on dry ground the next nearest, on the lever's dais, on the way to whom he is in the lava again.
 pub(super) fn drawn(player: &mut Player, who: &str, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
+    // (Nearly felled, nobody has to draw him anywhere: all who reach him strike.)
+    if player.bridge.has_status(GRYM, GLOWING)? && player.bridge.hitpoints(GRYM)?.is_some_and(|hp| hp <= WORN_DOWN) {
+        return Ok(foes);
+    }
     let standing = standing(player)?;
     let dry = foes.iter().any(|f| same(&f.name, GRYM) && f.at[1] > DRY) && !player.bridge.has_status(GRYM, GLOWING)?;
     let draws = draws(&standing, dry).is_none_or(|member| same(member, who));

@@ -602,17 +602,16 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
 
 /// Takes up again what was given up on `land` whose target stands in one of `areas`, set foot in for the first time just now: it was given
 /// up while no way led there, and nothing else brings it back (the myconids' sentinel, Blurg, the outpost's moonstone and the Underdark's
-/// waypoints, left one after another for want of the way down under the goblins' temple, 2026-12-18). Not what came to nothing.
+/// waypoints, left one after another for want of the way down under the goblins' temple, 2026-12-18). What is marked as come to nothing too: with its ground never stood in it came to nothing for want of a way.
+/// (Eleven of the Underdark's steps, each journeyed for to a waypoint near it with the way down barred, were left out of it for good, 2026-12-30.)
 fn retake_within(player: &mut Player, land: &str, areas: &[&Area]) -> Result<(), BridgeError> {
-    let left: Vec<(&'static str, &'static str)> = MAIN_LINE
-        .iter()
-        .filter(|o| o.level == land && player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name))
-        .filter_map(|o| Some((o.name, crate::play::story::target(&o.goal)?)))
-        .collect();
+    let left: Vec<(&'static str, &'static str)> =
+        MAIN_LINE.iter().filter(|o| o.level == land && player.story.given_up.contains_key(o.name)).filter_map(|o| Some((o.name, crate::play::story::target(&o.goal)?))).collect();
     let mut again = Vec::new();
     for (name, what) in left {
         if player.bridge.position(what)?.is_some_and(|at| areas.iter().any(|a| a.holds(at))) {
             player.story.given_up.remove(name);
+            player.story.fruitless.remove(name);
             again.push(name);
         }
     }

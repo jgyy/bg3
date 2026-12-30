@@ -51,6 +51,11 @@ pub(crate) fn dug(player: &Player, what: &str) -> bool {
     player.story.explore.treasure.digs.is_done(what)
 }
 
+/// Whether the party is on its way to a shovel, to dig with.
+pub(crate) fn fetching(player: &Player) -> bool {
+    player.story.explore.treasure.digs.is_fetching()
+}
+
 /// Goes after the treasure of the level that takes a walk and a tool of its own: what is within `near` metres as the party explores,
 /// all that is left once the level's ground is seen (None). The step, or None where nothing is left to go after.
 pub(crate) fn hunt(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, near: Option<f64>) -> Result<Option<Step>, BridgeError> {

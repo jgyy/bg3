@@ -4,6 +4,8 @@
 
 use std::time::Instant;
 
+use serde_json::{json, Value};
+
 use super::party::DISENGAGE;
 use super::{under_fire, Closing};
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -42,6 +44,9 @@ const TURN: (f64, f64) = (11.0, 17.0);
 const AWAITED: (f64, i64) = (12.0, 9);
 /// The share of its life under which one of the party has whoever stands by the transponder use it at once.
 const AT_ONCE: f64 = 0.5;
+/// How near Us a cambion is after it, in metres. (They come by the door the party came in by, as soon as the commander and the mind flayer are both dead: in the sixth round of a fight Astarion's
+/// sneak attacks made short, with Us on its way out right there. One of them went after it to its hiding place, and it was dead before anybody set out for the transponder, twice over, 2026-12-30.)
+const AFTER_US: f64 = 24.0;
 
 /// How many turns the way to the transponder takes from `d` metres off, its use with it.
 fn turns(d: f64) -> i64 {
@@ -56,9 +61,11 @@ fn sets_out(round: i64, needs: i64, hurt: bool, beaten: bool) -> bool {
 
 /// Whether `who` pursues the fight's `objective` now, before any fighting against `foes`: it is pursued under fire, and is not the transponder left to another or to a later round.
 pub(in crate::play::combat) fn errand(player: &mut Player, who: &str, foes: &[Foe], objective: Option<&'static Objective>) -> Result<bool, BridgeError> {
-    let Some(o) = objective.filter(|o| under_fire(o, foes, player.state.round, player.falls)) else { return Ok(false) };
+    // (Once the cambions have come the transponder is thought of in every round.)
+    let round = if come(foes) && aboard(player) { LAST } else { player.state.round };
+    let Some(o) = objective.filter(|o| under_fire(o, foes, round, player.falls)) else { return Ok(false) };
     let given_up = under_fire(o, foes, 0, player.falls);
-    Ok(!leaves_it(player, who, o, given_up)?)
+    Ok(!leaves_it(player, who, o, foes, given_up)?)
 }
 
 /// Whether it is the transponder `o` uses: whose turn finds them within a walk of it uses it at once.
@@ -66,9 +73,29 @@ pub(super) fn at_the_transponder(o: &Objective) -> bool {
     matches!(o.goal, Goal::Use(item) if item == TRANSPONDER)
 }
 
+/// Whether the two cambions of the end are among `foes`.
+fn come(foes: &[Foe]) -> bool {
+    foes.iter().any(|f| f.hp > 0 && f.name.contains(CAMBIONS))
+}
+
+/// Whether one of the cambions among `foes` is after Us.
+fn us_hunted(player: &Player, foes: &[Foe]) -> Result<bool, BridgeError> {
+    if !come(foes) || tactics::health(player, US)?.is_none_or(|share| share <= 0.0) {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = foes.iter().filter(|f| f.hp > 0 && f.name.contains(CAMBIONS)).map(|f| json!({ "query": "GetDistanceTo", "args": [US, f.name, null] })).collect();
+    Ok(player.bridge.batch(&asks)?.iter().any(|a| a.pointer("/args/2").and_then(Value::as_f64).is_some_and(|d| d <= AFTER_US)))
+}
+
+/// Whether whoever is to work the transponder has nothing better to do than go and stand by it: the cambions have come, and none is near yet. (Shadowheart and Lae'zel each let two turns go by
+/// thirty metres from it, with nobody in sight, 2026-12-30.)
+fn at_leisure(foes: &[Foe]) -> bool {
+    come(foes) && foes.iter().all(|f| f.distance > AWAITED.0)
+}
+
 /// Whether `who` leaves the transponder to another of the party or to a later round: only one goes, the nearest who has hands for it, the host last. (`given_up`: the fight is no more
 /// fought, and it is used as soon as can be.)
-fn leaves_it(player: &mut Player, who: &str, o: &Objective, given_up: bool) -> Result<bool, BridgeError> {
+fn leaves_it(player: &mut Player, who: &str, o: &Objective, foes: &[Foe], given_up: bool) -> Result<bool, BridgeError> {
     if !at_the_transponder(o) {
         return Ok(false);
     }
@@ -92,7 +119,14 @@ fn leaves_it(player: &mut Player, who: &str, o: &Objective, given_up: bool) -> R
         }
     }
     let Some((needs, _, _)) = runner.filter(|(_, _, member)| same(member, who)) else { return Ok(true) };
-    Ok(!given_up && !sets_out(player.state.round, needs, hurt || down > 0, down > 1))
+    // (Beside it the two are fought on as long as Us is hale: its next blow might be its death.)
+    let hunted = us_hunted(player, foes)?;
+    let struck = hunted && tactics::health(player, US)?.is_some_and(|share| share < US_HALE);
+    if hunted {
+        log_info!(LOG, "a cambion is after Us{}: {who} is {needs} turns from the transponder", if struck { ", who is hurt" } else { "" });
+    }
+    let goes = needs > 1 && (hunted || at_leisure(foes));
+    Ok(!given_up && !goes && !sets_out(player.state.round, needs, hurt || struck || down > 0, down > 1))
 }
 
 /// Whether `who` stands a turn's walk from the transponder: it is not called back to the party from there. (Lae'zel was, three metres from it in the 13th round, and Us was dead before she had
@@ -118,8 +152,7 @@ pub(super) fn waits(player: &Player, who: &str, foes: &[Foe]) -> Result<bool, Br
     if same(who, US) && aboard(player) {
         return Ok(!us_fights(player, foes)?);
     }
-    let come = foes.iter().any(|f| f.name.contains(CAMBIONS));
-    Ok(come && player.state.round <= AWAITED.1 && foes.iter().all(|f| f.distance > AWAITED.0))
+    Ok(come(foes) && player.state.round <= AWAITED.1 && foes.iter().all(|f| f.distance > AWAITED.0))
 }
 
 /// Whether the party is on the ship.
@@ -177,6 +210,15 @@ mod tests {
         assert!(sets_out(14, 1, true, false), "beside it, near death");
         assert!(sets_out(15, 1, false, false), "the ship crashes next");
         assert!(sets_out(8, 3, false, true), "beaten: out while one still can");
+    }
+    #[test]
+    fn whoever_is_at_leisure_goes_and_stands_by_the_transponder() {
+        let foe = |name: &str, distance: f64, hp: i64| Foe { name: name.into(), distance, seen: true, hp, at: [0.0; 3], asleep: false, controller: false, level: 4, whole: 40, guard: 15 };
+        let (cambion, imp) = ("S_TUT_Helm_BackUpCambion_001", "S_TUT_Helm_LateImp");
+        assert!(!come(&[foe(imp, 30.0, 10)]) && !come(&[foe(cambion, 30.0, 0)]), "none has come, or the one that did is dead");
+        assert!(at_leisure(&[foe(cambion, 40.0, 40), foe(imp, 35.0, 10)]));
+        assert!(!at_leisure(&[foe(cambion, 40.0, 40), foe(imp, 3.0, 10)]), "one is upon it");
+        assert!(!at_leisure(&[foe(imp, 40.0, 10)]), "the others are fought on");
     }
     #[test]
     fn us_fights_the_lesser_devils_alone() {

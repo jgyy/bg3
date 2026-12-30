@@ -132,7 +132,9 @@ pub(super) fn now(player: &mut Player, host: &str, o: &Objective, camped: bool) 
     }
     // (Nobody new for the Dark Urge: its four are never changed, and what the six in camp could do is asked for by nothing it is after. Lae'zel had made room for
     // Jaheira on the first night in the city, five more to come, 2026-12-24.)
-    if player.story.lead.urge && player.story.roster_of.drill.before.is_empty() {
+    // (Nor in a campaign played for its quests: whoever is called for one takes the levels due as they join, and is dressed out of the chest then. Karlach and Wyll were had in, one after the
+    // other, at level 4, for two minutes of it, to stay in camp again, and there are nine of them: "just tweak any inefficiency via code and faster level up", the user, 2026-12-30.)
+    if (player.story.lead.urge || player.story.lead.quests) && player.story.roster_of.drill.before.is_empty() {
         return Ok(Now::Nothing);
     }
     let every = if camped { LOOK_EVERY.0 } else { LOOK_EVERY.1 };

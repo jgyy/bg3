@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::budget::Cost;
+use super::moves::rogue;
 use super::tactics::{self, Bonus, Foe};
 use super::{can_cast, kit, moves, Turn, BOWS_HASTE, LOG};
 use crate::bridge::osi::{guid, same, Pos};
@@ -151,8 +152,11 @@ const CLEAVE: &str = "Target_GreatWeaponMaster_BonusAttack";
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 25] = [
+pub(super) const SPELLS: [&str; 28] = [
     BITE,
+    rogue::HIDE.0,
+    rogue::OTHER_HANDS_SHOT,
+    rogue::VANISH.0,
     story::upkeep::RAISES_DEAD,
     "Target_MAG_HuntersMark_Grymskull",
     // (Not asked about for as long as it was used in the code: nobody ever disengaged.)
@@ -193,8 +197,6 @@ const BLOODLESS: [&str; 5] = [
 ];
 /// The most the bite takes: whoever has no more left would be dead as he drinks, which poisons him (and is no way to knock anybody out).
 const BITTEN: i64 = 8;
-/// How near an enemy one of the party stands for a rogue to strike it unawares, in metres.
-const FLANKS: f64 = 2.0;
 /// How many hit points an enemy has at least to be worth a slot or a point of ki on a blow: more than the plain one is sure to take.
 const WORTH: i64 = 10;
 
@@ -267,8 +269,13 @@ pub(super) fn open(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Re
 /// The blow of the class's own to strike `enemy` with in place of a plain one, if any.
 pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Result<Option<(&'static str, Cost)>, BridgeError> {
     if let Some(cost) = can_cast(player, who, t, SNEAK, 0.0)? {
-        if !t.used.iter().any(|u| u == SNEAK) && flanked(player, who, enemy)? {
-            return Ok(Some((SNEAK, cost)));
+        // (With a blade in the other hand too the reaction adds it to whichever blow lands: as a blow of its own it is spent on a miss.)
+        if !t.used.iter().any(|u| u == SNEAK) && rogue::unawares(player, who, enemy)? {
+            if rogue::left_to_the_reaction(player, who, t)? {
+                log_info!(LOG, "{who} strikes {} unawares: the reaction adds the sneak attack", enemy.name);
+            } else {
+                return Ok(Some((SNEAK, cost)));
+            }
         }
     }
     if let Some(cost) = can_cast(player, who, t, TENTACLES, 0.0)? {
@@ -296,14 +303,6 @@ pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Res
     moves::blow(player, who, t, enemy, true)
 }
 
-/// Whether one of the party other than `who` stands beside `enemy`.
-fn flanked(player: &mut Player, who: &str, enemy: &Foe) -> Result<bool, BridgeError> {
-    let others: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, who)).collect();
-    let asks: Vec<Value> = others.iter().map(|m| json!({ "query": "GetDistanceTo", "args": [m, enemy.name, null] })).collect();
-    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
-    Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(Value::as_f64).is_some_and(|d| d <= FLANKS)))
-}
-
 /// Whether there is blood in `enemy` for a vampire to drink.
 fn has_blood(player: &Player, enemy: &str) -> Result<bool, BridgeError> {
     let asks: Vec<Value> = BLOODLESS.iter().map(|tag| json!({ "query": "IsTagged", "args": [enemy, tag, null] })).collect();
@@ -313,7 +312,7 @@ fn has_blood(player: &Player, enemy: &str) -> Result<bool, BridgeError> {
 /// The class's bonus strike once the action is spent, at an enemy in reach of `who` (standing at `here`).
 pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
     let near: Vec<Foe> = foes.iter().filter(|e| tactics::in_reach(here, e)).cloned().collect();
-    let Some(enemy) = tactics::target(&near, focus, &[], tactics::MELEE_REACH) else { return Ok(None) };
+    let Some(enemy) = tactics::target(&near, focus, &[], tactics::MELEE_REACH) else { return rogue::from_afar(player, who, t, foes, focus) };
     if !tactics::caster(who) && t.bonus > 0 && player.bridge.has_spell(who, CLEAVE)? {
         return Ok(Some(Bonus::Spell(CLEAVE, enemy.name.clone(), Cost { action: false, bonus: true, ..Cost::default() })));
     }
@@ -336,7 +335,16 @@ mod tests {
 
     #[test]
     fn every_move_is_among_the_spells_asked_about() {
-        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP, TENTACLES, BITE]);
+        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([
+            SNEAK,
+            SMITE,
+            TRIP,
+            TENTACLES,
+            BITE,
+            rogue::HIDE.0,
+            rogue::OTHER_HANDS_SHOT,
+            rogue::VANISH.0,
+        ]);
         for spell in moves {
             assert!(SPELLS.contains(&spell), "{spell} is never learnt of: it would never be used");
         }

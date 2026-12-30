@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::travel;
-use crate::bridge::osi::{flat_distance, guid, same, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -33,12 +33,10 @@ static LOG: Logger = Logger::new("bg3bot.traps");
 pub(crate) const KIT: &str = "TOOL_GEN_Disam_Toolkit_A_22c74b5e-bef2-41b1-b9ed-f4acc766d4ee";
 /// The name the roll's answer comes by (`RollResult`).
 const ROLL: &str = "bg3bot_disarm";
-/// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out
-/// exploring or hunting, in metres.
-const REACHES: (f64, f64) = (8.0, 12.0);
-/// How far from the host one that a check of the party's has shown is gone up to, flat, and up or down, in metres. ("for all the perception checks when character discovers ANYTHING, just
-/// interact with it", the user, 2026-12-27: 131 of 229 finds were traps, told in the log and walked past unless they lay within eight metres of the way.)
-const NOTICED: (f64, f64) = (25.0, 3.0);
+/// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out exploring or hunting, in metres: what lies beside its very way. A trap pays
+/// nothing, and the ways go round every one that is known. (Those a check had shown were gone up to from 25 m off, as all that is found is made use of: six gas vents of the chapel's trap room,
+/// one after another, took 45 seconds on the way to a fight, 2026-12-30. "just tweak any inefficiency via code and faster level up", the user, that day.)
+const REACHES: (f64, f64) = (5.0, 6.0);
 /// How far apart in height a trap is still on the host's floor.
 const SAME_FLOOR: f64 = 4.0;
 /// How far above or below the host a trap is that it goes to in passing: on its floor, not at the bottom of a ditch beside it. (The host jumped three metres down
@@ -146,8 +144,6 @@ pub(crate) struct Traps {
     gathering: Option<(String, Instant)>,
     /// when the others were last sent out of such a trap's blast
     sheltered: Option<Instant>,
-    /// the GUIDs of those a check of the party's has shown: gone up to from farther off (see [`NOTICED`])
-    noticed: BTreeSet<String>,
 }
 
 /// How near the host a spotted trap is disarmed by the party of `lead` as it goes by, or while it is out exploring or hunting (`afield`).
@@ -169,16 +165,6 @@ pub(crate) fn waited_at(lead: Lead) -> f64 {
 }
 
 impl Traps {
-    /// Notes that a check of the party's has shown `trap`: it is gone up to and made safe, not only where it lies by the way.
-    pub(super) fn notice(&mut self, trap: &str) {
-        self.noticed.insert(guid(trap).to_string());
-    }
-
-    /// Whether the trap `name` at `at` is one a check has shown, near enough to one who stands `here` to be gone up to for that.
-    fn shown_near(&self, name: &str, at: Pos, here: Pos) -> bool {
-        flat_distance(at, here) <= NOTICED.0 && (at[1] - here[1]).abs() <= NOTICED.1 && self.noticed.contains(guid(name))
-    }
-
     /// Whether a roll against a trap is in the air.
     pub(super) fn rolling(&self) -> bool {
         self.asked.is_some()
@@ -746,7 +732,7 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| {
         let near = flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING);
-        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && (near || traps.shown_near(name, *at, here))
+        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && near
     };
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
@@ -941,16 +927,6 @@ mod tests {
         let refused = json!({ "ok": false });
         let glyph = ["LOW_CountingHouse_Traps_TeleportGlyph01".to_string()];
         assert_eq!(sorted(&glyph, &[refused.clone(), refused, is(1), at, is(0)]).1.len(), 1, "the game does not say of a glyph whether it is armed");
-    }
-
-    #[test]
-    fn a_trap_a_check_has_shown_is_gone_up_to_from_farther_off() {
-        let mut traps = Traps::default();
-        let mine = "PUZ_CONST_GTY_Mine_A_003_8b1c284a-3c0b-41ed-b9eb-e1a6de1f742e";
-        assert!(!traps.shown_near(mine, [20.0, 0.0, 0.0], [0.0; 3]), "nobody has seen it");
-        traps.notice("S_Mine_8b1c284a-3c0b-41ed-b9eb-e1a6de1f742e");
-        assert!(traps.shown_near(mine, [20.0, 0.0, 0.0], [0.0; 3]), "the same one, whatever it is called");
-        assert!(!traps.shown_near(mine, [30.0, 0.0, 0.0], [0.0; 3]) && !traps.shown_near(mine, [10.0, 8.0, 0.0], [0.0; 3]), "far off, or another floor");
     }
 
     #[test]

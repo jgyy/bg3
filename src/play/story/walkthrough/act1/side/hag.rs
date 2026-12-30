@@ -100,6 +100,9 @@ pub(crate) const GRAVE_TALK: (&[&str], &[&str]) = (
     &["snap the wand", "pocket the wand", "make use of him", "kill the undead", "smite", "get in my way", "bury him again", "dead should stay dead"],
 );
 
+/// The way down to Mayrina's cage, the hag beaten before the party was in her lair.
+const FOR_MAYRINA: &str = "go down behind the fireplace for Mayrina";
+
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
     // The way down (Act1_HAG_ForestIllusion.txt:39, 911-918): each of the party who comes into the box about the fire rolls Investigation against
@@ -109,7 +112,7 @@ pub(crate) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&Done::PartyLevel(5)),
-        ..plain("look at the teahouse's fireplace", "WLD_Main_A", Goal::Reach(FIREPLACE_ILLUSION, 3.0), Done::Either(&WAY_DOWN_KNOWN, &Done::AllNear(FIREPLACE_ILLUSION, LOOKING)))
+        ..plain("look at the teahouse's fireplace", "WLD_Main_A", Goal::Reach(FIREPLACE_ILLUSION, 3.0), Done::Either(&WAY_DOWN_KNOWN, &Done::Looked(FIREPLACE_ILLUSION, LOOKING)))
     },
     // Down behind the fireplace by its portal, the party gathered, as the hag herself goes. With Ethel in her house the walk through is a
     // trespass in her eyes (Act1_HAG_ForestIllusion.txt:918, _CRIME_CrimeTriggers.txt:2273-2330): her warning is answered with "Try to convince them
@@ -151,6 +154,19 @@ pub(crate) const LINE: &[Objective] = &[
             Done::Either(&Done::Near(LAIR_UP, IN_LAIR), &Done::Either(&Done::Flag(HAG_DEFEATED), &Done::GivenUp("face Auntie Ethel in her lair"))),
         )
     },
+    // (Knocked out in her teahouse, by one round of blows as the party came to the fireplace, she is as beaten as below, and Mayrina sits in her cage still: down to her, 2026-12-30.)
+    Objective {
+        optional: true,
+        knock_out: &[ETHEL, THRALLS],
+        guard: &[MAYRINA],
+        needs: Some(&Done::Both(&WAY_DOWN_KNOWN, &Done::Flag(HAG_DEFEATED))),
+        ..plain(
+            FOR_MAYRINA,
+            "WLD_Main_A",
+            Goal::Use(LAIR_PORTAL),
+            Done::Either(&Done::Near(LAIR_UP, IN_LAIR), &Done::Either(&Done::Either(&MAYRINA_FREE, &Done::Flag(MAYRINA_DEAD)), &Done::GivenUp("pull the lever of Mayrina's pen"))),
+        )
+    },
     // (Between the lair's first room and her stands the gnarled door, Act1_HAG_HagLair_TalkingDoor.txt: a step of its own no more. It speaks up by itself as the party comes to it, is answered
     // by `dialog::scenes`, and is an illusion one walks through, see `chart::doors`; talked to again it says the same for ever, 2026-12-25.)
     // Ethel at her workshop (Act1_HAG_HagLair_Combat.txt:100-300): level 5, AC 17, about 78 health on Explorer, and doubles that burst at any harm,
@@ -172,9 +188,15 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("face Auntie Ethel in her lair", "WLD_Main_A", Goal::Reach(ETHEL, 10.0), Done::Flag(HAG_DEFEATED))
     },
     // After a fight the plea did not end (Ethel knocked out, Mayrina still in the cage): the lever opens the pen (Combat.txt:551-590).
+    // (Knocked out in her teahouse she stood in the lair whole again, with her thralls: they fell to the party's blades on the way to the lever, all five of them, 2026-12-30.)
     Objective {
         optional: true,
         sleepless: true,
+        prefer: MERCY_TALK.0,
+        avoid: MERCY_TALK.1,
+        focus: &[ETHEL],
+        knock_out: &[ETHEL, THRALLS],
+        guard: &[MAYRINA],
         needs: Some(&Done::Both(&Done::Flag(HAG_DEFEATED), &Done::Near(LAIR_UP, IN_LAIR))),
         ..plain("pull the lever of Mayrina's pen", "WLD_Main_A", Goal::Use(PEN_LEVER), MAYRINA_FREE)
     },

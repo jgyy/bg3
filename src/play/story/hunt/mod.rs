@@ -599,7 +599,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks, growing, hunt.thorough)) else {
             log_info!(LOG, "{name}: no fair prey left: {}", hunt.tally(dead));
             player.story.hunt.prey = None;
-            // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
+            // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh; with nothing out of reach there is nothing to leave it for: ten seconds were
+            // stood through in the priestess's rooms till a fire by the way out had burnt down, 2026-12-30.)
+            if player.story.hunt.unreachable.is_empty() {
+                return Ok(None);
+            }
             let escape = super::waypoint::escape(player, who, name)?;
             if escape.is_some() {
                 player.story.hunt.unreachable.clear();

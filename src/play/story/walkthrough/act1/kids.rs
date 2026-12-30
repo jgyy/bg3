@@ -44,7 +44,9 @@ pub(crate) const BARTH_JOINED: &str = "stand by Barth till the kid Meli robs him
 pub(crate) const TRICK: Objective = Objective {
     optional: true,
     needs: Some(&Done::Unset(CHILDREN_SETTLED)),
+    // (The con is named before the ring: "take the ring" is in "Fine. Take the ring. I just want to trade." too, and he was never seen through, 2026-12-30.)
     prefer: &[
+        "then what kind of con",
         "take the ring",
         "heads",
         "this is no magic ring",
@@ -52,7 +54,6 @@ pub(crate) const TRICK: Objective = Objective {
         "tinker's trash",
         "it's when a scammer",
         "then rigs a game",
-        "then what kind of con",
         "count yourself lucky",
     ],
     avoid: &["trade", "never mind", "don't have time", "keeping the ring", "one coin toss", "leave"],

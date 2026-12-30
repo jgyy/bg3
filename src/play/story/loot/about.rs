@@ -118,8 +118,9 @@ fn unopened(player: &Player, names: &[String]) -> BTreeSet<String> {
     names.iter().filter(|n| stop(n) && laid.contains(guid(n)) && !player.story.loot.finds.was_opened(n)).cloned().collect()
 }
 
-/// The level from which a party played for its quests passes the land's barrels, sacks and crates by.
-const PAST_BARRELS: i64 = 9;
+/// The level from which a party played for its quests passes the land's barrels, sacks and crates by. (Nine at first: fourteen of them on Act 1's roads took 80 seconds and held no gold,
+/// where a body takes two and pays, 2026-12-30.)
+const PAST_BARRELS: i64 = 4;
 /// What such containers have in their names.
 const POOR: [&str; 5] = ["Barrel", "Burlap_Sack", "Crate_", "Basket", "Bucket"];
 

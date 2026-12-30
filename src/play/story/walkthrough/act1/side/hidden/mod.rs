@@ -42,7 +42,7 @@ mod tests {
     fn real(done: &Done) -> bool {
         match done {
             Done::Step(quest, _) => *quest == BOOSTERS,
-            Done::Flag(_) | Done::Held(_) | Done::Lacks(_) | Done::Opened(_) | Done::There(_) | Done::AllNear(..) => true,
+            Done::Flag(_) | Done::Held(_) | Done::Lacks(_) | Done::Opened(_) | Done::There(_) | Done::AllNear(..) | Done::Looked(..) => true,
             Done::Either(a, b) => real(a) || real(b),
             Done::Both(a, b) => real(a) && real(b),
             _ => false,

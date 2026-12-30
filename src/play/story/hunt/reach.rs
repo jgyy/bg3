@@ -1,6 +1,7 @@
 //! Which of the prey there is the hunt goes to: the nearest by the walk to it, and, for a party that hunts to grow, none that is not worth its walk; and the journey by the map to prey no
 //! walk leads to from where the party stands.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -249,6 +250,20 @@ pub(crate) fn petrified(player: &Player, who: &str) -> Result<bool, BridgeError>
     Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)))
 }
 
+/// How many levels under the host's all that is hunted is to be for it to be gone at as the party stands.
+const NO_MATCH: i64 = 2;
+/// The hit points up to which one a single level under the host's is no match either. (A goblin of the third level with 10 of them, the last of the temple's, had a party of the fourth sleep first.)
+const FRAIL: i64 = 20;
+
+impl Hunt {
+    /// Whether what is left of the prey about is no match for a party of `level`, the `dead` left out: no night is slept before it is gone at. (The casters' slots spent on a handful of goblins, the
+    /// party went to camp for a minute before the next handful, twice in the Blighted Village, 2026-12-30.)
+    pub(in crate::play::story) fn no_match(&self, level: i64, dead: &BTreeSet<String>) -> bool {
+        // (With none looked for yet, or none left, there is nothing to sleep for either: just started, the bot had the party sleep two minutes after its last night, 2026-12-30.)
+        self.alive(dead).iter().filter(|s| !self.left_for_good.contains(&s.name) && !self.unreachable.contains(&s.name)).all(|s| s.level + NO_MATCH <= level || s.level < level && s.hp <= FRAIL)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +271,16 @@ mod tests {
     /// An enemy of this level so far off.
     fn enemy(name: &str, level: i64, x: f64) -> Sighting {
         Sighting { name: name.into(), enemy: true, dead: false, level, hp: 20, at: Some([x, 0.0, 0.0]) }
+    }
+
+    #[test]
+    fn no_night_is_slept_before_weak_prey_nor_before_it_is_looked_for() {
+        let (none, mut hunt) = (BTreeSet::new(), Hunt::default());
+        assert!(hunt.no_match(4, &none), "none looked for yet");
+        hunt.sightings = vec![enemy("S_FOR_Goblin_A", 2, 5.0), Sighting { hp: 10, ..enemy("S_FOR_Goblin_B", 3, 9.0) }];
+        assert!(hunt.no_match(4, &none) && !hunt.no_match(3, &none), "goblins for a party of the fourth level, not of the third");
+        hunt.sightings.push(Sighting { hp: 49, ..enemy("S_FOR_Ogre", 3, 9.0) });
+        assert!(!hunt.no_match(4, &none), "an ogre beside them");
     }
 
     #[test]

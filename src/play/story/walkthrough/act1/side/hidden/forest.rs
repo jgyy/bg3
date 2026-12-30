@@ -31,22 +31,30 @@ const SELUNE_CHEST: &str = "S_FOR_SeluneStash_Chest_3121a64d-b19f-43eb-aade-b641
 const SELUNE_SHEET: &str = "S_FOR_SeluneStash_PrayerSheet_41d8320f-0720-44d3-89d0-bb9cd5f43d9f";
 /// How near the chest the host stands once it has gone up to it (the script asks for less than 6 m of the one who reads: `QRY_FOR_SeluneStash_NearChest`).
 const SELUNE_NEAR: f64 = 4.5;
+/// How near it the prayer is read, in metres.
+const SELUNE_HEARS: f64 = 5.5;
 /// The step given when the seal is off the chest.
 const SELUNE_STEP: Done = Done::Step(BOOSTERS, "FOR_SeluneStash_Opened");
 
 /// Its objectives, in the order a walk from the Blighted Village's cellars takes them: the nest first, then east to the burrow, the meat and the cache.
 pub(crate) const LINE: &[Objective] = &[
-    // Up to the chest when the sheet is already in a pack (a loose thing the party picked up on its walk): it is read out of the pack wherever its holder stands,
-    // and must be read within 6 m of the chest. (Where the sheet still lies, the next objective walks up to it, and it lies by the chest.)
+    // The sheet is taken from where it lies, some fifteen metres from the chest and a jump above it, the chest gone up to, and the prayer read there: the script asks for its reader within
+    // 6 m of the chest. (Read where it lay, and twice more out of the pack on the spot, it did nothing, and the chest was left with its seal on, 2026-12-30.)
+    Objective { optional: true, once: true, ..plain("take the prayer sheet by the Selûnite stash", "WLD_Main_A", Goal::Take(SELUNE_SHEET), Done::Either(&SELUNE_STEP, &Done::Held(SELUNE_SHEET))) },
     Objective {
         optional: true,
         once: true,
         needs: Some(&Done::Held(SELUNE_SHEET)),
         ..plain("go up to the Selûnite shrine's sealed chest", "WLD_Main_A", Goal::Reach(SELUNE_CHEST, 3.5), Done::Either(&SELUNE_STEP, &Done::Near(SELUNE_CHEST, SELUNE_NEAR)))
     },
-    // The sheet is read where it lies (or out of the pack of whoever took it) and its book closed again by the menus: the step is given by that
-    // (a reader not of Shar), or by the Religion roll of the talk that follows.
-    Objective { optional: true, once: true, guided: true, ..plain("read the prayer sheet by the Selûnite stash's chest", "WLD_Main_A", Goal::Use(SELUNE_SHEET), SELUNE_STEP) },
+    // Its book is closed again by the menus: the step is given by that (a reader not of Shar), or by the Religion roll of the talk that follows.
+    Objective {
+        optional: true,
+        once: true,
+        guided: true,
+        needs: Some(&Done::Both(&Done::Held(SELUNE_SHEET), &Done::Near(SELUNE_CHEST, SELUNE_HEARS))),
+        ..plain("read the prayer sheet by the Selûnite stash's chest", "WLD_Main_A", Goal::Use(SELUNE_SHEET), SELUNE_STEP)
+    },
     // The seal off, the chest is opened and emptied as any other (nothing of Shadowheart's to say: the roll for her is the script's).
     Objective {
         optional: true,
@@ -62,7 +70,7 @@ pub(crate) const LINE: &[Objective] = &[
             "look into the tree-trunk burrow for the hidden backpack",
             "WLD_Main_A",
             Goal::Reach(TREE_HOLE, 3.0),
-            Done::Either(&Done::Step(BOOSTERS, "FOR_Backpack_SucceededCheck"), &Done::AllNear(TREE_HOLE, EYES_NEAR)),
+            Done::Either(&Done::Step(BOOSTERS, "FOR_Backpack_SucceededCheck"), &Done::Looked(TREE_HOLE, EYES_NEAR)),
         )
     },
     // The dagger (dialog FOR_KnifeInMeat): the Investigation roll first shows the way ("Align the dagger with the meat's grain and pull" is then no roll at
@@ -88,7 +96,7 @@ pub(crate) const LINE: &[Objective] = &[
             "look for what the Zhentarim hid under the cover",
             "WLD_Main_A",
             Goal::Reach(ZHENT_COVER, 3.0),
-            Done::Either(&Done::There(ZHENT_CACHE), &Done::Either(&Done::Step(BOOSTERS, "PLA_ZhentCache_SucceededCheck"), &Done::AllNear(ZHENT_COVER, EYES_NEAR))),
+            Done::Either(&Done::There(ZHENT_CACHE), &Done::Either(&Done::Step(BOOSTERS, "PLA_ZhentCache_SucceededCheck"), &Done::Looked(ZHENT_COVER, EYES_NEAR))),
         )
     },
     // Its cover is dragged off it: the cache takes no hand before (`Moved` of the cover is what the script waits for).

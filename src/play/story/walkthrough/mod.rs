@@ -181,6 +181,8 @@ pub enum Done {
     Near(&'static str, f64),
     /// every member of the party is within some metres of an object (one left behind keeps it from being done)
     AllNear(&'static str, f64),
+    /// every member of the party has been within some metres of an object for as long as their eyes take to find what is hidden about it
+    Looked(&'static str, f64),
     /// an object is destroyed
     Destroyed(&'static str),
     /// a character is dead
@@ -549,12 +551,13 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 131] = [
+const PARTS: [&[Objective]; 132] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
     act1::WILDS,
     act1::goblins::LINE,
+    act1::fights::unfought::GOBLINS,
     act1::grove::BACK,
     city::urge::FEAST,
     act1::after::A,

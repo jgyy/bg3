@@ -300,6 +300,10 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
             }
             all
         }
+        Done::Looked(obj, r) => {
+            let near = holds(player, host, level, &Done::AllNear(obj, r))?;
+            player.story.loot.finds.looked(obj, near)
+        }
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
         Done::Dead(who) => player.bridge.is("IsDead", who)?,
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,

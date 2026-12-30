@@ -800,6 +800,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 let tick = since.map(|t| t.elapsed().as_secs() / REPRESS.as_secs());
                 if tick.is_none() {
                     player.story.waypoints.stage = Stage::Opening(Some(Instant::now()));
+                    if player.story.waypoints.alone.is_none() && !player.story.waypoints.reading {
+                        chain(player)?;
+                    }
                 }
                 if tick.is_none_or(|tick| tick != player.story.waypoints.reclicked) {
                     player.story.waypoints.reclicked = tick.unwrap_or(0);
@@ -958,14 +961,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
 }
 
-/// Chains every party member to the host, as a player drags the portraits together (a chained party travels as one).
+/// Chains every party member to the host, as a player drags the portraits together (a chained party travels as one: chained as the map is opened, for a journey clicked in the same
+/// moment left the three far off where they stood, 2026-12-30).
 fn chain(player: &mut Player) -> Result<(), BridgeError> {
     let Some(host) = super::host(player)? else { return Ok(()) };
     for member in super::party(player)? {
-        if same(&member, &host) {
-            continue;
-        }
-        let together = player.bridge.query("InSamePartyGroup", &[json!(member), json!(host), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
+        let together = same(&member, &host) || player.bridge.query("InSamePartyGroup", &[json!(member), json!(host), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
         if !together {
             log_info!(LOG, "chaining {member} to the party");
             player.bridge.call("AttachToPartyGroup", &[json!(member), json!(host)])?;

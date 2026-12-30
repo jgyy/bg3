@@ -265,7 +265,7 @@ const DRINKS_BEFORE: f64 = 0.5;
 /// Whether `done` asks for every member to be somewhere: each gets there for itself.
 fn each_there(done: &Done) -> bool {
     match done {
-        Done::AllNear(..) => true,
+        Done::AllNear(..) | Done::Looked(..) => true,
         Done::Either(a, b) => each_there(a) || each_there(b),
         _ => false,
     }

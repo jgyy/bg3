@@ -199,6 +199,8 @@ pub(super) struct Refusal {
     jump: (Pos, Pos),
     /// the spots it was refused from
     lips: Vec<Pos>,
+    /// how often it was refused
+    times: usize,
     /// when it was refused last
     when: Instant,
 }
@@ -208,17 +210,23 @@ impl super::Chart {
     /// not yet come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
     /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first. (And
     /// several are kept in mind: with the last alone, two on either side of a room took turns, each a first again, eleven times over, 2026-12-28.)
-    pub(super) fn once_more(&mut self, from: Pos, landing: Pos) -> bool {
+    /// One refused to a walker still `walking` says nothing against the spot: kept from it, the party went 557 m round for a jump of 4 m, 2026-12-30.
+    pub(super) fn once_more(&mut self, from: Pos, landing: Pos, walking: bool) -> bool {
         let same = |(took_off, landed): (Pos, Pos)| flat_distance(took_off, from) <= SAME_JUMP || flat_distance(landed, landing) <= SAME_JUMP;
         if self.vain_about(from) {
             return false;
         }
         self.refusals.retain(|r| r.when.elapsed() < REFUSAL_AGE);
-        let mut lips = self.refusals.iter().position(|r| same(r.jump)).map_or_else(Vec::new, |k| self.refusals.remove(k).lips);
-        lips.push(from);
-        let again = lips.len() < REFUSALS;
+        let (mut lips, times) = self.refusals.iter().position(|r| same(r.jump)).map_or_else(Default::default, |k| {
+            let refusal = self.refusals.remove(k);
+            (refusal.lips, refusal.times + 1)
+        });
+        if !walking {
+            lips.push(from);
+        }
+        let again = times + 1 < REFUSALS;
         if again {
-            self.refusals.push(Refusal { jump: (from, landing), lips, when: Instant::now() });
+            self.refusals.push(Refusal { jump: (from, landing), lips, times, when: Instant::now() });
         }
         again
     }
@@ -659,6 +667,14 @@ const LIP_GAIN: f64 = 0.2;
 mod tests {
     use super::*;
     use crate::bridge::Event;
+
+    #[test]
+    fn a_jump_refused_on_the_run_leaves_its_edge_free() {
+        let mut chart = crate::play::story::chart::Chart::default();
+        let known = chart.lips().len();
+        assert!(chart.once_more([40.0, 0.0, 40.0], [44.0, 0.0, 40.0], true) && chart.lips().len() == known, "of a walker not come to rest");
+        assert!(chart.once_more([40.0, 0.0, 40.0], [44.0, 0.0, 40.0], false) && chart.lips().len() == known + 1, "of one at rest: a step along the edge next");
+    }
 
     #[test]
     fn a_wall_goes_on_to_either_side_of_a_landing_refused() {

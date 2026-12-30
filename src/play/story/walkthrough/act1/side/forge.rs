@@ -97,11 +97,21 @@ pub(crate) const MONKS_AMULET: &str = "S_UND_MonkAmulet_Amulet_de2ea5a9-943a-479
 pub(crate) const MONK_ASKED: &str = "UND_MonkAmulet_Event_OfferedQuest_1226f854-c4f6-af9f-6863-e7c3d013647f";
 /// The amulet was had, or its spirit heard.
 const AMULET_HAD: Done = Done::Either(&Done::Held(MONKS_AMULET), &Done::Flag(MONK_ASKED));
+/// The lava elemental about the chest with it, which comes out on the stone to whoever it sees.
+const LAVA_ELEMENTAL: &str = "S_UND_KethericCity_LavaElemental_1c47b089-3e59-41ca-a300-47dfd941b5a0";
+/// The step that beats it.
+const BEATS_ELEMENTAL: &str = "beat the lava elemental by the monk's chest";
 /// The step that takes the amulet.
 pub(crate) const TAKES_AMULET: &str = "take the monk's amulet out of its chest";
 
 /// The casting that calls Grym, and the fight with him.
 pub(crate) const CASTS: &str = "cast the mace at the Adamantine Forge and beat Grym";
+
+/// The step that picks up what the forge cast.
+pub(crate) const TAKES_MACE: &str = "take the mace cast at the Adamantine Forge";
+
+/// The hunt of the animated armours by the forge's waypoint.
+pub(crate) const ARMOURS: &str = "strike down the armours that walk by the Ancient Forge";
 
 /// Whether Grym lies dead.
 const GRYM_DEAD: Done = Done::Dead(GRYM);
@@ -133,14 +143,35 @@ pub(crate) const WORKED: &[Objective] = &[
         ..plain("break the mithral vein by the Ancient Forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&Done::Either(&ORE, &Done::Destroyed(VEINS[1])), &GRYM_DEAD))
     },
     Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the mithral ore by the Ancient Forge", "WLD_Main_A", Goal::Take(ORE_KIND), Done::Either(&ORE, &GRYM_DEAD)) },
-    // Help the Cursed Monk (Act1_UND_MonkAmulet.txt): while the platform is up, as it is again once its lever is pulled after Grym's fight, the cave with the amulet is a jump off its rim. A lava elemental
-    // roams there. The amulet is carried, not worn, and its spirit heard out (`dialog::scenes`). (Written from the game's own ground and data, 2026-12-28, and not yet seen in the game.)
+    // (Four suits of armour that walk stand thirty metres from the shrine, enemies all, forty points a head at the fourth level: no step led to them, and the hunt over the land came late, if at
+    // all. "edit code to faster hit level 6 getting close", the user, 2026-12-30.)
     Objective {
         optional: true,
+        needs: Some(&Done::Waypoint(ANCIENT_FORGE.waypoint)),
+        ground: Ground::Around(ANCIENT_FORGE.shrine, 50.0),
+        ..plain(ARMOURS, "WLD_Main_A", Goal::Hunt, Done::GivenUp(ARMOURS))
+    },
+    // Help the Cursed Monk (Act1_UND_MonkAmulet.txt): while the platform is up, as it is again once its lever is pulled after Grym's fight, the cave with the amulet is a jump off its rim. A lava elemental
+    // roams there. The amulet is carried, not worn, and its spirit heard out (`dialog::scenes`). (Written from the game's own ground and data, 2026-12-28, and not yet seen in the game.)
+    // (After a night's rest: gone over to straight from Grym, spent and hurt, the party was beaten by the elemental, 2026-12-30.)
+    Objective {
+        optional: true,
+        rested: true,
         needs: Some(&Done::Both(&Done::PartyLevel(6), &Done::Both(&Done::Waypoint(ANCIENT_FORGE.waypoint), &Done::Unset(MONK_ASKED)))),
         ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &AMULET_HAD))
     },
-    Objective { optional: true, needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)), ..plain(TAKES_AMULET, "WLD_Main_A", Goal::Take(MONKS_AMULET), AMULET_HAD) },
+    // (The elemental in the lava about the chest is met by all four at once, and by nobody before the rest of the party is over the gap: 66 hit points, which it has back out of the lava.)
+    Objective {
+        optional: true,
+        focus: &[LAVA_ELEMENTAL],
+        needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)),
+        ..plain(BEATS_ELEMENTAL, "WLD_Main_A", Goal::Attack(LAVA_ELEMENTAL), Done::Either(&Done::Dead(LAVA_ELEMENTAL), &AMULET_HAD))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1), &Done::Either(&Done::Dead(LAVA_ELEMENTAL), &Done::GivenUp(BEATS_ELEMENTAL)))),
+        ..plain(TAKES_AMULET, "WLD_Main_A", Goal::Take(MONKS_AMULET), AMULET_HAD)
+    },
     // (No way of the map leads off the cave but its waypoints.)
     Objective {
         optional: true,
@@ -149,7 +180,7 @@ pub(crate) const WORKED: &[Objective] = &[
     },
     Objective { optional: true, rested: true, needs: Some(&Done::Both(&MOULD, &ORE)), ..plain(CASTS, "WLD_Main_A", Goal::Forge, GRYM_DEAD) },
     // (The hammer that felled him struck the ore as well: the journal pays 120 for taking the mace.)
-    Objective { optional: true, needs: Some(&GRYM_DEAD), ..plain("take the mace cast at the Adamantine Forge", "WLD_Main_A", Goal::Forge, Done::Step("UND_AdamantineForge", "ItemPickedUp")) },
+    Objective { optional: true, needs: Some(&GRYM_DEAD), ..plain(TAKES_MACE, "WLD_Main_A", Goal::Forge, Done::Step("UND_AdamantineForge", "ItemPickedUp")) },
 ];
 
 /// Its objectives, in order.

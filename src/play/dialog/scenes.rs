@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::bridge::BridgeError;
+use crate::play::story::explore::limits;
 use crate::play::story::walkthrough::{allies, LEADERS_DEAD};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
@@ -17,10 +18,13 @@ const NO_MORE_TALK: Wishes = (&["attack"], &["belong here", "on my way", "buy yo
 /// What is said to and kept from a guard of the goblins that warns the party off with its chiefs dead: it is prey, and fought at once. (Gut's ogre held each of the four up in turn
 /// before the moon disks, and was talked to seven times, five points of inspiration spent on it, before it came to blows all the same: "now looping at ogre area too many times before
 /// battle", the user, 2026-12-24.)
-pub(super) fn prey_on_guard(player: &Player) -> Result<Option<Wishes>, BridgeError> {
+pub(super) fn prey_on_guard(player: &mut Player) -> Result<Option<Wishes>, BridgeError> {
     let Some(talk) = player.state.dialogs.iter().find(|(_, d)| d.contains(WARNED_OFF.0)).map(|(id, _)| *id) else { return Ok(None) };
     let guard = player.bridge.query("DialogGetInvolvedNPC", &[json!(talk), json!(1), Value::Null])?;
-    let goblins = guard.as_ref().and_then(|a| a.get(2)).and_then(Value::as_str).is_some_and(|who| who.starts_with(WARNED_OFF.1));
+    // (The game names him by a bare id as often as not: whose ground the party stands on tells it then. Gut's ogre was given way to with her dead, and the way down to the Underdark kept off from
+    // then on, 2026-12-30.)
+    let named = guard.as_ref().and_then(|a| a.get(2)).and_then(Value::as_str).is_some_and(|who| who.starts_with(WARNED_OFF.1));
+    let goblins = named || limits::stands_on(player, WARNED_OFF.1)?;
     Ok((goblins && player.bridge.flag(LEADERS_DEAD, NULL_GUID)?).then_some(NO_MORE_TALK))
 }
 
@@ -31,6 +35,41 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
     // Astarion, who would have a parasite of the party's too (`Astarion_InParty2_Nested_TadpolePowers`): he is offered one, and not put off ("Maybe another time" and "they're mine"
     // stand beside it; "make full use of all tadpoles", the user, 2026-12-26).
     ("Astarion_InParty", &["have another in my pack", "it's in my pack if you want it"], &["these parasites are rare", "it's mine - don't touch it"]),
+    // Astarion himself, where he leads (the seventh campaign, 2026-12-30). His hunger's first night (`CAMP_AstarionHunger_IVB_SCO_Avatar_Choice`): an animal's blood, and no companion's. (A
+    // bite kills whoever is drunk dry, and one who wakes to it leaves for good where the plea is lost.)
+    (
+        "AstarionHunger_IVB_SCO_Avatar_Choice",
+        &["find an animal to feed on", "feed on an animal instead", "stop and pull away", "him everything", "her everything", "them everything", "won't happen again", "didn't want to hurt you"],
+        &["approach ", "bite down", "keep drinking"],
+    ),
+    // (His brothers and sisters come to fetch him by night: told what the ritual is for, they may go without a fight; he never goes along.)
+    (
+        "VampireAmbush_SCO_Avatar",
+        &["going to sacrifice us all", "fought cazador together", "it's a lie", "not going anywhere with you", "if i refuse to come"],
+        &["let's go home", "help me complete the ritual"],
+    ),
+    // (The hunter in the swamp, who looks for him and does not know him: he lives, for his people fight for the party at the end.)
+    ("HAG_GurHunter", &["i need to be somewhere", "i should go", "leave."], &["attack", "you found him", "well done"]),
+    // (The bugbear and the ogre in the Blighted Village's barn, who are gone in to and fought for what they are worth: the hunt came for them, was asked at their door, and left three times over,
+    // 2026-12-30.)
+    ("FOR_BugBear", &["open the door", "do the honours", "attack the couple", "join the fun"], &["leave", "anybody in there", "back away slowly", "carry on"]),
+    // (Araj Oblodra at Moonrise, who has dreamt of being bitten: for one bite she gives a potion of two points of strength for good. Asked of nobody but him.)
+    (
+        "MOO_InfernalVendor_ed295125",
+        &["bite her", "let's do it", "i will bite you", "what kind of proposal", "want to be bitten", "special offer", "what kind of potion"],
+        &["absolutely not", "i'm not certain i'll have time", "keep your gold", "blasphemy", "unnatural heresy"],
+    ),
+    // (Before his master, and with him in the coffin: no rite, whoever would have its power; the thousands in the cells go free, not to the staff's fire.)
+    (
+        "RitualRoom_PreCombat_OM_Astarion",
+        &["force your body to resist", "resist his blood magic", "here to stop you", "not some goat", "time for you to die", "don't owe you a damn thing", "doesn't owe you"],
+        &["give in", "keep back", "to ascend", "taking the power", "if i do join them"],
+    ),
+    (
+        "RitualRoom_PostCombat_OM_Astarion",
+        &["kill cazador and abandon the ritual", "just kill him", "stab him", "use the staff to set the prisoners free", "let's release them"],
+        &["begin the ritual", "carve", "let the ritual continue", "companion's mind", "remember the runes", "destroy the prisoners", "destroy the staff", "give him his wish"],
+    ),
     // The bear cub's bad night by the campfire, Scratch beside him (`CAMP_OwlbearCub_CFM_Dog`; the achievement "You Have Two Hands for a Reason": both petted in this one
     // talk, GLO_Achievements_Gustav.txt). Who cannot speak with animals calls to them and pets the one, then the other (the cub is offered only after the dog); who can
     // asks after the name the dog gave the party and bids both welcome, which counts for both. "Pet Scratch" was in none of the lists, and the scene ended on the

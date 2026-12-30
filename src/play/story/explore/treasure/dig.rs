@@ -103,6 +103,11 @@ impl Digs {
         self.noticed = None;
     }
 
+    /// Whether a shovel is being walked to.
+    pub(super) fn is_fetching(&self) -> bool {
+        self.fetching.as_ref().is_some_and(|(_, since)| since.elapsed() < WALK_TIME)
+    }
+
     /// Whether the mound `what` is done with.
     pub(super) fn is_done(&self, what: &str) -> bool {
         self.done.iter().any(|id| guid(id) == guid(what))
@@ -219,7 +224,8 @@ fn fetch_shovel(player: &mut Player, who: &str, level: &str, from: Pos, name: &s
     player.bridge.call("Pickup", &[json!(who), json!(id), json!("bg3bot_take"), json!(1)])?;
     player.story.explore.treasure.digs.shovels_left.insert(id);
     player.story.explore.treasure.digs.fetching = None;
-    player.story.explore.treasure.digs.shovel = None;
+    // (It is held a moment after it is reached for: asked at once, the game knew of none, and the party set out for the next shovel, 98 m off, 2026-12-30.)
+    player.story.explore.treasure.digs.shovel = Some((true, Instant::now()));
     Ok(Some(Step::Acted(format!("{name}: took a shovel"))))
 }
 

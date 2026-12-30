@@ -1,7 +1,10 @@
 //! The goblin camp's stretch of the first act (Act1_GOB_*.txt): Volo and the pain priest while the camp is at peace, then its three
 //! leaders, the druid Halsin, and the way down under the temple.
 
+use super::super::progress::open;
 use super::*;
+use crate::bridge::BridgeError;
+use crate::play::Player;
 
 /// The goblin camp's leaders: the priestess Gut, the war chief Dror Ragzlin, the drow Minthara.
 pub(super) const GOBLIN_LEADERS: [&str; 3] =
@@ -57,6 +60,23 @@ pub(in crate::play::story::walkthrough) const MOONS_SET: &str = "GOB_TempleAcces
 const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-d8a0-4938-d122-d8ad9f48a674";
 /// Whether he is back at the grove.
 const HALSIN_BACK: &str = "GLO_Halsin_State_Returned_5af86099-47f9-ba69-199a-fe91292a41bd";
+/// The step in at the temple's door, behind which the goblins' leaders are fought.
+const INTO_THE_TEMPLE: &str = "enter the goblins' temple";
+
+/// What lapses with the goblins' leaders dead and can be done yet, where `o` is the step into their temple: gone to before it, wherever it lies, with leave for its journey by the map. (The temple
+/// lay 266 m off and the swamp 670, and Kagha was never unmasked, with a fight and a quest's points to be had for it, 2026-12-30.)
+pub(super) fn before_the_temple(player: &mut Player, host: &str, o: &Objective) -> Result<Option<&'static Objective>, BridgeError> {
+    if o.name != INTO_THE_TEMPLE || !player.story.lead.quests {
+        return Ok(None);
+    }
+    for step in UNMASKING.iter().filter_map(|name| MAIN_LINE.iter().find(|m| m.name == *name)) {
+        if !player.story.given_up.contains_key(step.name) && open(player, host, step.level, step)? {
+            player.story.waypoints.owed.press(step.name);
+            return Ok(Some(step));
+        }
+    }
+    Ok(None)
+}
 
 /// The stretch, in order.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
@@ -109,7 +129,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     Objective {
         needs: Some(&grown!("grow to level 4 for the goblin camp", 4)),
-        ..plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD)))
+        ..plain(INTO_THE_TEMPLE, "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD)))
     },
     super::captive::SPOKEN_FOR[0],
     super::captive::SPOKEN_FOR[1],

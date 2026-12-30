@@ -386,6 +386,15 @@ const SNAKE_COURT: &str = "S_DEN_SnakesCourtStartBox_01d25948-1be8-4cbe-83de-b75
 const ARABELLA: &str = "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f";
 /// Whether the child was let go.
 const ARABELLA_FREED: &str = "DEN_ShadowDruid_State_KidFreed_8d9e9065-7bb5-a516-15c3-c9d8c1f4f5e2";
+/// The note in Kagha's chest that names the tree, the flag set by the reading of it, and the one once the tree is shown: till then nobody can lay a hand on it, each of the party having one
+/// roll (Perception, DC 15) as it comes by, and with the note read none is asked (Act1_DEN_ShadowDruid.txt:850-900). (All four rolls lost, the tree was used four times for nothing, 2026-12-30.)
+const TREE_TOLD: (&str, &str, &str) = (
+    "S_DEN_ShadowMeetingNote_fbe59587-8dec-440c-94d2-2748727c4cf5",
+    "DEN_ShadowDruid_Knows_MeetingLocation_a8b8b540-e0d5-4c21-9de1-949de855f094",
+    "DEN_ShadowDruid_State_DetectedTree_e198c7f7-1068-4346-9136-450e82db41a5",
+);
+/// The steps of Kagha's unmasking, in their order: with the goblins' leaders dead she answers to Halsin, and nobody asks for proof any more.
+pub(super) const UNMASKING: [&str; 3] = ["take the meeting note out of Kagha's chest", "find the shadow druids' letter in the swamp", "denounce Kagha before the druids"];
 /// The secret tree of the swamp, where Kagha's letter is found.
 const SHADOW_TREE: &str = "S_HAG_ShadowTree_30fe7685-0a91-45af-bcfc-9e68a985927a";
 /// The druids' leader, Kagha.
@@ -394,6 +403,8 @@ const KAGHA: &str = "S_DEN_DruidLeader_95eb2b0b-a522-4ea5-8167-c5f4d1418156";
 const KNOWS_LETTER: &str = "DEN_ShadowDruid_Knows_RecruitmentLetter_587f1e08-f890-4740-a588-e76778143fec";
 /// Set when the ritual is stopped by her denouncing.
 const DENOUNCING: &str = "DEN_ShadowDruid_State_DenouncingInProgress_3143a5ba-c508-4a32-a2f1-8091731d83e0";
+/// Kagha was unmasked, or it is too late for it.
+const UNMASKED: Done = Done::Either(&Done::Flag(DENOUNCING), &Done::Flag(LEADERS_DEAD));
 
 // Side matters the story's scripts name (the research of 2026-12-06: every name was found in the goal files).
 /// The hay stack by the tieflings' ox: a gilded chest lies hidden in it (`Act1_DEN_Misc.txt`), and the flag it sets.
@@ -725,6 +736,16 @@ pub(super) const WILDS: &[Objective] = &[
     // goblins' temple, the Grove, the owlbear's cave and the hag's land stay open for the first act's other quests.
     Objective {
         optional: true,
+        ..plain(
+            UNMASKING[0],
+            "WLD_Main_A",
+            Goal::Take(TREE_TOLD.0),
+            Done::Either(&Done::Either(&Done::Held(TREE_TOLD.0), &Done::Flag(TREE_TOLD.1)), &Done::Either(&Done::Flag(KNOWS_LETTER), &UNMASKED)),
+        )
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Either(&Done::Flag(TREE_TOLD.1), &Done::Either(&Done::Flag(TREE_TOLD.2), &Done::GivenUp(UNMASKING[0])))),
         prefer: &["search", "examine", "investigate", "touch", "open", "take"],
         avoid: &["leave", "ignore", "burn", "destroy"],
         // (The tree opens like a chest: the flag comes only when the letter is read, which may be a moment after it is taken.)
@@ -732,7 +753,7 @@ pub(super) const WILDS: &[Objective] = &[
             "find the shadow druids' letter in the swamp",
             "WLD_Main_A",
             Goal::Use(SHADOW_TREE),
-            Done::Either(&Done::Held("S_DEN_ShadowDruidsLetter_b0da8ce3-139f-425b-bbce-ae67663b8a2c"), &Done::Either(&Done::Flag(KNOWS_LETTER), &Done::Flag(DENOUNCING))),
+            Done::Either(&Done::Held("S_DEN_ShadowDruidsLetter_b0da8ce3-139f-425b-bbce-ae67663b8a2c"), &Done::Either(&Done::Flag(KNOWS_LETTER), &UNMASKED)),
         )
     },
     Objective {
@@ -740,7 +761,7 @@ pub(super) const WILDS: &[Objective] = &[
         // (Only with the proof read: told to a leader who is shown nothing, it is a quarrel.)
         prefer: &["don't let the shadows corrupt", "recite the frescoes", "letter", "note", "evidence", "proof", "kagha", "shadow", "traitor", "denounce", "expose"],
         avoid: &["attack", "kill", "leave", "overdue some change", "won't interfere"],
-        ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&Done::Flag(DENOUNCING), &Done::Unset(KNOWS_LETTER)))
+        ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&UNMASKED, &Done::Unset(KNOWS_LETTER)))
     },
     // The Emerald Grove's small matters (the research of the scripts: they lapse once the grove's state moves on at the
     // goblin camp's fall, so they are done before it): the hay stack's hidden chest, the squirrel, the bear in the

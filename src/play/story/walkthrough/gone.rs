@@ -178,7 +178,7 @@ fn stands_by(player: &mut Player, host: &str, done: &Done) -> Result<bool, Bridg
     Ok(match *done {
         Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
         // (All of the party were there a moment ago, as the test held: the host's place tells it now, a little more widely.)
-        Done::AllNear(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r + 2.0),
+        Done::AllNear(obj, r) | Done::Looked(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r + 2.0),
         Done::Either(a, b) => stands_by(player, host, a)? || stands_by(player, host, b)?,
         _ => false,
     })
@@ -294,7 +294,7 @@ impl crate::play::story::Story {
 /// Adds to `places` what `done` is told by standing near.
 pub(super) fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
     match done {
-        Done::Near(obj, _) | Done::AllNear(obj, _) => places.push(obj),
+        Done::Near(obj, _) | Done::AllNear(obj, _) | Done::Looked(obj, _) => places.push(obj),
         Done::Either(a, b) | Done::Both(a, b) => {
             stood_near(a, places);
             stood_near(b, places);

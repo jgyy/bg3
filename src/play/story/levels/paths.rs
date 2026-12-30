@@ -2,6 +2,9 @@
 //!
 //! A barbarian goes the way of the Wildheart: its ritual of speaking with animals is a spell of its own, and the beasts of half the quests are only heard by whoever has one. (The game's
 //! proposal is the Berserker. Until 2026-12-24 a party without the spell was handed it out of nothing: "no cheating this time", the user.)
+//!
+//! A rogue goes the way of the Thief: a second bonus action every turn, for the other hand's blow twice over, the bite, hiding or getting away, each of them a chance more for the sneak attack to
+//! land. (The game's proposal is the Arcane Trickster, whose few spells hang on a mind Astarion has little of.)
 
 use serde_json::json;
 
@@ -12,7 +15,7 @@ use crate::log_info;
 use crate::play::{Player, Step};
 
 /// The paths wished for: the class as the screen's title begins with it, and the path by its name.
-const WISHED: [(&str, &str); 1] = [("Barbarian", "Wildheart")];
+const WISHED: [(&str, &str); 2] = [("Barbarian", "Wildheart"), ("Rogue", "Thief")];
 /// The tab a path is chosen in, shown while a level asks for one.
 const TAB: &str = "subClassTab";
 /// The lists of the paths in it, by the screen's two looks.
@@ -26,6 +29,11 @@ fn wished(window: &Node) -> Option<&'static str> {
     let (_, path) = WISHED.iter().find(|(class, _)| of.starts_with(class))?;
     let chosen = window.named(TAB)?.named("selection")?.text.as_deref()?.trim();
     (!chosen.is_empty() && !chosen.eq_ignore_ascii_case(path)).then_some(*path)
+}
+
+/// Whether another path is wished for than the screen `window` shows as chosen.
+pub(super) fn asked(window: &Node) -> bool {
+    wished(window).is_some()
 }
 
 /// The list the paths stand in once their tab is open, and the place of `path` in it. (The summary the screen opens with has the same names in a row of pictures, which is no list to
@@ -82,6 +90,7 @@ mod tests {
         assert_eq!(wished(screen("Barbarian Lv 3", "Wildheart", true).walk()[0]), None);
         assert_eq!(wished(screen("Barbarian Lv 4", "", false).walk()[0]), None, "no path is asked for");
         assert_eq!(wished(screen("Fighter Lv 3", "Battle Master", true).walk()[0]), None);
+        assert_eq!(wished(screen("Rogue Lv 3", "Arcane Trickster", true).walk()[0]), Some("Thief"));
     }
 
     #[test]

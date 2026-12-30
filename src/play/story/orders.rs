@@ -7,6 +7,9 @@ use super::walkthrough::urge;
 use super::*;
 use crate::bridge::osi::guid;
 
+/// What sails off with those linked to its user and nobody else, by the start of its name: the raft on the Underdark's dark lake. (Astarion sailed alone, the three others stood unlinked on the
+/// shore behind him and walked nine hundred metres to be with him again, 2026-12-30.)
+const CARRIES: &str = "S_UND_EbonLake_Raft";
 /// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
 const NO_WAY_GIVE_UP: u32 = 12;
 /// The Soft-Step trial's key (its name's prefix), its sliding wall, and how near the key the walk straight to it is made.
@@ -309,12 +312,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(step);
                 }
                 // (A place left by a door is left with the party beside the host: the camp's, taken alone, was a fight of one against all.)
-                if o.passage && !ahead && !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !super::chart::passages::gathered(player, who, item)? {
+                if (o.passage || item.starts_with(CARRIES)) && !ahead && !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !super::chart::passages::gathered(player, who, item)? {
                     return Ok(Step::Waited(format!("{}: waiting for the others beside it", o.name)));
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
-                let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS }.div_f64(player.speed.max(1.0));
+                let answers = if o.name.contains("wall") || super::sides::slides(&o.done, item) { WALL_ANSWERS } else { USE_ANSWERS }.div_f64(player.speed.max(1.0));
                 if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < answers) {
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
@@ -570,6 +573,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     player.bridge.call("ToInventory", &[item.into(), who.into(), 1.into(), 1.into(), 0.into()])?;
                 }
                 // (What is not there to see is not there to take: a prize the story has yet to bring forth.)
+                None if super::loot::jars::stacked(player, item)? => {
+                    log_info!(LOG, "{}: {item} went into the pack with others of its kind", o.name);
+                    player.story.give_up(o.name);
+                    return Ok(Step::Acted(format!("{}: taken", o.name)));
+                }
                 None if !player.bridge.is("IsOnStage", item)? => return Ok(waiting_for_it(player, o, "it is not there")),
                 // (The Soft-Step trial's key, on the table behind its sliding wall: once the wall is open the map still shows it
                 // shut, and the way to the key ends short of it. The key is walked to straight, the engine having its way through.)

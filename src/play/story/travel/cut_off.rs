@@ -352,6 +352,17 @@ pub(super) fn muster_within(player: &mut Player, host: &str, what: &str, near: f
         }
     }
     if m.called.is_none_or(|t| t.elapsed() >= RECALL_LEAST) {
+        // (Hundreds of metres off they are fetched by the map, which sets everybody down together: led on foot from the dark lake's shore to the goblins' camp the three took six minutes,
+        // the host standing there, 2026-12-30.)
+        let mut far = false;
+        for member in &behind {
+            far |= player.bridge.distance(host, member)?.is_some_and(|d| d > super::group::PASSAGE_OFF);
+        }
+        if far && !player.state.in_combat() && !player.state.in_dialog() && story::waypoint::start(player, story::GATHERING) {
+            log_info!(LOG, "{what}: the others are far off: by the map to a waypoint, where the party is set down together");
+            player.travel.mustering = Some(m);
+            return Ok(Some(Step::Acted("fast travel to gather the party".into())));
+        }
         for member in &behind {
             join(player, member, host)?;
         }

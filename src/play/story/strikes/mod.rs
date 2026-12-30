@@ -169,6 +169,11 @@ impl Shot {
         self.unbroken.as_ref().is_some_and(|(at, had, casts)| at == obj && *had == life && *casts >= IN_VAIN)
     }
 
+    /// Whether `obj` was being broken down no longer than `of_late` ago.
+    pub(super) fn breaks(&self, obj: &str, of_late: Duration) -> bool {
+        self.breaking.as_ref().is_some_and(|(_, what, _, _, at)| same(what, obj) && at.elapsed() < of_late)
+    }
+
     /// [`BREAKER`] is cast at `obj`, which has `life` hit points as it flies.
     fn breaking(&mut self, obj: &str, life: Option<i64>) {
         let before = self.unbroken.take().filter(|(at, had, _)| at == obj && *had == life).map_or(0, |(_, _, casts)| casts);
