@@ -227,6 +227,15 @@ const AT_THE_DOOR: f64 = 25.0;
 /// What [`chart::doors_into`] says of a door the party gets through: open, or with a lock it picks.
 const PASSED: [&str; 2] = ["open", "locked, to be picked"];
 
+/// The `spots` of the areas `wanted`, and with them where the doors into each stand on this side (each with its area's place in `wanted`).
+fn with_mouths(player: &mut Player, wanted: &[&Area], spots: &[(usize, Pos)]) -> Result<Vec<(usize, Pos)>, BridgeError> {
+    let mut mouths = spots.to_vec();
+    for (i, area) in wanted.iter().enumerate() {
+        mouths.extend(chart::doors_into(player, &|at| area.holds(at))?.into_iter().filter(|(_, state)| PASSED.contains(state)).map(|(door, _)| (i, door.low)));
+    }
+    Ok(mouths)
+}
+
 /// For the areas of `wanted` to none of whose ground a walk leads (`nearest` has the walks found): where the doors into them that a
 /// walk from `from` does lead to come out, as spots of the area's ground, each with its walk and its area's place in `wanted`. (What
 /// lies beyond is cut off there by what the party has to see to on the spot. Six cellars of the Lower City have gas pits, trip wires
@@ -316,7 +325,10 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     // (A long walk is begun from a waypoint that saves much of it: the cove a hundred and seventy metres from the beach's was set
     // out for on foot from the crypt by the sea, over four kilometres of ways.)
     if let Some(walk) = nearest.first().map(|(walk, ..)| *walk).filter(|walk| *walk > waypoint::LONG_WALK) {
-        if let Some(step) = by_the_map(player, who, name, &wanted, &spots, Some(walk))? {
+        // (By its door too: Ketheric's way out to Grymforge lies elsewhere on the map than the door into it, and it was walked to over 660 m from the towers' gate, with the door 240 m from the
+        // Last Light Inn's waypoint, 2026-12-29 and 2026-12-31.)
+        let mouths = with_mouths(player, &wanted, &spots)?;
+        if let Some(step) = by_the_map(player, who, name, &wanted, &mouths, Some(walk))? {
             return Ok(Some(step));
         }
     }
@@ -341,10 +353,7 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     // No walk from here: by the map to the waypoint nearest one of them, once in a while for each. (A cave's ground lies elsewhere on the map
     // than its mouth, which no waypoint is near: the Owlbear Nest, its mouth east of the Blighted Village, was no way into for hours. The waypoint
     // nearest the door that leads into it counts, too: bg3.wiki gives the mouth at X: 86 Y: 448.)
-    let mut mouths = spots.clone();
-    for (i, area) in wanted.iter().enumerate() {
-        mouths.extend(chart::doors_into(player, &|at| area.holds(at))?.into_iter().filter(|(_, state)| PASSED.contains(state)).map(|(door, _)| (i, door.low)));
-    }
+    let mouths = with_mouths(player, &wanted, &spots)?;
     if let Some(step) = by_the_map(player, who, name, &wanted, &mouths, None)? {
         return Ok(Some(step));
     }
@@ -522,7 +531,8 @@ fn reopened(player: &mut Player, host: &str, all: &[Area], land: &str, level: i6
         return Ok(());
     }
     let mut again = Vec::new();
-    for o in MAIN_LINE.iter().filter(|o| o.level == land && matches!(o.goal, Goal::Explore | Goal::Hunt)) {
+    // (Not the marks of the journeys, which are done once for all and are no exploring but in name: that of the first act's lands was let go of at the eighth level, 2026-12-31.)
+    for o in MAIN_LINE.iter().filter(|o| o.level == land && !o.once && matches!(o.goal, Goal::Explore | Goal::Hunt)) {
         // (But for a hunt whose own ground holds nobody alive.)
         if player.story.given_up.contains_key(o.name) && !(o.goal == Goal::Hunt && crate::play::story::hunt::empty(player, host, o.name)?) {
             player.story.given_up.remove(o.name);

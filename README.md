@@ -218,7 +218,8 @@ it stands, and companions chained together come along when one is linked again),
 again while no walk joins them to the host. Gaps too wide for the weakest of the party are listed the same way
 (`chart::ladders::CROSSINGS`: the broken road to the Risen Road, 4.5 m): crossed one at a time, with the githyanki's
 jump or Enhance Leap cast first on whoever cannot make it, while a caster still stands beside them; one nobody can help
-over waits where it is.
+over waits where it is. Out of a fight whoever has the tadpoles' flight flies over any gap its own jump is too short for, up to 16 m
+(`chart::climbing::flies`): it costs nothing there.
 
 **Long ways down** (`src/map/falls.rs`): under Feather Fall (the Shadowfell, whose floating rocks are made for it) the
 way goes down by jumps of up to 45 m, as far across as the game's high-ground range extension gives (a metre for each
@@ -506,7 +507,8 @@ dens' creatures too, never hunted) are kept clear of until the party is stronger
 kind of trap is kept off by its own berth, from the game's data and bg3.wiki/wiki/Trap: a tripwire along its whole length, a plate by a metre, a mine by 1.2, a
 glyph by the reach of its burst, a vent by its mouth; the ways go wide of it where there is room and close by where there is not, so
 that no trap shuts a corridor a player walks through. Seen traps are disarmed (one roll; a failed one sets the trap off, as the game has it), and a disarmed
-wire is taken off the stage, as it is when a player cuts it. What the level's files do not call a trap and bites all the same (the orbs in the cellar of
+wire is taken off the stage, as it is when a player cuts it. One is gone up to where it lies in passing, bars the way, or holds one of the party back
+behind it (`travel/group.rs::held_by_a_trap`), and is walked back to for nothing else. What the level's files do not call a trap and bites all the same (the orbs in the cellar of
 Jaheira's house) is in a list of its own, and ground that burns, freezes or poisons is gone round, or left at once by whoever stands on it.
 
 **Guarded ground** (`chart::measure::WATCHED`). Ground whose guards strike at whoever steps on it is off the ways until the story opens it: the
@@ -624,6 +626,12 @@ the next land asks; areas not set foot in hold up no point of no return; nobody 
 its chests, corpses and fights had and its furniture let be (`loot/touch.rs`). Whether a campaign is played so is kept in its own memory (`quests`).
 With `--everywhere` beside it every part of every land is walked over as well: the sweep a land ends with goes to every patch of bare ground a walk leads to, the areas not set foot in are asked for
 before each point of no return, and all of it comes after the land's quests, in one round (`everywhere` in the campaign's memory).
+The first act's lands are walked over so in every such campaign's first pass. A party that went down to the second act with quests of the first left open is sent back for them by the mark `act2::ACT_ONE_FIRST` in
+its memory's `given_up`: the steps of `undone::trip::OPEN_YET` are taken up again, no land is explored and nothing hunted, and it goes back to the Last Light Inn once they are done.
+
+**The monk's amulet** lies over the lava west of the Adamantine Forge (`strikes/gap.rs`, `act1/side/forge.rs`). From the forge's platform each member jumps off the rim to the cave and walks on at once, as nobody can land
+on a taken spot; two jumps from bank to bank follow, on spots written down from the game's own ground. The lava elemental comes to the party there, and the chest's lock is picked. These steps come back until the
+amulet is had or given up, and the map takes the party out only then. What the forge cast is kept by name in the memory's `made`, so that a restarted bot still knows what to pick up.
 
 **The Dark Urge's run.** `bg3bot run --new-game --origin durge` begins it (`--difficulty tactician` as well where that is wanted; the bot never changes it). What it does otherwise than any other lead is told by the game's own tag of the character
 (`src/play/story/walkthrough/city/urge.rs`, `src/play/dialog/urge.rs`):

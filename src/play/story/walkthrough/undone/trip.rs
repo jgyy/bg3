@@ -5,9 +5,12 @@
 //! mushrooms and their fumes kill him, at four hit points. So the host goes down off the rim alone, steps through the mists from the field's edge into the clearing where the pack lies, and
 //! throws it over to him (a Strength check of 10). His wife Derryth, at the myconids', is told of it.
 
+use super::super::act1::side::forge::{BEATS_ELEMENTAL, TAKES_AMULET, TAKES_MACE};
 use super::super::act1::side::underdark::{BAELEN, DERRYTH};
 use super::super::act2::{CAPTIVES_OUT, IN_THE_SHADOWFELL};
 use super::super::*;
+use crate::play::story::gear::forge::TO_THE_CAVE;
+use crate::play::story::strikes::gap::OVER_LAVA;
 use crate::play::Player;
 
 /// The journey back.
@@ -96,6 +99,27 @@ const AGAIN: [&str; 7] = [
     "read the Necromancy of Thay to its last page",
 ];
 
+/// What a campaign that went down short of the first act's end still finds to do there beside the steps it never gave up, on the journey made for it at once (see [`act2::ACT_ONE_FIRST`]): the
+/// monk's amulet, whose elemental beat a party not rested yet, what the forge cast, and the best equipment left. (All that was given up is not taken up again: most of it is over, a lever that
+/// answers once, a body searched, a trader seen, and each was a walk for nothing.)
+const OPEN_YET: [&str; 7] =
+    [TO_THE_CAVE, OVER_LAVA, BEATS_ELEMENTAL, TAKES_AMULET, TAKES_MACE, "fetch the best equipment left in the wild country", "fetch the best equipment left about the monastery"];
+
+/// Takes up again for that journey what is open there yet ([`OPEN_YET`]), and neither the exploring nor the hunts ("check what quests is not done in act 1 faster finish it dont just roam
+/// around", the user, 2026-12-31); how many steps it was.
+pub(crate) fn whole(player: &mut Player) -> usize {
+    let mut reopened = 0;
+    for m in MAIN_LINE.iter().filter(|m| matches!(m.level, "WLD_Main_A" | "CRE_Main_A") && !m.once && OPEN_YET.contains(&m.name)) {
+        player.story.fruitless.remove(m.name);
+        super::super::gone::go_again(player, m.name);
+        reopened += usize::from(player.story.given_up.remove(m.name).is_some());
+    }
+    player.story.loot.locks.look_again();
+    player.travel.chart.let_all_go(false);
+    player.travel.forget_ways();
+    reopened
+}
+
 /// A save was loaded: Baelen's rescue is taken up again, whatever came of it in the game left behind (he stands there alive once more, and it stayed given up all the same, 2026-12-27).
 pub(crate) fn rewound(player: &mut Player) {
     for o in RESCUE {
@@ -119,7 +143,7 @@ mod tests {
 
     #[test]
     fn what_the_journey_takes_up_again_is_of_the_line() {
-        assert!(AGAIN.iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name && o.level == "WLD_Main_A")));
+        assert!(AGAIN.iter().chain(&OPEN_YET[..6]).all(|name| MAIN_LINE.iter().any(|o| o.name == *name && o.level == "WLD_Main_A")));
         let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
         assert!(at(RESCUE[0].name) < at(RESCUE[1].name) && at(RESCUE[2].name) < at("take the road to the Mountain Pass"));
         assert!(at(BACK_FOR_QUESTS) < at("step into the pool to the Shadowfell"), "the way back is shut by it");

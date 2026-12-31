@@ -746,6 +746,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(Step::Acted(format!("{}: searching {obj}", o.name)));
             }
         }
+        // (A body only to be searched, raised since: Edenosa was struck for it, and the party arrested, 2026-12-31.)
+        Goal::Attack(_) if o.done == Done::GivenUp(o.name) => player.story.give_up(o.name),
         Goal::Attack(obj) if too_far(player, who, obj)? => {
             // (What the objective wants cast before the fight is cast as the party comes near, short of where the
             // enemy sees it.)

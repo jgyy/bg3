@@ -43,7 +43,8 @@ const NEAR: (f64, f64) = (5.0, 8.0);
 /// How far behind the owner's back the thief stands, how near that spot is near enough, both in metres, and how long the way there is given.
 const BEHIND: (f64, f64, Duration) = (1.4, 0.7, Duration::from_secs(8));
 /// How long the window is given to come up, how long what is in it, how long one pick of the mouse, and how long the dice after the button.
-const GIVEN: (Duration, Duration, Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(5), Duration::from_millis(1200), Duration::from_secs(12));
+/// (The window is up a second after a click that took: one that did not cost five by Akabi's wheel, 2026-12-31.)
+const GIVEN: (Duration, Duration, Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(5), Duration::from_millis(1200), Duration::from_secs(12));
 /// How long after it was asked for the guidance is not asked for again.
 const GUIDED: Duration = Duration::from_secs(40);
 /// How many times a pocket is looked into for a thing before it is let be, where its step does not say.

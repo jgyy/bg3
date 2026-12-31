@@ -51,8 +51,11 @@ pub(crate) struct Lead {
     pub(crate) urge: bool,
     /// whether the campaign is played for its quests, another than the Dark Urge leading it (see [`questing`])
     pub(crate) quests: bool,
-    /// whether every part of every land is walked over in it, once its quests are done
+    /// whether every part of the land the party is in is walked over, once its quests are done: every land's where that was wished for, and the first act's in every campaign played for its
+    /// quests
     pub(crate) everywhere: bool,
+    /// whether the first act's lands come before all else of the second's (see [`act2::ACT_ONE_FIRST`])
+    pub(crate) act_one_first: bool,
     /// whether it has taken Bhaal's gift: Jaheira and Minsc are its enemies from then on, and whoever leaves it is not had back
     pub(crate) accepted: bool,
     /// whether it leads and the Gauntlet of Shar's trials are won
@@ -166,10 +169,13 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
             level = if level == 0 { of } else { level.min(of) };
         }
     }
+    let act_one_first = quests && player.story.given_up.contains_key(act2::ACT_ONE_FIRST);
     Ok(Lead {
         urge,
         quests,
-        everywhere: !urge && player.questing.everywhere.0,
+        // (The first act's lands whole on the first way through them; back there for its last quests, only what lies near: "faster finish it dont just roam around", the user, 2026-12-31.)
+        everywhere: !urge && (player.questing.everywhere.0 || quests && !act_one_first && player.state.level.as_deref().is_some_and(|land| super::super::progress::act_of(land) == 1)),
+        act_one_first,
         accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?,
         trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?,
         level,

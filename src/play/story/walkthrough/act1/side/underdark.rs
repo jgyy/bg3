@@ -99,11 +99,16 @@ const fn turret(name: &'static str, which: &'static str, down: &'static Done) ->
 /// What the tower's mushrooms, its play and its automaton need: Omeluum's asking, and the tower's power (the lifts to the upper floors are dead, and the
 /// hall's turrets live, without it: the party was shot down to 7 hit points at the entrance, 2026-12-19).
 const TOWER_AND_OMELUUM: Done = Done::Both(&Done::Flag(OMELUUM_SEARCHED), &TOWER_ON);
+/// The two mushrooms he asks for by their kind (`DB_UND_SocietyOfBrilliance_MushroomsToFind`): any of the tower's five tongues and four spores will do. (The party picked up the second of the
+/// tongues, by the way to the first, and with only two of them known by name went off without ever bringing it to him, 2026-12-30.)
+const ANY_TONGUE: &str = "~CONS_Mushrooms_TongueOfMadness_714a8375-9eb4-438d-a191-f5b4b1e86cc3";
+/// See [`ANY_TONGUE`].
+const ANY_TIMMASK: &str = "~CONS_Mushrooms_SporeTimmask_8e2dd06c-c62f-4235-b0f8-f353c6b1ec9d";
 /// A Tongue of Madness is in a pack (any of them: the journal's GLO_Tadpole "FoundTongue", Act1_UND_SocietyOfBrilliance.txt:533-552),
 /// or the mushrooms are given.
-const TONGUE_HAD: Done = Done::Either(&Done::Either(&Done::Held(TONGUE_OF_MADNESS), &Done::Held(TOWER_TONGUE)), &Done::Either(&Done::Step("GLO_Tadpole", "FoundTongue"), &Done::Flag(MUSHROOMS_GIVEN)));
+const TONGUE_HAD: Done = Done::Either(&Done::Held(ANY_TONGUE), &Done::Either(&Done::Step("GLO_Tadpole", "FoundTongue"), &Done::Flag(MUSHROOMS_GIVEN)));
 /// A Timmask spore is in a pack (the journal's "FoundSpore"), or the mushrooms are given.
-const TIMMASK_HAD: Done = Done::Either(&Done::Either(&Done::Held(TIMMASK_SPORE), &Done::Held(TOWER_TIMMASK)), &Done::Either(&Done::Step("GLO_Tadpole", "FoundSpore"), &Done::Flag(MUSHROOMS_GIVEN)));
+const TIMMASK_HAD: Done = Done::Either(&Done::Held(ANY_TIMMASK), &Done::Either(&Done::Step("GLO_Tadpole", "FoundSpore"), &Done::Flag(MUSHROOMS_GIVEN)));
 /// His Ring of Mind-Shielding (Act1_UND_SocietyOfBrilliance.txt:47).
 const RING_OF_MIND_SHIELDING: &str = "S_UND_SocietyOfBrilliance_RingOfMindShielding_000_1274d7b0-63e3-47b8-820d-4ead0e0976c7";
 
@@ -434,10 +439,7 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: DRAUGHT_HEARD.0,
         avoid: DRAUGHT_HEARD.1,
         undo: &[OMELUUM_HOSTILE],
-        needs: Some(&Done::Either(
-            &Done::Flag(MUSHROOMS_GIVEN),
-            &Done::Both(&Done::Either(&Done::Held(TONGUE_OF_MADNESS), &Done::Held(TOWER_TONGUE)), &Done::Either(&Done::Held(TIMMASK_SPORE), &Done::Held(TOWER_TIMMASK))),
-        )),
+        needs: Some(&Done::Either(&Done::Flag(MUSHROOMS_GIVEN), &Done::Both(&Done::Held(ANY_TONGUE), &Done::Held(ANY_TIMMASK)))),
         ..plain("give Omeluum his mushrooms and drink his draught", "WLD_Main_A", Goal::Talk(OMELUUM), Done::Step("GLO_Tadpole", "ToldAboutRing"))
     },
     // The ring he offers against the elder brain (the journal's "GotTheRing"): had for the tale of the nautiloid or a debt, never for

@@ -28,9 +28,9 @@ mod zones;
 pub(super) use owed::before_the_company;
 pub(crate) use owed::{come_to, main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
-pub(crate) use walks::{first_by_the_map, homes, nearest_to_each, nearest_within_each, round_trip};
+pub(crate) use walks::{first_by_the_map, homes, nearest_to_each, nearest_within_each, round_trip, NEAR_ENOUGH};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
-use walks::{ways_out, ASKED, FAR_SHORT, NEAR_ENOUGH};
+use walks::{ways_out, ASKED, FAR_SHORT};
 use zones::{bar_holds, barred_at, let_go, one_kept_behind};
 pub(super) use zones::{call_out, kept_behind};
 
@@ -671,8 +671,7 @@ fn back_too_soon(player: &Player, place: &str) -> bool {
             .is_some_and(|o| main_story(o) || matches!(o.goal, super::walkthrough::Goal::Travel(_) | super::walkthrough::Goal::Busk) || player.story.waypoints.owed.released(o.name))
 }
 
-/// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
-/// for); whether one is started (not while one is under way, nor right after the game refused one).
+/// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
     if back_too_soon(player, place) && player.story.waypoints.back_told.as_ref().is_none_or(|(of, at)| of != place || at.elapsed() >= RETRY) {
         log_info!(LOG, "no journey back to {place} by the map: the party left it a moment ago, and what it is wanted for waits");
@@ -737,11 +736,13 @@ pub(super) fn for_objective(player: &mut Player, host: &str, o: &super::walkthro
     if player.story.waypoints.owed.overdue(o.name) && player.story.waypoints.owed.release(o.name) {
         log_info!(LOG, "{}: owed a journey by the map for half an hour: made now", o.name);
     }
-    // (Not while the burning inn holds the party: its objectives are taken up whatever is owed.)
-    // (Nor on a side branch, whose steps are taken in their order: nothing nearer is done meanwhile, and the party stood by a well for a minute
-    // and a half, 2026-12-22.)
+    // (Not while the burning inn holds the party: its objectives are taken up whatever is owed. Nor on a side branch, whose steps are taken in their order: nothing nearer is done meanwhile, and
+    // the party stood by a well for a minute and a half, 2026-12-22.)
     if owed::waits(player, o) {
         return Ok(Some(owed::put_off(player, host, o, bound, place)?));
+    }
+    if super::gear::prizes::before_leaving(player, host, o)? {
+        return Ok(Some(Step::Waited(format!("{}: the best equipment close by first", o.name))));
     }
     if super::travel::together(player, host) && travel(player, place) {
         log_info!(LOG, "{}: walked to {bound} from {place}", o.name);

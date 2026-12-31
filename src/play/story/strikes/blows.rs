@@ -464,8 +464,9 @@ fn strong_enough(player: &mut Player, able: &[String], obj: &str, least: f64) ->
     Ok(strong)
 }
 
-/// The spells of thunder that stone takes whole, each with the dice of eight it rolls beyond the level of its slot, and the least slot it takes.
-const THUNDER: [(&str, i64, i64); 2] = [(super::BREAKER, 2, 1), ("Target_Shatter", 1, 2)];
+/// The spells of thunder that stone takes whole, each with the dice of eight it rolls beyond the level of its slot, and the least slot it takes. (The orb second: at the sewers' wall it did
+/// nothing, cast twice before each Shatter that broke it, 2026-12-31.)
+const THUNDER: [(&str, i64, i64); 2] = [("Target_Shatter", 1, 2), (super::BREAKER, 2, 1)];
 
 /// The slot of least level, from `lowest` on, with which a spell that rolls `more` dice of eight than its slot's level does `least` or more on the whole.
 fn slot_for(least: f64, more: i64, lowest: i64) -> i64 {

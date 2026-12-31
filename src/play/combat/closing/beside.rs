@@ -30,7 +30,7 @@ pub(in crate::play::combat) fn ally_in_need(player: &Player, who: &str, low: f64
 /// a Flaming Fist atop the brain in vain, 2026-12-17), and the company's allies bear none of these.
 /// (Nor the dead that lay about the Nautiloid's helm before its fight: two scrolls each time it was fought, 2026-12-23. Nor the mind flayers who die in it, as the ship goes down with them: one more, 2026-12-24. Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
 /// were read over two of them, 2026-12-20.)
-const CALLED_IN: [&str; 10] = [
+const CALLED_IN: [&str; 11] = [
     "S_MOO_AssaultFlamingFist",
     "Helm_Dead_",
     "S_TUT_Helm_",
@@ -40,6 +40,8 @@ const CALLED_IN: [&str; 10] = [
     "S_LOW_Guildhall_Bodyguard",
     "S_MOO_AssaultHarper",
     "S_HAV_HavenOutcasts_",
+    // (The goblins Ketheric had judged are no enemies of the party's, but the Harpers' all the same: one was raised three times over, and struck down by Jaheira each time, 2026-12-31.)
+    "S_MOO_ExecutionGoblin_",
     "Intellect_Devourer_",
 ];
 

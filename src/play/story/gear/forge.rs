@@ -15,6 +15,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::loot::jars;
+use crate::play::story::strikes::gap::{over_the_lava, OVER_LAVA};
 use crate::play::story::walkthrough::{Done, Gap, Goal, Objective, Smithy};
 use crate::play::story::{orders, party, travel};
 use crate::play::{Player, Step};
@@ -52,7 +53,7 @@ const CALLED: &str = "UND_AdamantineForge_State_GolemSpawned_15052ed5-27d1-497c-
 /// The story's flag that something was cast.
 const CAST: &str = "UND_AdamantineForge_State_HaveCrafted_2c8b9abc-a25e-fa36-c97d-1b26c5ecb8f0";
 /// What marks the name of whatever the forge casts.
-const CASTING: &str = "_Adamantine_A_";
+pub(crate) const CASTING: &str = "_Adamantine_A_";
 /// What burns on the platform for as long as the lava runs there.
 const LAVA: &str = "S_UND_AdamantineForge_LavaVFXHelper_5836d1be-829e-420e-b571-a7e4ab451bd2";
 /// Whoever stands on the platform.
@@ -60,7 +61,7 @@ const ON_PLATFORM: &str = "S_UND_AdamantineForge_OnPlatform_15a707a4-30b1-4c09-9
 /// The height under which the hammer's lever is with the platform down, in metres (up it hangs at -6.5).
 const DOWN: f64 = -12.0;
 /// The last of the ground the level's map has on the way to the forge, at the head of the stair onto its platform.
-const SHORE: Pos = [-565.0, -5.6, 239.0];
+pub(crate) const SHORE: Pos = [-565.0, -5.6, 239.0];
 /// The middle of the platform, up or down.
 const HUB: Pos = [-556.0, -6.9, 230.0];
 /// How near the forge the engine's own walking takes over from the map's, and how near a part of it is worked from, in metres.
@@ -131,6 +132,8 @@ pub(crate) struct Forge {
     posting: Option<Instant>,
     /// since when the party goes over to the cave of the monk's amulet, and when each of it was last told a part of the way
     crossing: (Option<Instant>, std::collections::HashMap<String, Instant>),
+    /// since when the party goes over the lava of the monk's cave, and when each of it was last told a part of the way, and how many jumps
+    pub(crate) hops: (Option<Instant>, std::collections::HashMap<String, (Instant, usize)>),
     /// the round of Grym's fight in which the hammer waits for the one on the anvil to rage, and since when
     pub(crate) held: Option<(i64, Instant)>,
 }
@@ -143,6 +146,8 @@ pub(crate) const TO_THE_CAVE: &str = "jump off the forge's platform to the cave 
 const LEAP: (Pos, Pos) = ([-569.25, -6.8, 226.75], [-574.0, -7.3, 224.75]);
 /// Where on the ledge each lands, one after the other as the game lets it not: seen from the rim, 2026-12-29. (At its very tip, a metre nearer, and at the next spot to that, nobody was let.)
 const LANDINGS: [Pos; 3] = [LEAP.1, [-574.25, -7.3, 224.0], [-574.75, -7.2, 224.75]];
+/// Where in the cave those go on to who have landed, and how near the landing one is in the others' way, in metres.
+const ON_INWARDS: (Pos, f64) = ([-580.25, -5.4, 221.25], 5.0);
 /// How far everybody gets over there, in metres: Gale and Shadowheart, held to jump 4.5 m, made it as well.
 const OVER: f64 = 6.2;
 /// How near the last of its ground the map is no longer asked for the way to the platform, in metres: it has none of the stair's foot, and the host stood before the "wall" it took that for, a
@@ -260,10 +265,19 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
         return Ok(given_up(player, "not all of the party got over"));
     }
     let mut told = None;
+    let paced = LEAPING.1.div_f64(player.speed.max(1.0));
     for member in party(player)? {
-        let Some(at) = player.bridge.position(&member)?.filter(|at| !in_the_cave(*at)) else { continue };
+        let Some(at) = player.bridge.position(&member)? else { continue };
+        // (Whoever has landed goes on at once: the game refuses a jump onto somebody, and with the host on the landing Wyll was told to jump twenty times and left behind, 2026-12-31.)
+        if in_the_cave(at) {
+            if flat_distance(at, LEAP.1) < ON_INWARDS.1 && player.story.gear.forge.crossing.1.get(&member).is_none_or(|t| t.elapsed() >= paced) {
+                player.bridge.move_to(&member, ON_INWARDS.0, "Run", "bg3bot_forge")?;
+                player.story.gear.forge.crossing.1.insert(member.clone(), Instant::now());
+                told = Some(member);
+            }
+            continue;
+        }
         // (One still on the way down to the stair follows the host as everywhere else.)
-        let paced = LEAPING.1.div_f64(player.speed.max(1.0));
         if at[1] > GROUND.0 || flat_distance(at, HUB) > travel::MAX_ORDER || player.story.gear.forge.crossing.1.get(&member).is_some_and(|t| t.elapsed() < paced) {
             continue;
         }
@@ -276,7 +290,12 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
             // (Whoever has the ledge within its leap goes; the others come up to the rim, one in another's place as it is left.)
             let tries = player.story.gear.forge.leaps.get(&member).copied().unwrap_or(0);
             let spot = LANDINGS[tries as usize % LANDINGS.len()];
-            if flat_distance(at, spot) <= OVER.max(crate::play::story::chart::leap(player, &member)?) {
+            // (Refused from where it stands on every landing, it goes back up to the rim.)
+            let astray = tries > 0 && (tries as usize).is_multiple_of(LANDINGS.len() + 1) && flat_distance(at, LEAP.0) > 0.5;
+            if astray {
+                *player.story.gear.forge.leaps.entry(member.clone()).or_default() += 1;
+                player.bridge.move_to(&member, LEAP.0, "Run", "bg3bot_forge")?;
+            } else if flat_distance(at, spot) <= OVER.max(crate::play::story::chart::leap(player, &member)?) {
                 *player.story.gear.forge.leaps.entry(member.clone()).or_default() += 1;
                 log_info!(LOG, "{}: {member} jumps from the platform's rim to {spot:.2?}, {:.1} m", o.name, flat_distance(at, spot));
                 player.bridge.jump_to(&member, spot, true)?;
@@ -301,6 +320,9 @@ fn over_to_the_cave(player: &mut Player, who: &str, o: &Objective) -> Result<Ste
 pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     if o.name == TO_THE_CAVE {
         return over_to_the_cave(player, who, o);
+    }
+    if o.name == OVER_LAVA {
+        return over_the_lava(player, o);
     }
     if let Some((what, at)) = player.story.gear.forge.worked {
         let moved = what != HAMMER || at.elapsed() < Duration::from_secs(3) || !level_is_down(player)?;
@@ -345,7 +367,8 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
 /// Has whoever of the party stands nearest pick up what was cast, off the anvil: the journal pays for that, not for the casting. Nobody walks to
 /// it while the lava runs. Where nobody is near, the party goes to the platform for it first (it goes up with it).
 fn fetch(player: &mut Player, host: &str, o: &Objective) -> Result<Step, BridgeError> {
-    let cast: Vec<String> = player.state.fallen.iter().rev().filter(|thing| thing.contains(CASTING)).cloned().collect();
+    // (Kept across runs: the mace lay on the platform with nobody the wiser once the bot was started anew, 2026-12-30.)
+    let cast: Vec<String> = player.state.made.get(CASTING).cloned().into_iter().collect();
     for thing in cast {
         if !player.bridge.is("IsOnStage", &thing)? || jars::holder(player, &thing)?.is_some() {
             continue;
@@ -475,7 +498,7 @@ pub(crate) fn sees_to(player: &mut Player, host: &str, o: &Objective) -> Result<
         return Ok(false);
     }
     // (Each is told its own way over to the cave: called back to the host, one was off the rim again.)
-    if o.name == TO_THE_CAVE && player.story.gear.forge.crossing.0.is_some() {
+    if o.name == OVER_LAVA || o.name == TO_THE_CAVE && player.story.gear.forge.crossing.0.is_some() {
         return Ok(true);
     }
     let Some(here) = player.bridge.position(host)?.filter(|at| at[1] < GROUND.0 && flat_distance(*at, SHORE) < GROUND.1) else { return Ok(false) };

@@ -137,7 +137,7 @@ fn the_prison_is_cleared_and_opened_and_waited_out_before_minthara_is_walked_out
     let (from, to) = (steps[4], steps[5]);
     let waits = at("see the prisoners out of Moonrise's prison");
     let in_between: Vec<&Objective> = MAIN_LINE[from + 1..to].iter().collect();
-    assert_eq!(in_between.len(), 19, "the docks' guards, the way back down, the prison's guards, the talks, the cells and the waits at the docks lie between");
+    assert_eq!(in_between.len(), 21, "the docks' guards, the way back down, the prison's guards, the talks, the cells and the waits at the docks lie between");
     assert!(at("go back down to Moonrise's prison for its captives") < at("strike down the prison's first guard"), "down before the guards");
     for name in ["strike down the prison's second guard", "find the tieflings in Moonrise's prison", "open the gnomes' cell", "open the tieflings' cell"] {
         assert!(from < at(name) && at(name) < waits, "{name}");
@@ -154,7 +154,7 @@ fn the_prison_is_cleared_and_opened_and_waited_out_before_minthara_is_walked_out
     }
     assert!(!MAIN_LINE[waits].optional, "the wait is no side matter, given up after a minute");
     // (The thanks come after: the freed are sent to the inn as the jailbreak ends.)
-    for name in ["take Barcus's thanks at the Last Light Inn", "hear Alfira's thanks with her tieflings back", "hear Bex's thanks with Danis back"] {
+    for name in ["tell Barcus that his friends are free", "take Barcus's thanks at the Last Light Inn", "hear Alfira's thanks with her tieflings back", "hear Bex's thanks with Danis back"] {
         assert!(to < at(name) && at(name) < at("enter the Thorm mausoleum"), "{name}");
     }
     assert!(at("hear Bex's thanks with Danis back") < at("step into the pool to the Shadowfell"));

@@ -112,16 +112,31 @@ pub(super) fn lit(player: &Player, from: Pos, to: Pos) -> Result<Vec<Pos>, Bridg
     Ok(out)
 }
 
-/// Where each of `names` stands and looks now (those the game does not place are left out).
+/// How many of a band that watches fell for each one left before it is crept past no more.
+const BEATEN: usize = 4;
+
+/// Where each of `names` stands and looks now (those the game does not place are left out, and the dead). Nobody, once a band is beaten but for one or so: with five of the jungle's six
+/// dinosaurs struck down and the last at 35 hit points Astarion crept on for two minutes, past where the dead looked (2026-12-31).
 pub fn watchers(player: &Player, names: &[&str]) -> Result<Vec<Watcher>, BridgeError> {
     let mut out = Vec::new();
-    for name in names {
+    let asks: Vec<Value> = names.iter().map(|name| json!({ "query": "IsDead", "args": [name, null] })).collect();
+    let fell: Vec<bool> = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).collect() };
+    let dead = fell.iter().filter(|fell| **fell).count();
+    if beaten(names.len(), dead) {
+        return Ok(out);
+    }
+    for (name, _) in names.iter().zip(&fell).filter(|(_, fell)| !**fell) {
         let turned = player.bridge.query("GetRotation", &[json!(name), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null])?;
         if let (Some(at), Some(yaw)) = (player.bridge.position(name)?, turned.and_then(|a| a.get(2).and_then(serde_json::Value::as_f64))) {
             out.push(Watcher { at, yaw });
         }
     }
     Ok(out)
+}
+
+/// Whether of a band of `all` with `dead` fallen no more than one in [`BEATEN`] and one is left.
+fn beaten(all: usize, dead: usize) -> bool {
+    dead > 0 && (all - dead.min(all)) * BEATEN <= dead
 }
 
 /// The ground guards watch who jail or fight whoever steps on it, until the story lets the party through: the level, the box
@@ -201,14 +216,21 @@ pub(super) fn learn_watched(player: &mut Player, level: &str) -> Result<(), Brid
         }
     }
     watched.extend(warned_off(player, level)?);
-    let host = player.story.host().map(str::to_string);
-    let here = host.map(|host| player.bridge.position(&host)).transpose()?.flatten().filter(|at| watched.iter().any(|ground| crate::play::story::explore::within(&[*ground], *at)));
-    let inside = here.map(|at| (at, player.travel.chart.watched.2.map_or_else(Instant::now, |(_, since)| since)));
+    // (Each of the party is let out of one, not the host alone: warned off the upper rooms of the Baldur's Mouth, the host stood out of them and called two of the others, who found no way over
+    // the ground they stood on, for half a minute, till the map brought the party together, 2026-12-31.)
+    let mut inside: Vec<(String, Pos, Instant)> = Vec::new();
+    if !watched.is_empty() {
+        for member in crate::play::story::party(player)? {
+            let Some(at) = player.bridge.position(&member)?.filter(|at| watched.iter().any(|ground| crate::play::story::explore::within(&[*ground], *at))) else { continue };
+            let since = player.travel.chart.watched.2.iter().find(|(who, ..)| *who == member).map_or_else(Instant::now, |(.., since)| *since);
+            inside.push((member, at, since));
+        }
+    }
     if player.travel.chart.watched.1 != watched {
         log_info!(LOG, "{level}: {} grounds are watched by guards who would jail the party: every way keeps off them", watched.len());
         player.travel.chart.way = None;
     }
-    if inside.is_some() {
+    if !inside.is_empty() {
         player.travel.chart.way = None;
     }
     player.travel.chart.watched = (Some(Instant::now()), watched, inside);
@@ -225,15 +247,16 @@ fn let_out(ground: &[f64; 6], at: Pos, stayed: f64) -> f64 {
     (at[0] - west).min(east - at[0]).min(at[2] - south).min(north - at[2]).max(0.0) + LETS_OUT.0 + LETS_OUT.1 * stayed
 }
 
-/// The grounds guards watch: when they were last asked for, their boxes, and where in them the party stands and since when.
-pub(super) type Watched = (Option<Instant>, Vec<[f64; 6]>, Option<(Pos, Instant)>);
+/// The grounds guards watch: when they were last asked for, their boxes, and who of the party stands in them, where and since when.
+pub(super) type Watched = (Option<Instant>, Vec<[f64; 6]>, Vec<(String, Pos, Instant)>);
 
 /// The spots that keep a way off the grounds guards watch, on every floor of theirs (but for the party's way out of one it stands in).
 pub(super) fn watched_spots<'a>(watched: &'a Watched, grid: &'a Grid) -> impl Iterator<Item = Pos> + 'a {
     let steps = |from: f64, to: f64| (0..((to - from) / WATCHED_STEP).ceil() as i32).map(move |k| from + WATCHED_STEP * (f64::from(k) + 0.5));
     watched.1.iter().flat_map(move |ground| {
         let [west, east, south, north, low, high] = *ground;
-        let free = watched.2.filter(|(at, _)| crate::play::story::explore::within(&[*ground], *at)).map(|(at, since)| (at, let_out(ground, at, since.elapsed().as_secs_f64())));
+        let within = |at: &Pos| crate::play::story::explore::within(&[*ground], *at);
+        let free: Vec<(Pos, f64)> = watched.2.iter().filter(|(_, at, _)| within(at)).map(|(_, at, since)| (*at, let_out(ground, *at, since.elapsed().as_secs_f64()))).collect();
         steps(west, east)
             .flat_map(move |x| steps(south, north).map(move |z| (x, z)))
             .filter(move |(x, z)| grid.guards(ground, *x, *z))
@@ -241,13 +264,19 @@ pub(super) fn watched_spots<'a>(watched: &'a Watched, grid: &'a Grid) -> impl It
                 let (e, n) = crate::map::grid::place_of(x, z);
                 grid.floors(e, n).iter().map(move |&h| [x, f64::from(h), z]).filter(move |p| p[1] >= low && p[1] <= high)
             })
-            .filter(move |spot| free.is_none_or(|(at, wide)| flat_distance(*spot, at) > wide))
+            .filter(move |spot| free.iter().all(|(at, wide)| flat_distance(*spot, *at) > *wide))
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_band_beaten_but_for_one_is_crept_past_no_more() {
+        assert!(beaten(6, 5) && beaten(6, 6) && beaten(1, 1), "one of six dinosaurs left, or none");
+        assert!(!beaten(6, 4) && !beaten(6, 0) && !beaten(0, 0), "two of them left, or the trial's shadows, whom nobody strikes");
+    }
 
     #[test]
     fn only_the_step_out_of_the_dark_is_looked_at() {

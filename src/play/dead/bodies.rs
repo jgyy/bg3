@@ -199,7 +199,8 @@ pub(crate) const BODIES: &[Body] = &[
         "S_LOW_Dolor_55837c0f-0171-4020-a4a3-dd6de7ffc134",
         CITY,
         "the Murder Tribunal's word of passage",
-        &["what word must be spoken", "how do i get access to the murder tribunal", "leave."],
+        // (The way in is asked of only once it told why it killed: it was left at once, twice, 2026-12-31.)
+        &["what word must be spoken", "how do i get access to the murder tribunal", "why did you kill all those people", "leave."],
         &[WORD_OF_PASSAGE],
     ),
     body(
@@ -344,6 +345,16 @@ mod tests {
             ("Who are you?", &[], &[]),
         ];
         assert!(talk(feona, asks("S_LOW_CountingHouse_Cultist_01")).1.contains(&"LAIR"));
+        // (LOW_SerialKiller_Dolor_Dead: the Tribunal is asked of once it spoke of becoming an Unholy Assassin.)
+        let dolor: &[Question] = &[
+            ("Who are you?", &[], &[]),
+            ("Why did you kill all those people?", &[], &["becoming"]),
+            ("Why were these targets chosen?", &[], &[]),
+            ("How do I get access to the Murder Tribunal?", &["becoming"], &["WORD"]),
+            ("What word must be spoken?", &["WORD"], &["SICARIUS"]),
+            ("<i>Leave.</i>", &[], &[]),
+        ];
+        assert!(talk(dolor, asks("S_LOW_Dolor")).1.contains(&"SICARIUS"));
     }
 
     #[test]

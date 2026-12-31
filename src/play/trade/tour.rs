@@ -38,6 +38,8 @@ const LAST_NIGHTS: i64 = 6;
 const SELLS_TO: i64 = 100;
 /// The fewest spare things worth putting up for sale.
 const SOLD_LEAST: usize = 3;
+/// How much gold a sale before the shopping comes to at least: the window opens twice for it, six seconds each time. (Four things worth 4 gold were sold so, then two worth 2, 2026-12-31.)
+const SOLD_WORTH: i64 = 40;
 /// The round of the camp's own traders, made in camp before the day ends ([`in_camp`]).
 const CAMP_ROUND: &str = "buy from the camp's traders";
 /// How long after one round of the camp's traders another is made (a night lies between two of them: their wares are new).
@@ -213,7 +215,7 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         // one of them with the 13 things a minute later, 2026-12-24.)
         if !again && player.bridge.query("GetGold", &[json!(shop), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).is_some_and(sells_to) {
             let (junk, worth) = pack::for_sale(player, host)?;
-            if junk.len() >= SOLD_LEAST {
+            if junk.len() >= SOLD_LEAST && worth >= SOLD_WORTH {
                 log_info!(LOG, "{name}: {} things worth {worth} gold that the party has no use for are sold there first", junk.len());
                 player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
             }

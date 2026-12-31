@@ -28,6 +28,10 @@ const CLIMB_BEGINS: Duration = Duration::from_millis(1500);
 const AT_ITS_END: f64 = 1.0;
 /// How far a walker gets from where it was ordered, to have begun a climb or gap, in metres.
 const NOT_STIRRED: f64 = 0.6;
+/// How near the line over a gap another of the party stands in its walker's way, in metres.
+const IN_THE_GAP: f64 = 0.9;
+/// How far beyond the gap one who stands in it is sent on, in metres.
+const SENT_ON: f64 = 6.0;
 /// How long a climb ordered is left to end before its ladder is used again.
 const CLIMB_TIME: Duration = Duration::from_secs(5);
 /// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
@@ -301,12 +305,21 @@ pub(super) fn airborne(spell: &str) -> bool {
     spell == JUMP || FLIGHTS.contains(&spell)
 }
 
+/// How far the tadpoles' flight takes one, a little less than the game lets it, in metres.
+const FLIES: f64 = 16.0;
+
+/// Whether `who` has the tadpoles' flight for a gap from `from` to `spot` that is too wide for its jump. (Alone in the djinni's jungle Astarion stood two minutes above the ledge of the trident's
+/// chest, 9.5 m off, told time and again that he jumps 4.5 m, 2026-12-31.)
+pub(super) fn flies(player: &Player, who: &str, from: Pos, spot: Pos) -> Result<bool, BridgeError> {
+    Ok(flat_distance(from, spot).hypot(from[1] - spot[1]) <= FLIES && !player.state.in_combat() && player.bridge.has_spell(who, FLIGHTS[0])?)
+}
+
 /// Has `who` go over to `spot`: by the jump everybody has, or, where the game has just refused it one, by its flight, if the tadpoles gave it one and nobody fights. (It costs nothing, and
 /// goes over what stands in a jump's way: under the shelves of the hag's cellar Gale was refused eight jumps to eight spots, 2026-12-30.)
 pub(super) fn cross_to(player: &Player, who: &str, spot: Pos, refused: bool) -> Result<bool, BridgeError> {
     let led = !player.story.host.as_deref().is_some_and(|host| same(host, who));
     if refused && !player.state.in_combat() && player.bridge.has_spell(who, FLIGHTS[0])? {
-        log_info!(LOG, "{who} flies over to {spot:?}: the game refused it the jump");
+        log_info!(LOG, "{who} flies over to {spot:?}: the game refused it the jump, or it is too wide for one");
         return player.bridge.over_with(who, FLIGHTS[0], spot, led);
     }
     player.bridge.jump_to(who, spot, led)
@@ -338,6 +351,51 @@ pub(super) fn on_its_way_up(player: &mut Player, who: &str, at: Pos) -> Result<b
         return Ok(false);
     }
     Ok(ago < CLIMB_BEGINS || !not_begun(player, who)?)
+}
+
+/// Notes how far `who` has got on its way over the climb or gap to `far` it was last ordered over: come nearer to it, its time counts from here. (Walked up to the toll house's grating and
+/// stopped before it, the host was waited for five seconds as one who climbs, 2026-12-31.)
+fn gets_on(player: &mut Player, who: &str, far: Pos) -> Result<(), BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(()) };
+    let (chart, key) = (&mut player.travel.chart, over_to(far));
+    let Some(last) = chart.climbed_from.get_mut(guid(who)) else { return Ok(()) };
+    if over_to(last.1) != key || flat_distance(at, far) > flat_distance(last.0, far) - NOT_STIRRED {
+        return Ok(());
+    }
+    last.0 = at;
+    if let Some(climb) = chart.climbs.iter_mut().rev().find(|(w, l, _)| same(w, who) && *l == key) {
+        climb.2 = Instant::now();
+    }
+    Ok(())
+}
+
+/// Has whoever of the party stands in the gap `who` was ordered over to `far` in vain walk on ahead through it; whether anybody was sent. (Into the cell of the toll house's confiscated goods the
+/// others followed the host through its one opening and stood in it: twice the host was ordered out again, and the map had to take the party out, 2026-12-31.)
+fn clears_the_gap(player: &mut Player, who: &str, far: Pos, name: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    let mut inside = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if !same(&member, who) && player.bridge.position(&member)?.is_some_and(|p| (p[1] - at[1]).abs() < AT_ITS_END && beside_the_line(p, at, far) <= IN_THE_GAP) {
+            inside.push(member);
+        }
+    }
+    let ahead = player.travel.chart.walk_on(far);
+    let on = ahead.iter().copied().take_while(|p| flat_distance(*p, far) <= SENT_ON).last();
+    log_info!(LOG, "{name}: {who} gets not over to [{}]: {inside:?} in the gap, sent on to {on:?}", over_to(far));
+    let Some(on) = on else { return Ok(false) };
+    let mut sent = false;
+    for member in inside {
+        sent |= travel::walk_to(player, &member, on, "bg3bot_walk")?;
+    }
+    Ok(sent)
+}
+
+/// How far `p` is from the line between `a` and `b` on the flat, in metres.
+fn beside_the_line(p: Pos, a: Pos, b: Pos) -> f64 {
+    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+    let along = ((p[0] - a[0]) * dx + (p[2] - a[2]) * dz) / (dx * dx + dz * dz).max(0.01);
+    let t = along.clamp(0.0, 1.0);
+    (p[0] - a[0] - t * dx).hypot(p[2] - a[2] - t * dz)
 }
 
 /// What a climb without an item to `far` is noted under.
@@ -398,6 +456,7 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
         // repeated every step for a minute, the party stood by it. Ordered once in a while, and only so often.)
         let key = over_to(far);
+        gets_on(player, who, far)?;
         let climbs = &mut player.travel.chart.climbs;
         climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
         let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
@@ -408,6 +467,14 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
                 return Ok(true);
             }
             log_debug!(LOG, "{who}'s climb ordered {:.1} s ago did not begin: the walker stands where it was ordered", ordered.elapsed().as_secs_f64());
+            let cleared = format!("{key} cleared");
+            if !player.travel.chart.climbs.iter().any(|(_, l, _)| *l == cleared) && clears_the_gap(player, who, far, name)? {
+                // (Its own order was none it could follow, and is given again.)
+                let climbs = &mut player.travel.chart.climbs;
+                climbs.retain(|(w, l, _)| !(same(w, who) && *l == key));
+                climbs.push((who.to_string(), cleared, Instant::now()));
+                return Ok(true);
+            }
         }
         if mine.len() >= GAP_ORDERS {
             log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
@@ -646,13 +713,18 @@ pub(super) fn along_the_wall(from: Pos, landing: Pos) -> [Pos; 3] {
     [landing, beside(1.0), beside(-1.0)]
 }
 
+/// How far `who` jumps from `from` to `landing`: down a long way farther, where no fall hurts it. (Lae'zel spent her jump on the Shadowfell's first rock, 14 m off and 21 m down, which any of the
+/// party reaches there, and the two after her were told nothing till it took, 2026-12-31.)
+pub(super) fn reach_over(player: &mut Player, who: &str, from: Pos, landing: Pos) -> Result<f64, BridgeError> {
+    let (reach, drop) = (jumps::leap(player, who)?, from[1] - landing[1]);
+    Ok(if drop > 1.0 && jumps::floats(player, who)? { falls::reach_down(reach, drop) } else { reach })
+}
+
 /// The jump of one led, from where it stands: ordered when the landing is within what it jumps (the game refuses a jump from
 /// farther: three followers stood a metre and more behind the lip of a 4 m gap, a metre short of their 4.5 m, were told to jump
 /// three times each, and were sent 500 m round while the host waited across, 2026-12-19), else it is led to the `lip` first.
 pub(super) fn jump_led(player: &mut Player, grid: &Grid, who: &str, from: Pos, landing: Pos, lip: Option<Pos>) -> Result<Option<bool>, BridgeError> {
-    let reach = jumps::leap(player, who)?;
-    let drop = from[1] - landing[1];
-    let allowed = if drop > 1.0 && jumps::floats(player, who)? { falls::reach_down(reach, drop) } else { reach };
+    let allowed = reach_over(player, who, from, landing)?;
     let apart = flat_distance(from, landing);
     if let Some(lip) = lip.filter(|lip| apart > allowed && flat_distance(*lip, landing) + LIP_GAIN < apart) {
         log_debug!(LOG, "{who} stands {apart:.1} m from the landing, and jumps {allowed:.1}: led to the lip first");
@@ -683,6 +755,15 @@ mod tests {
         let known = chart.lips().len();
         assert!(chart.once_more([40.0, 0.0, 40.0], [44.0, 0.0, 40.0], true) && chart.lips().len() == known, "of a walker not come to rest");
         assert!(chart.once_more([40.0, 0.0, 40.0], [44.0, 0.0, 40.0], false) && chart.lips().len() == known + 1, "of one at rest: a step along the edge next");
+    }
+
+    #[test]
+    fn who_stands_in_a_gap_is_told_from_who_stands_by_it() {
+        let (inside, out) = ([-119.25, 28.2, -76.75], [-117.75, 28.1, -76.75]);
+        assert!(beside_the_line([-118.5, 28.1, -76.5], inside, out) < IN_THE_GAP, "in the opening itself");
+        assert!(beside_the_line([-117.5, 28.1, -76.75], inside, out) < IN_THE_GAP, "right behind it");
+        assert!(beside_the_line([-115.0, 28.1, -76.75], inside, out) > IN_THE_GAP, "well past it");
+        assert!(beside_the_line([-118.5, 28.1, -79.0], inside, out) > IN_THE_GAP, "to its side");
     }
 
     #[test]

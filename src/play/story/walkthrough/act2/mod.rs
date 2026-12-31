@@ -985,7 +985,7 @@ pub(super) mod trip;
 pub(crate) use prison::chance_lost as jailed_chance_lost;
 pub(crate) use prison::{captives_owed, hall_taken, is_of_the_jailbreak, CAPTIVES_OUT};
 pub(crate) use side::{QUESTS, VINES};
-pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP};
+pub(crate) use trip::{ACT_ONE_FIRST, CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP};
 
 #[cfg(test)]
 mod tests;

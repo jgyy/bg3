@@ -77,7 +77,9 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
     if o.goal == Goal::Explore {
         return FIRST_LOOKS.contains(&o.name) || lead.level >= LAST_LOOKS.0 && LAST_LOOKS.1.contains(&o.name);
     }
-    for_its_own_sake(o) || o.name == OUT_ON_FOOT || TRIPS_BACK.contains(&o.name)
+    // (Nor the last of those journeys, once the first act was ended from here before all else: nothing was left to go for, and the party was back 25 s later, 2026-12-31. One an area is owed for is
+    // made all the same: `urge::goes_by`.)
+    for_its_own_sake(o) || o.name == OUT_ON_FOOT || TRIPS_BACK.contains(&o.name) && !lead.act_one_first || o.name == act2::TRIP && lead.act_one_first
 }
 
 /// The walk out of the crèche's halls before the road down: the map takes the party from inside them to the road as well.
@@ -223,6 +225,13 @@ mod tests {
         let forge = |o: &Objective| forge::WORKED.iter().any(|m| m.name == o.name);
         assert!(MAIN_LINE.iter().all(|o| goes_by(Lead::default(), o) == forge(o)), "but the forge, which it has a branch for");
         assert!(TRIPS_BACK.iter().all(|name| passes(8, name)) && !passes(6, act2::FARM_TRIP) && !passes(9, act2::TRIP));
+    }
+
+    #[test]
+    fn the_first_act_ended_from_the_cursed_lands_is_not_gone_back_to() {
+        let swept = Lead { quests: true, level: 9, act_one_first: true, ..Lead::default() };
+        let gone_by = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).is_some_and(|o| goes_by(swept, o));
+        assert!(gone_by(act2::TRIP) && !gone_by(act2::QUESTS_TRIP));
     }
 
     #[test]

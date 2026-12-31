@@ -67,6 +67,8 @@ const AT_A_LOSS: Duration = Duration::from_secs(8);
 const LATER: Duration = Duration::from_secs(300);
 /// How long after a click on a portrait's button the screen is given before it is clicked again.
 const OPENING: Duration = Duration::from_millis(1500);
+/// How many clicks in a row a level-up screen that does not come up is given before its level is left for a while.
+const OPENED: u32 = 6;
 /// How long after a click on an icon the next is clicked.
 const CHOSEN: Duration = Duration::from_millis(350);
 /// The schools of magic worth most, best first (a spell's name is not to be read off the screen: its level and school
@@ -200,6 +202,8 @@ pub struct Levels {
     stranded: u32,
     /// how many screens in a row were closed because they took no click
     deaf: u32,
+    /// how many clicks in a row on a portrait's button brought no level-up screen
+    opened: u32,
     /// the level just accepted, as the screen's title tells it (the next one's screen comes up in its place)
     taken: Option<String>,
     /// how many times boxes were ticked without the screen's texts changing for it
@@ -270,6 +274,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         player.bridge.input(&json!([{ "key": "escape" }]))?;
         return Ok(Some(Step::Acted("closed the level-up screen for a fight".into())));
     }
+    player.story.levels.opened = 0;
     let since = *player.story.levels.screen.get_or_insert_with(Instant::now);
     if player.story.levels.acted.is_some_and(|t| t.elapsed() < PACE) {
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
@@ -360,6 +365,11 @@ fn accept(window: &Node) -> Option<&Node> {
 /// Opens the level-up screen of a member whose portrait shows a level due, out of fights and talks.
 fn open(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let Some(button) = screen.named(BUTTON).filter(|b| b.enabled != Some(false)) else { return Ok(None) };
+    // (Nor while a book lies open over the packs, whose own such button is the first found: clicked under it seventy times over, two and a half minutes long, till the book was closed by hand,
+    // 2026-12-31.)
+    if super::gear::covered(screen) {
+        return Ok(None);
+    }
     let u = &player.story.levels;
     if u.failed.is_some_and(|t| t.elapsed() < LATER) || player.state.in_combat() || player.state.in_dialog() {
         return Ok(None);
@@ -369,6 +379,12 @@ fn open(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeErro
         return Ok(Some(Step::Waited("a level-up screen opens".into())));
     }
     if fighting(player)? {
+        return Ok(None);
+    }
+    player.story.levels.opened += 1;
+    if player.story.levels.opened > OPENED {
+        log_warning!(LOG, "the level-up screen does not open: the level is left for {} s", LATER.as_secs());
+        (player.story.levels.failed, player.story.levels.opened) = (Some(Instant::now()), 0);
         return Ok(None);
     }
     player.story.levels.acted = Some(Instant::now());

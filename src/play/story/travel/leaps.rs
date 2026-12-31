@@ -343,8 +343,15 @@ pub(super) fn turned_away(player: &mut Player, who: &str, at: Pos, to: Pos) -> R
     log_info!(LOG, "{who} was led away from the end of its walk, [{:.0}, {:.0}, {:.0}]: something bars the way there, and the walk is ended", to[0], to[1], to[2]);
     super::walk_to(player, who, at, "bg3bot_walk")?;
     let middle = [(nearest[0] + to[0]) / 2.0, (nearest[1] + to[1]) / 2.0, (nearest[2] + to[2]) / 2.0];
+    // (In the Soft-Step trial for a moment alone: its hidden wall was still sliding open as the walk through it was ordered, the corridor behind it was kept off for three minutes, and the party broke
+    // out of the hall to look for the gem's door from the other side, two minutes and a half, 2026-12-31.)
+    let moves = player.story.current().is_some_and(|o| !o.unseen.is_empty());
     for spot in [to, middle] {
-        player.travel.chart.keep_off(spot);
+        if moves {
+            player.travel.chart.keep_off_a_moment(spot);
+        } else {
+            player.travel.chart.keep_off(spot);
+        }
     }
     Ok(true)
 }

@@ -57,6 +57,14 @@ impl Mending {
     }
 }
 
+impl super::Upkeep {
+    /// Whether somebody of the party drank, cast or was healed out of a fight later than `seen`: whoever stands for that stands for a reason. (The seven potions a companion drank after the drop into
+    /// the Chamber of Command were counted as standing still, and the room was given up at its open door, 2026-12-31.)
+    pub(in crate::play::story) fn healed_after(&self, seen: Instant) -> bool {
+        self.patched.0.values().any(|since| *since > seen)
+    }
+}
+
 /// Heals `member` (at `hp` of `max`) out of a fight: a potion it carries, or a healing spell of whoever of `party` knows one and has a
 /// slot for it (`spells` casts at most for the objective `name`, counted with the potions when `count_potions`). The step, or None
 /// where nothing is left to heal with. (Used before a hard fight no rest can be had for, and after a help up.)

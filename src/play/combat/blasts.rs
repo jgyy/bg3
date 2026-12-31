@@ -135,8 +135,8 @@ impl Shape {
             Shape::Ball(radius) => flat_distance(aim, at) <= radius + slack && (aim[1] - at[1]).abs() <= MELEE_HEIGHT,
             Shape::Around(radius) => flat_distance(from, at) <= radius + slack && (from[1] - at[1]).abs() <= MELEE_HEIGHT,
             Shape::Chain(..) => false,
-            Shape::Line(length, width) => ahead(from, aim, at).is_some_and(|(on, off)| on <= length + slack && off <= width / 2.0 + BODY + slack),
-            Shape::Cone(length, degrees) => ahead(from, aim, at).is_some_and(|(on, off)| on.hypot(off) <= length + slack && off <= on * (degrees / 2.0).to_radians().tan() + BODY + slack),
+            Shape::Line(length, width) => ahead(from, aim, at, slack).is_some_and(|(on, off)| on <= length + slack && off <= width / 2.0 + BODY + slack),
+            Shape::Cone(length, degrees) => ahead(from, aim, at, slack).is_some_and(|(on, off)| on.hypot(off) <= length + slack && off <= on * (degrees / 2.0).to_radians().tan() + BODY + slack),
         }
     }
 
@@ -150,16 +150,20 @@ impl Shape {
     }
 }
 
-/// How far along the way from `from` towards `aim` `at` lies, and how far off it; None behind the one who casts, or on another floor.
-fn ahead(from: Pos, aim: Pos, at: Pos) -> Option<(f64, f64)> {
+/// How far along the way from `from` towards `aim` `at` lies, and how far off it; None behind the one who casts, or on another floor than the one who casts and the way there, by `slack` metres
+/// more. (Up a stair what is thrown rises with it: a Harper three metres above Shadowheart was no one the Blood of Lathander's beam would touch, and died of it in Moonrise's hall. The Harpers'
+/// quartermaster took it for murder, turned on the party, and three saves were loaded, 2026-12-31.)
+fn ahead(from: Pos, aim: Pos, at: Pos, slack: f64) -> Option<(f64, f64)> {
     let (east, north) = (aim[0] - from[0], aim[2] - from[2]);
     let long = east.hypot(north);
     let (e, n) = (at[0] - from[0], at[2] - from[2]);
-    if long < 0.1 || (at[1] - from[1]).abs() > MELEE_HEIGHT {
+    if long < 0.1 {
         return None;
     }
     let on = (e * east + n * north) / long;
-    (on > 0.0).then(|| (on, (e * north - n * east).abs() / long))
+    let there = from[1] + (aim[1] - from[1]) * on / long;
+    let level = (at[1] - from[1]).abs().min((at[1] - there).abs()) <= MELEE_HEIGHT + slack;
+    (on > 0.0 && level).then(|| (on, (e * north - n * east).abs() / long))
 }
 
 /// What an enemy caught takes of a blast's hurt on the whole, and how often what else it does stays on it (see [`super::moves::share`]).
@@ -448,6 +452,8 @@ mod tests {
         let line = Shape::Line(30.0, 2.0);
         assert!(line.covers(from, aim, [25.0, 0.0, 1.0], 0.0), "beyond the one aimed at");
         assert!(!line.covers(from, aim, [25.0, 0.0, 3.0], 0.0) && !line.covers(from, aim, [-2.0, 0.0, 0.0], 0.0), "beside it, and behind");
+        assert!(line.covers([0.0, 21.0, 0.0], [16.0, 26.0, 0.0], [12.0, 24.8, 0.0], 0.0), "a beam up a stair rises with it");
+        assert!(!line.covers([0.0, 21.0, 0.0], [16.0, 21.0, 0.0], [12.0, 26.0, 0.0], 1.0), "on the gallery over it");
         assert!(Shape::Chain(3, 18.0).touches(from, aim, [20.0, 0.0, 0.0]) && !Shape::Chain(3, 18.0).touches(from, aim, [40.0, 0.0, 0.0]), "it leaps");
         let cone = Shape::Cone(9.0, 60.0);
         assert!(cone.covers(from, aim, [7.0, 0.0, 3.5], 0.0) && !cone.covers(from, aim, [3.0, 0.0, 4.0], 0.0) && !cone.covers(from, aim, [10.0, 0.0, 0.0], 0.0));

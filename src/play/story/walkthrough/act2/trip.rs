@@ -6,9 +6,13 @@
 
 use super::*;
 
-/// The journey back to the wild country for the first act's quests, made once, as soon as the pixie wards the party and the Last Light Inn is entered
-/// (the inn's waypoint is where the way back leads to).
+/// The journey back to the wild country for the first act's quests, made once, as soon as the Last Light Inn is entered (its waypoint is where the way back leads to, and no
+/// ward is asked for by the map).
 pub(crate) const QUESTS_TRIP: &str = "go back to the wild country to finish the first act's quests from the cursed lands";
+/// The mark that the first act comes before all else of the second: set (as given up, `probes/steps.py`) for a campaign played for its quests that went down with ground of the first act
+/// unseen and quests of it open, which makes [`QUESTS_TRIP`] at once, for the exploring and the hunts as well, and not at all else ("the game is now in act 2 and some act 1 quests and areas
+/// unexplored, help to explore the entire act 1 first finish up the quests", the user, 2026-12-31).
+pub(crate) const ACT_ONE_FIRST: &str = "the first act's lands come first: walked over whole, their quests ended";
 /// The mark that the quests given up were taken up again for that journey, kept across runs as a one-time objective that never comes up.
 pub(crate) const QUESTS_REOPENED: &str = "took up the first act's quests given up again, from the cursed lands";
 /// The journey back to the first act's lands for experience, while the party is short of the level of Moonrise's prison (an area of level 8) and
@@ -40,8 +44,9 @@ const INN_ENTERED: Done = Done::Flag("HAV_EnteringHaven_State_GainedAccess_07c77
 
 /// The stretch, first of the second act's: skipped (optional) until its needs hold.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
-    Objective { once: true, optional: true, needs: Some(&Done::Both(&WARDED, &INN_ENTERED)), ..plain(QUESTS_TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) },
+    Objective { once: true, optional: true, needs: Some(&INN_ENTERED), ..plain(QUESTS_TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) },
     Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(QUESTS_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
+    Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(ACT_ONE_FIRST, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
     Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(FARM_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
     Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(CAPTIVES_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
 ];

@@ -312,6 +312,9 @@ pub(super) fn muster_within(player: &mut Player, host: &str, what: &str, near: f
     if super::leaps::over(player, host) {
         return Ok(None);
     }
+    if let Some(step) = super::group::crosses_first(player, host)? {
+        return Ok(Some(step));
+    }
     let was_whole = player.travel.mustering.as_ref().is_some_and(|m| m.what == what && m.whole);
     let behind = strays(player, host, if was_whole { near.max(STRAYED) } else { near }, false)?;
     let now = Instant::now();

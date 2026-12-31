@@ -60,6 +60,10 @@ const ARTIST_FREE: Done = Done::Either(
     &Done::Flag("PLA_DoubtingArtist_State_FreeNoMoreZhent_31e7355f-9904-47e4-af13-e790a3efcde8"),
     &Done::Either(&Done::Flag("PLA_DoubtingArtist_State_FreeBribe_4b48199b-dfa4-49f9-8612-79d197e7e3fb"), &Done::Flag("PLA_DoubtingArtist_Event_FreedByPersuade_6929a287-8e5a-2710-063b-a86b4803c267")),
 );
+/// Set once every Zhentarim of the hideout is dead.
+const ALL_DEAD: &str = "PLA_ZhentDungeon_State_AllPermaDefeated_4dcee939-9346-ebb7-d328-1342e3e1d326";
+/// The step that sees the artist off.
+pub(crate) const ARTIST_OFF: &str = "send the freed artist off to Baldur's Gate";
 /// Zarys has rewarded the party, by whichever of the shipment's endings (see [`SHIPMENT_QUEST`]).
 const SHIPMENT_REWARDED: Done = Done::Either(
     &Done::Step(SHIPMENT_QUEST, "Rewarded_ZhentReturned"),
@@ -130,6 +134,13 @@ pub(crate) const RUGAN_TALK: (&[&str], &[&str]) = (
 );
 /// Rugan, the Zhentarim's guard of the shipment, who with Olly was held by the gnolls: at (38, 41, 623) in the cave (`Act1_PLA_ZhentShipment.txt:5, 36`).
 const RUGAN: &str = "S_PLA_ZhentShipment_Agent_001_fd9b4edd-7828-4e22-85a9-ead2ba9d29e4";
+/// The shipment's chest in the gnolls' cave, locked and sealed. Rugan's to bring back to Zarys while he lives; with him and his mate dead nobody asks for it, and the quest ends with its lid open
+/// ("ChestOpened", `Act1_PLA_ZhentShipment_Journal.txt:421-440`). The iron flask in it is taken along and never opened.
+const SHIPMENT_CHEST: &str = "S_PLA_ZhentShipment_Chest_fc3f4359-ec62-4cbf-8756-ecb9780c34e8";
+/// Set once the shipment's guards in the cave are dead.
+const GUARDS_DEAD: &str = "PLA_ZhentShipment_State_SurvivorsAreDead_bb54af09-b0c2-46c2-84e8-642280ccec6a";
+/// The step that opens it.
+pub(crate) const OPENS_SHIPMENT: &str = "open the dead Zhentarim's shipment in the gnolls' cave";
 /// The gnolls' chief, a flind of the fifth level with five gnolls and two hyenas about it, at (34, 45, 597).
 const FLIND: &str = "S_PLA_ConflictedFlind_Boss_34464430-fed8-4f50-86d5-bd35846920a0";
 /// What the flind is told with the parasite's voice: to fall on her own pack; never of the meat in the cave, who are the guards the fight is fought for. (Sent through the flames to them, her
@@ -188,6 +199,12 @@ pub(crate) const LINE: &[Objective] = &[
             Goal::Talk(RUGAN),
             Done::Either(&Done::Flag(RUGAN_TOLD), &Done::Either(&Done::Flag(RUGAN_TALKED), &PASSWORD_KNOWN)),
         )
+    },
+    // (The guards dead in the fight, their chest was walked away from, and the quest stayed open for good, 2026-12-30.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Flag(GUARDS_DEAD), &Done::Flag(FLIND_GONE))),
+        ..plain(OPENS_SHIPMENT, "WLD_Main_A", Goal::Empty(SHIPMENT_CHEST), Done::Either(&Done::Opened(SHIPMENT_CHEST), &Done::Step(SHIPMENT_QUEST, "ChestOpened")))
     },
     // Benryn, freed from the beam in the inn (quest PLA_StuckHalfElf, "Rescue the Trapped Man"): he tells whom he looks for (the step LearnedWife), the party
     // searches the burned houses for her (the journal's FoundWife, from her body being opened), and tells him, so that he stands by her body (ReachedWife).
@@ -303,8 +320,9 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         prefer: ARTIST_FREEING.0,
         avoid: ARTIST_FREEING.1,
-        needs: Some(&ARTIST_FREE),
-        ..plain("send the freed artist off to Baldur's Gate", "WLD_Main_A", Goal::Talk(OSKAR), Done::Step(ARTIST_QUEST, "ZhentDungeon_LeftForBG"))
+        // (With the hideout fought down as well: he stood in it for good, its Zhentarim dead and no flag of his freeing set, 2026-12-30.)
+        needs: Some(&Done::Either(&ARTIST_FREE, &Done::Flag(ALL_DEAD))),
+        ..plain(ARTIST_OFF, "WLD_Main_A", Goal::Talk(OSKAR), Done::Either(&Done::Step(ARTIST_QUEST, "ZhentDungeon_LeftForBG"), &Done::Dead(OSKAR)))
     },
     // Brem's special stock, once Zarys has opened it (the first round of the Zhentarim's trader came before it was).
     Objective {

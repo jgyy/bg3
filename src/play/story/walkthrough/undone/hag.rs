@@ -13,6 +13,10 @@ const MAYRINA: &str = "S_HAG_Hagspawn_SurrogateMother_08c970d7-3138-45e8-8965-68
 const SURVIVORS: [&str; 2] = ["S_LOW_HagSurvivors_Adrielle_aa38af5c-9c75-4b2e-89e3-0cc1b995dbd6", "S_LOW_HagSurvivors_Kleidunn_54acca8b-2dab-4132-883e-6948bd11b8f0"];
 /// Jatlo, a redcap in a dragonborn's shape.
 const JATLO: &str = "S_LOW_HagSurvivors_HagSpy_0cb0a73b-1f97-4481-b320-b8fff88cfe0f";
+/// The survivors know that the hag is dead: their quest is closed.
+const HAG_TOLD: Done = Done::Flag("LOW_HagSurvivors_State_KillHagQuestCompleted_300469ac-2022-4b4b-85f1-b611ba4abfee");
+/// Mayrina fell once, and the story counts her dead.
+const MAYRINA_FELL: Done = Done::Flag("LOW_HagSurvivors_State_SurrogateMother_PermaDefeated_4391ae06-20bf-4e37-bbca-63519c550d0c");
 /// The doll of the hex: struck, it is somewhere else in the house, until it breaks.
 const DOLL: &str = "S_LOW_HagSurvivors_VoodooDoll_5b0a0081-d158-4c19-8796-5628cc03672a";
 /// It is broken.
@@ -102,7 +106,12 @@ pub(crate) const LINE: &[Objective] = &[
         // (Asked for by the word "hag" alone, the party told her that she had meant to give her own child to one, and that she would have to see to this by herself, 2026-12-30.)
         prefer: &["i'm in", "start by speaking to the child's mother", "good to see you again", "does this hag have a lair", "i'll kill"],
         avoid: &["deal with this yourself", "on your own", "willingly", "last time", "adorable sheep", "attack", "made a deal"],
-        ..plain("hear Mayrina out on the hag", "CTY_Main_A", Goal::Talk(MAYRINA), Done::Either(&Done::Step("LOW_AvengeHagSurvivors", "QuestStarted_AskedByMayrina"), &ETHEL_DEAD))
+        ..plain(
+            "hear Mayrina out on the hag",
+            "CTY_Main_A",
+            Goal::Talk(MAYRINA),
+            Done::Either(&Done::Step("LOW_AvengeHagSurvivors", "QuestStarted_AskedByMayrina"), &Done::Either(&MAYRINA_FELL, &ETHEL_DEAD)),
+        )
     },
     Objective {
         optional: true,
@@ -167,12 +176,20 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("open the hag's hidden door from within", "CTY_Main_A", Goal::Use(LEVER), Done::Opened(HIDDEN_DOOR))
     },
     Objective { optional: true, needs: Some(&VANRA_HOME), ..plain("take Lora's thanks for her daughter", "CTY_Main_A", Goal::Talk(LORA), Done::Step("LOW_SaveHaggedChild", "LoraGaveReward")) },
+    // (Fallen by the doll or the crabs in the fight with the spy, Mayrina is done with for the story, raised or not: she stood there and said nothing, 2026-12-31. The paladin takes the news then.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&ETHEL_DEAD, &MAYRINA_FELL)),
+        prefer: &["yes - finally"],
+        avoid: UNKIND,
+        ..plain("tell Adrielle that the hag is dead", "CTY_Main_A", Goal::Talk(SURVIVORS[0]), HAG_TOLD)
+    },
     Objective {
         optional: true,
         needs: Some(&ETHEL_DEAD),
         prefer: &["yes - finally", "traumatised, but alive", "give yourself time to celebrate", "damn right"],
         avoid: &["let him go", "i expect a reward", "of the coin variety"],
-        ..plain("tell Mayrina that the hag is dead", "CTY_Main_A", Goal::Talk(MAYRINA), Done::Flag("LOW_HagSurvivors_State_KillHagQuestCompleted_300469ac-2022-4b4b-85f1-b611ba4abfee"))
+        ..plain("tell Mayrina that the hag is dead", "CTY_Main_A", Goal::Talk(MAYRINA), HAG_TOLD)
     },
 ];
 

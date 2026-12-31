@@ -492,12 +492,15 @@ pub const LINE: &[Objective] = &[
 const CALL_COMES: Duration = Duration::from_secs(10);
 
 /// Whether one of `team` has just agreed to the Emperor's gift and his call is still to come: a conversation begun in that moment cuts it off for good. (Minthara was won in
-/// camp for the second time, and asked two seconds later whether she would come along, 2026-12-25.)
+/// camp for the second time, and asked two seconds later whether she would come along, 2026-12-25.) He calls nobody who is not of the party: in two runs she agreed in camp, was waited for ten
+/// seconds for nothing, joined and took the tadpole out of the pack ([`missed`]), 2026-12-31.
 pub(crate) fn call_awaited(player: &mut crate::play::Player, who: &str) -> Result<bool, crate::bridge::BridgeError> {
     if !player.bridge.flag(EVOLVES, who)? || player.bridge.has_status(who, HALF_ILLITHID)? {
         return Ok(false);
     }
-    let since = *player.story.roster_of.agreed.entry(crate::bridge::osi::guid(who).to_string()).or_insert_with(Instant::now);
+    let now = Instant::now();
+    let called = if player.bridge.in_party(who)? { now } else { now.checked_sub(CALL_COMES).unwrap_or(now) };
+    let since = *player.story.roster_of.agreed.entry(crate::bridge::osi::guid(who).to_string()).or_insert(called);
     Ok(since.elapsed() < CALL_COMES)
 }
 

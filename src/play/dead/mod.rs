@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{guid, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -246,7 +246,11 @@ fn look(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
                 continue;
             }
         }
-        if means(player)?.is_none() {
+        if means(player, body.who)?.is_none() {
+            if player.state.killers.contains_key(guid(body.who)) && means(player, "")?.is_some() {
+                leave(player, body, "only its killer could ask it, and to its killer it does not talk");
+                continue;
+            }
             log_info!(LOG, "{} lies {d:.0} m off with something to tell, and nobody of the party can cast speak with dead now", body.who);
             player.story.talkers.dead.no_means = Some(Instant::now());
             return Ok(None);
@@ -309,15 +313,20 @@ fn known(members: &[String], answers: &[Value]) -> Vec<(String, &'static str)> {
 }
 
 /// Who of the party can cast speak with dead now, by which way and at what cost: the cheapest way first, never one that brought no
-/// talk a short while ago; None out of the party's means, or in a fight (the spell is no fight's).
-fn means(player: &mut Player) -> Result<Option<(String, &'static str, Cost)>, BridgeError> {
+/// talk a short while ago, nor by the one who killed `body` ("" for any): "The corpse seems willing to speak - but not to its killer." None out of the party's means, or in a fight (the spell is
+/// no fight's). (Both of a killer's ways to the spell were cast in vain on the cultist in the Counting House's vault, eleven seconds of standing, 2026-12-31.)
+fn means(player: &mut Player, body: &str) -> Result<Option<(String, &'static str, Cost)>, BridgeError> {
     if player.state.in_combat() {
         return Ok(None);
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     let members = story::party(player)?;
     let asks: Vec<Value> = members.iter().flat_map(|m| WAYS.iter().map(move |w| json!({ "query": "HasSpell", "args": [m, w, null] }))).collect();
+    let killer = player.state.killers.get(guid(body)).cloned();
     for (member, way) in known(&members, &player.bridge.batch(&asks)?) {
+        if killer.as_deref() == Some(guid(&member)) {
+            continue;
+        }
         if player.story.talkers.dead.refused.get(&(member.clone(), way)).is_some_and(|t| t.elapsed() < REFUSED_AGAIN) {
             continue;
         }
@@ -333,7 +342,7 @@ fn means(player: &mut Player) -> Result<Option<(String, &'static str, Cost)>, Br
 /// Has whoever of the party can (see [`means`]) cast speak with dead on `body`, writing down what it costs: who cast it, which way
 /// and at what cost, or None when nobody can now.
 pub(crate) fn cast(player: &mut Player, body: &str) -> Result<Option<(String, &'static str, Cost)>, BridgeError> {
-    let Some((caster, way, cost)) = means(player)? else { return Ok(None) };
+    let Some((caster, way, cost)) = means(player, body)? else { return Ok(None) };
     player.combat.ledger.charge(&caster, &cost, way);
     player.bridge.use_spell(&caster, way, body)?;
     Ok(Some((caster, way, cost)))

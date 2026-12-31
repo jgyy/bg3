@@ -17,7 +17,8 @@ use super::{after, fights::unfought, goblins, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::play::story::gear::forge::HAMMER;
+use crate::play::story::gear::forge::{HAMMER, SHORE};
+use crate::play::story::strikes::gap;
 use crate::play::story::{chart, explore, roster, target, waypoint};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -174,7 +175,7 @@ fn roams(o: &Objective) -> bool {
     matches!(o.goal, Goal::Explore | Goal::Hunt)
 }
 
-/// Where each of `steps` is done, where it is told: its target, or the first of its traders; of a gap stepped over, the near side.
+/// Where each of `steps` is done, where it is told: its target, or the first of its traders; of a gap stepped or jumped over, the near side.
 fn places(player: &Player, steps: &[&'static Objective]) -> Result<Vec<Option<Pos>>, BridgeError> {
     let named = |o: &'static Objective| match o.goal {
         Goal::Shop(traders) => traders.first().copied(),
@@ -185,7 +186,17 @@ fn places(player: &Player, steps: &[&'static Objective]) -> Result<Vec<Option<Po
     let named: Vec<Option<&str>> = steps.iter().map(|o| named(o).map(chart::stood_by)).collect();
     let mut found = player.bridge.positions(&named.iter().flatten().copied().collect::<Vec<_>>())?.into_iter();
     let at = named.iter().map(|name| name.and_then(|_| found.next().flatten()));
-    Ok(at.zip(steps).map(|(at, o)| if let Goal::Vanish(gap) = o.goal { Some(gap.from) } else { at }).collect())
+    let host = player.story.host.clone().map(|host| player.bridge.position(&host)).transpose()?.flatten();
+    // (The forge is gone to by its shore, the last of the map's ground, but by whoever is on its platform: no journey was found to lead to the mace cast there nor to the monk's cave, and the
+    // party went off to look at the Underdark's last corners with both of them open: "dont just roam around", the user, 2026-12-31.)
+    let ashore = |lever: Option<Pos>| host.zip(lever).is_none_or(|(at, lever)| flat_distance(at, lever) > FORGES_SHORE);
+    let near_side = |o: &Objective, at: Option<Pos>| match o.goal {
+        Goal::Vanish(gap) => Some(gap.from),
+        Goal::Forge if o.name == gap::OVER_LAVA => Some(gap::LAVA_EDGE),
+        Goal::Forge if ashore(at) => Some(SHORE),
+        _ => None,
+    };
+    Ok(at.zip(steps).map(|(at, o)| near_side(o, at).or(at)).collect())
 }
 
 /// How near its place the walk to a step may end, in metres: what is to be broken may be metres wide, and is struck from its edge.
@@ -193,7 +204,7 @@ fn reach(o: &Objective) -> f64 {
     match o.goal {
         Goal::Attack(_) => STRUCK_FROM,
         Goal::Reach(_, within) => within.max(chart::THERE),
-        Goal::Forge => FORGES_SHORE,
+        Goal::Forge if o.name != gap::OVER_LAVA => FORGES_SHORE,
         _ => chart::THERE,
     }
 }
@@ -624,6 +635,10 @@ fn by_the_map(player: &mut Player, host: &str, candidates: &[(usize, &'static Ob
     if unbarred(player, host, &placed.iter().zip(&ways).filter(|(_, way)| way.is_none()).map(|((o, spot), _)| (o.name, *spot)).collect::<Vec<_>>())? {
         ways = waypoint::nearest_within_each(player, host, &spots)?;
     }
+    // (What stands behind a locked door is come near to all the same, as the journey itself is judged: Mystic Carrion's letter and five steps after it were put off for the map one by one, 2026-12-31.)
+    let near: Vec<(Pos, f64)> = spots.iter().map(|(at, within)| (*at, within.max(waypoint::NEAR_ENOUGH))).collect();
+    let nearly = if ways.contains(&None) { waypoint::nearest_within_each(player, host, &near)? } else { vec![None; ways.len()] };
+    let ways: Vec<Option<(String, f64)>> = ways.into_iter().zip(nearly).map(|(way, nearly)| way.or(nearly)).collect();
     let ways: Vec<(&'static Objective, String, f64)> = placed.iter().zip(ways).filter_map(|((o, _), way)| way.map(|(place, walk)| (*o, place, walk))).collect();
     let land = player.state.level.clone().unwrap_or_default();
     let below = |at: Pos| explore::areas::beneath(player, &land, at);
@@ -729,7 +744,8 @@ pub(in crate::play::story::walkthrough) fn before(
         let anyhow = !player.story.lead.quests || o.level != LAND || o.done.leaves();
         let found = nearest(player, host, candidates, Some(o), anyhow)?;
         // (Before the land is roamed, or left, what a journey by the map leads to is done. The main story's other steps go first: they open the ways.)
-        if found.is_none_or(|(_, walk)| walk == f64::MAX) && (roams(o) || o.done.leaves()) {
+        // (Nor past the first act's land is each of them walked at to be put off for the map: one journey is made for most of them.)
+        if found.is_none_or(|(_, walk)| walk == f64::MAX) && (anyhow || roams(o)) {
             if let Some(step) = by_the_map(player, host, candidates)? {
                 return Ok(Some(step));
             }

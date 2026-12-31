@@ -477,7 +477,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
             || worn(l)
             || into.contains(&l.item)
             || away(l)
-            || KEPT_OUT.iter().any(|k| l.item.contains(k))
+            || super::ladders::KEPT_OUT.iter().any(|k| l.item.contains(k))
     };
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
 }
@@ -539,7 +539,7 @@ pub(crate) fn doors_into(player: &mut Player, into: &dyn Fn(Pos) -> bool) -> Res
     let state = |l: &Link| match () {
         () if fixtures.nowhere.get(&l.item).is_some_and(|at| at.elapsed() < NOWHERE_FOR) => "led nowhere",
         () if player.travel.chart.tired.contains_key(&l.item) => "taken in vain",
-        () if KEPT_OUT.iter().any(|k| l.item.contains(k)) => "kept out of",
+        () if super::ladders::KEPT_OUT.iter().any(|k| l.item.contains(k)) => "kept out of",
         () if !ways.contains(l) && !locked(&l.item) => "left out of the ways",
         () if locked(&l.item) && locks.may_pick(&l.item) => "locked, to be picked",
         () if locked(&l.item) && locks.was_seen(&l.item) => "locked, and watched",
@@ -738,18 +738,6 @@ pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Re
     player.travel.chart.forget_way();
     Ok(!tried.is_empty())
 }
-
-/// Links never taken (by their name): they lead into ground the party keeps out of. (The pool to the Shadowfell is the
-/// walkthrough's to step into: it closes the first act's lands for good.)
-///
-/// (Nor the grove's Underground Passage by its forest door or its library door, from outside: the explorer took the forest door for a way to the passage's "far stone door", and the
-/// party stood in the passage, under the statues' fire, the door out taking it nowhere three times and then barred for a ping-pong, every other place of the grove "not again for now"
-/// and the whole land left half-seen, 2026-12-20: "look at act 1 maps, so many corners all black". The passage is the walkthrough's: it goes in by the Hollow's door, still the
-/// runes and comes out by the same.)
-///
-/// (Nor by the web ladders of the spiders' pit in the goblins' camp: the story lets nobody use them (Act1_GOB_SpiderNest.txt:1380) but in a fight of the Honour mode. Each was ordered three
-/// times in vain, and off the third the host stood eight metres down in the pit with no climb made, 2026-12-25: "teleported downwards". The way in is the cage's door.)
-const KEPT_OUT: [&str; 6] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper", "S_DEN_TunnelFrontOut", "S_DEN_TunnelSideOut", "TOOL_Ladder_Web_10n5H", "TOOL_Web_Ladder_10n5H"];
 
 /// The stairs from Moonrise's prison up into the towers' hall, not taken with Minthara freed and following: everybody in the hall turns on the party for her. The way out with her is the
 /// prison's door to the docks. (That door's ground held off after a lost fight before it, she was led up the stairs into eleven of them, 2026-12-25.)

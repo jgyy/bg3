@@ -690,7 +690,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     } else if !player.state.in_camp(&host) {
         travel::keep_chained(player, &host)?;
     }
-    if !o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
+    if !player.travel.chart.watchers.is_empty() && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
         if let Some(step) = unseen(player, &goer, o.name)? {
             player.story.hid = Some(Instant::now());
             return Ok(step);
@@ -886,9 +886,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     let minor = !(o.stays && matches!(o.goal, Goal::Talk(_) | Goal::Reach(..) | Goal::Stand(..)))
                         && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. Meli's talk ran ten seconds, and the objective was given up in the five after it.)
-                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens.)
+                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens; nor the potions drunk there.)
                     let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2);
-                    let busy = talked || player.story.levels.worked_after(seen) || minor && travel::waits_for_others(player);
+                    let busy = talked || player.story.levels.worked_after(seen) || player.story.upkeep.healed_after(seen) || minor && travel::waits_for_others(player);
                     let since = if busy { Instant::now() } else { since };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)

@@ -12,7 +12,7 @@ use crate::play::Player;
 /// How far short of a matter of the main line the way may end and still be walked, in metres.
 pub(super) const FAR_SHORT: f64 = 40.0;
 /// How far short of a side matter's target a walk may end and still be taken.
-pub(super) const NEAR_ENOUGH: f64 = 25.0;
+pub(crate) const NEAR_ENOUGH: f64 = 25.0;
 /// How near its target a walk that does not get there must end for a waypoint to be judged by that end.
 const NEAR_WALK_END: f64 = 60.0;
 /// How long a walk must be before a waypoint nearer its end is looked for. (The user's wish, 2026-12-18: "keep waypoint usage to minimum": a walk

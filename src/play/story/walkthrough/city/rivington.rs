@@ -90,14 +90,17 @@ const BRAIN_EATEN: &str = "WYR_Windmill_State_AteMindflayerBrain_cc9adfb3-9456-4
 /// The ladder up to the flophouse's top floor, where the wardrobe stands (bg3.wiki, Fraygo's Flophouse: "a ladder at X: -12 Y: 87"
 /// from the second floor; a wooden one of three metres, its foot at (-10.6, 47.6, 86.7)).
 const FLOPHOUSE_LADDER: &str = "S_TOOL_Ladder_Flophouse_d7b1fe58-d5f2-4337-8f1e-5e95a75526fb";
-/// A height between the flophouse's second floor (46.9 m) and its top floor (50.9 m, the wardrobe's and the den's).
-const TOP_FLOOR: f64 = 50.0;
+/// A height just under the flophouse's top floor (50.88 m, the wardrobe's and the den's; the second floor lies at 46.9). (At 50 m the host still hangs on the ladder: "up there" then, the next step
+/// cut its climb off and it stood at the foot again, up and down for two minutes and a half and the wardrobe given up on, 2026-12-31, and for one minute the run before.)
+const TOP_FLOOR: f64 = 50.8;
+/// How near the wardrobe the top floor's ground lies, in metres: the ladder's end is 9.5 m off, the Caress's roof next door, as high, 14 m and more.
+const BY_THE_WARDROBE: f64 = 10.0;
 /// How high its roof begins, in metres. (Taken for the top floor's ground, the roof had the party leap at the room under it, again and again, for forty seconds, 2026-12-27.)
 const ROOF: f64 = 51.4;
 /// The host stands on the flophouse's top floor, by the wardrobe. (The level's ground holds that floor, with the ladder's landing joined
 /// to the wardrobe's room; walked to from the floor under it, the map's way ended under the wardrobe, on a bed's top four metres below
 /// it, and the host stood there a quarter of a minute, the den never come to, 2026-12-21: "characters not moving fix it".)
-const ON_TOP_FLOOR: Done = Done::Both(&Done::Both(&Done::Above(TOP_FLOOR), &Done::Below(ROOF)), &Done::Near(DEN_WARDROBE, 16.0));
+const ON_TOP_FLOOR: Done = Done::Both(&Done::Both(&Done::Above(TOP_FLOOR), &Done::Below(ROOF)), &Done::Near(DEN_WARDROBE, BY_THE_WARDROBE));
 /// The wardrobe before the murderers' den in the flophouse: locked; unlocked, it lets whoever uses it into the den (the bloodied flower
 /// key in the party's packs fits it).
 const DEN_WARDROBE: &str = "S_WYR_Flophouse_SecretWardrobe_9da01dcb-0501-4125-9855-ce69ecc86df3";

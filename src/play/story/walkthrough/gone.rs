@@ -193,7 +193,8 @@ pub(crate) fn note_come_to(player: &mut Player, host: &str, o: &'static Objectiv
     if matches!(o.goal, Goal::Attack(_)) {
         crate::play::story::travel::harm::safe_again(player);
     }
-    if o.optional && !o.stays && !o.held && !player.story.came_to.contains_key(o.name) && stands_by(player, host, &o.done)? {
+    let again = super::act1::side::forge::INTO_THE_CAVE.contains(&o.name);
+    if o.optional && !o.stays && !o.held && !again && !player.story.came_to.contains_key(o.name) && stands_by(player, host, &o.done)? {
         if let Some(next) = still_ahead(player, host, o)? {
             log_info!(LOG, "{}: come to, and not done with before what it leads to: {next}", o.name);
             return Ok(());

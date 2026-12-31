@@ -59,7 +59,7 @@ const PAGES: &[Page] = &[
     page("HAG_HagSpawn", &["LeftHusband"], End::First(&["hear Mayrina out in the lair", "give Mayrina the wand at her husband's grave"])),
     page("FOR_UnfortunateGnome", &["GnomeNotToCamp", "GnomeToCamp", "GnomeLeft"], End::First(&["stop the windmill", "free the gnome from the windmill"])),
     page("FOR_IncompleteMasterwork", &["ObtainedGreatsword", "ObtainedDagger", "ObtainedSickle"], End::First(&[act1::masterwork::BARK_TAKEN, act1::masterwork::FORGED])),
-    page("PLA_ZhentShipment", &["Rewarded_ZhentReturned"], End::First(&["report to Zarys in the Zhentarim's hideout"])),
+    page("PLA_ZhentShipment", &["Rewarded_ZhentReturned", "ChestOpened"], End::First(&["report to Zarys in the Zhentarim's hideout", act1::side::zhent::OPENS_SHIPMENT])),
     page("PLA_StuckHalfElf", &["ReturnedGold"], End::First(&["free Benryn from the beam in the burning inn", "take the dowry ring out of the barn's chest", "give Benryn the dowry ring"])),
     page("PLA_PaladinsOfTyr", &["AndersPermadefeated", "PaladinsPermadefeated"], End::First(&["strike down the false paladins at the tollhouse"])),
     // The grove.

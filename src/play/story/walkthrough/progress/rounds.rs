@@ -41,7 +41,7 @@ const THROUGH_THE_CITY: &[Haul] = &[
         before: "come back up from the Elfsong's cellar",
         stretches: &[
             ("open the Elfsong's wine cask", "fight the githyanki behind the Elfsong's wine cask"),
-            ("take Balduran's old sword from the Emperor's hideout", "take Balduran's old sword from the Emperor's hideout"),
+            ("look about the hall of the Emperor's hideout", "take Balduran's old sword from the Emperor's hideout"),
         ],
     },
     Haul { before: "take the parasite from the Mermaid's cellar", stretches: &[("tell the Elfsong's cook that his rats are dead", "tell the Elfsong's cook that his rats are dead")] },
@@ -302,6 +302,7 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 // (It lies in Carrion's lair. Ahead of the line, it had the party out of there again 44 m short of his drawings, and the long rest on the way raised him, 2026-12-27.)
                 "take the forsaken skull from the sewers",
                 "set the forsaken skull on its skeleton",
+                "open the wardrobe that Thrumbo hides in",
                 "have Thrumbo bring up Carrion's heart",
                 "break the jar with Carrion's heart",
                 "lay Mystic Carrion to rest for good",
@@ -474,6 +475,7 @@ mod tests {
             "go down into the Elfsong's cellar",
             "open the Elfsong's wine cask",
             "fight the githyanki behind the Elfsong's wine cask",
+            "look about the hall of the Emperor's hideout",
             "take Balduran's old sword from the Emperor's hideout",
             "come back up from the Elfsong's cellar",
             "tell the Elfsong's cook that his rats are dead",

@@ -24,6 +24,8 @@ use crate::logging::Logger;
 use crate::map::route::Kept;
 
 use crate::play::story::loot::traps;
+use crate::play::story::strikes::gap::OVER_LAVA;
+use crate::play::story::walkthrough::act1::side::forge::TAKES_AMULET;
 use crate::play::story::waypoint;
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
@@ -145,6 +147,13 @@ impl Ground {
     /// The spots the ways keep off now: none while such ground is gone through.
     pub(crate) fn spots(&self) -> impl Iterator<Item = Kept> + '_ {
         self.spots.iter().filter(|(_, until)| !self.braved && Instant::now() < *until).map(|(at, _)| (*at, HOT))
+    }
+
+    /// Forgets the spots within `reach` metres of `from` till they are looked at again; how many of them the ways kept off.
+    pub(in crate::play::story) fn let_go(&mut self, from: Pos, reach: f64) -> usize {
+        let kept = self.spots().count();
+        self.spots.retain(|(at, _)| flat_distance(*at, from) > reach);
+        kept - self.spots().count()
     }
 
     /// Whether what lies `at` a place is in ground that hurts now. (Between the burning wrecks of two Steel Watchers the party stepped to the dead and was sent off again for half a minute,
@@ -388,7 +397,8 @@ fn braving(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
 /// Keeps the way off ground that hurts, and sends whoever stands in it off: the step, when it is the host that is sent. Where the host
 /// goes through such ground on purpose, only the others that stand in it are sent off.
 fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if player.story.ground.asked.is_some_and(|t| t.elapsed() < ASKED.0) {
+    // (From bank to bank over the monk's lava each is told every step itself: sent off the banks' brinks a second after landing there, they were half a minute over what takes ten, 2026-12-31.)
+    if player.story.ground.asked.is_some_and(|t| t.elapsed() < ASKED.0) || player.story.current().is_some_and(|o| matches!(o.name, OVER_LAVA | TAKES_AMULET)) {
         return Ok(None);
     }
     player.story.ground.asked = Some(Instant::now());

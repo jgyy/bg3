@@ -89,6 +89,9 @@ const STATUE_PLAQUES: &[&str] = &[
 const STATUES_HONOURED: &str = "TWN_CentralSquare_State_AllStatuePlaquesActivated_649ffcc7-2627-4815-91e2-05aba69dcd53";
 /// Set once the altar gave its blessing.
 const SANCTUARY_BLESSED: &str = "TWN_CentralSquare_Event_GotBlessing_7eca37b0-d706-45e9-b1da-e0100a17f4eb";
+/// A statue's trial was lost: its guardians came, and neither the other statues nor the altar have anything to say from then on. (Both steps were run through all the same, three quarters of a
+/// minute with nobody answering, 2026-12-31.)
+const TRIAL_LOST: Done = Done::Flag("TWN_CentralSquare_State_TrialFailed_f8921b13-f8c2-47cc-9a4c-88c91adf33b9");
 
 /// Rolan, who runs off to the battlefield to fight the shadows alone once the party has seen him with the children.
 const ROLAN: &str = "S_GLO_Prodigy_b6a3a9e9-b6eb-4c19-ab3f-4c431178fe1b";
@@ -267,13 +270,18 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         rested: true,
         // (Shadowheart's own answers first, which ask for no roll: a nod to the first statue lost its throw, and the altar gave nothing, 2026-12-29.)
         prefer: &["bow your head", "with shar's words", "shar's child", "veritable sage", "smirk", "nod", "of course", "i am", "accept"],
-        ..plain("honour the sanctuary's three statues", "SCL_Main_A", Goal::UseEach(STATUE_PLAQUES), Done::Either(&Done::Flag(STATUES_HONOURED), &Done::Flag(SANCTUARY_BLESSED)))
+        ..plain(
+            "honour the sanctuary's three statues",
+            "SCL_Main_A",
+            Goal::UseEach(STATUE_PLAQUES),
+            Done::Either(&TRIAL_LOST, &Done::Either(&Done::Flag(STATUES_HONOURED), &Done::Flag(SANCTUARY_BLESSED))),
+        )
     },
     Objective {
         optional: true,
         prefer: &["cut your arm", "recite shar", "offer blood"],
         avoid: &["take it", "dagger won't"],
-        ..plain("take the Shar altar's blessing", "SCL_Main_A", Goal::Use(SHAR_ALTAR), Done::Flag(SANCTUARY_BLESSED))
+        ..plain("take the Shar altar's blessing", "SCL_Main_A", Goal::Use(SHAR_ALTAR), Done::Either(&TRIAL_LOST, &Done::Flag(SANCTUARY_BLESSED)))
     },
     // Arabella is told in the camp (waiting there: the talk is at most two camp visits, and a long rest with Withers there plays the Jergal scene).
     Objective {

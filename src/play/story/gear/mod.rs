@@ -328,6 +328,11 @@ fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<
     Ok(out)
 }
 
+/// Whether one of the windows that lie over everything is up, under which nothing takes a click or a key.
+pub(crate) fn covered(screen: &crate::bridge::ui::Screen) -> bool {
+    MODALS.iter().any(|w| screen.has_widget(w))
+}
+
 /// Notes whether the game's panel of the party's equipment is up, and closes it with its key where it is. The bot never opens
 /// it for what is worn: that is changed without it. (It was opened for show at every change, thirty times in a morning, and
 /// stood the party two seconds each time; the user asked for it to stay shut, 2026-12-15.) The step, or None when there is
@@ -342,7 +347,7 @@ pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<
         return Ok(Some(step));
     }
     // (A window opened over it takes no key: it is closed first, by the menus' own handling of it.)
-    if MODALS.iter().any(|w| screen.has_widget(w)) {
+    if covered(screen) {
         return Ok(None);
     }
     let gear = &mut player.story.gear;

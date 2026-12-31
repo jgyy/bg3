@@ -89,7 +89,10 @@ pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
 /// The climbs no file of the game lists among a level's objects (a rock face, the rubble of a fallen floor: scenery
 /// a character climbs as the game's own path-finding takes it): the level, the foot and the head of each, both
 /// places the game was seen to walk a character between.
-pub(super) const CLIMBS: [(&str, Pos, Pos); 5] = [
+pub(super) const CLIMBS: [(&str, Pos, Pos); 6] = [
+    // (Fraygo's Flophouse: from the beds of its second floor over to the foot of the ladder to the top floor, two metres that the engine walks and the map has walled off. The host was up the ladder
+    // three times, and those called after it were led out of the house and over the roofs, 46 m; each time the party was gathered by the map instead, three journeys in 90 seconds, 2026-12-31.)
+    ("BGO_Main_A", [-9.25, 47.01, 85.75], [-11.25, 46.89, 86.75]),
     // (The Gauntlet of Shar: from the hall of the trials down the broken floor to a ledge, and from that ledge
     // down into the chamber of the rats under it.)
     ("SCL_Main_A", [-721.2, -38.3, -749.1], [-732.8, -20.7, -752.3]),
@@ -107,6 +110,27 @@ pub(super) const CLIMBS: [(&str, Pos, Pos); 5] = [
     // there, the lair's lower half, her workshop and the mushroom circle out were never a walk, 2026-12-18. Read off the map and the
     // wiki's telling of the lair; not yet seen walked.)
     ("WLD_Main_A", [-372.75, 0.6, 547.25], [-362.25, 11.9, 555.25]),
+];
+
+/// Links never taken (by their name): they lead into ground the party keeps out of. (The pool to the Shadowfell is the
+/// walkthrough's to step into: it closes the first act's lands for good.)
+///
+/// (Nor the grove's Underground Passage by its forest door or its library door, from outside: the explorer took the forest door for a way to the passage's "far stone door", and the
+/// party stood in the passage, under the statues' fire, the door out taking it nowhere three times and then barred for a ping-pong, every other place of the grove "not again for now"
+/// and the whole land left half-seen, 2026-12-20: "look at act 1 maps, so many corners all black". The passage is the walkthrough's: it goes in by the Hollow's door, still the
+/// runes and comes out by the same.)
+///
+/// (Nor by the web ladders of the spiders' pit in the goblins' camp: the story lets nobody use them (Act1_GOB_SpiderNest.txt:1380) but in a fight of the Honour mode. Each was ordered three
+/// times in vain, and off the third the host stood eight metres down in the pit with no climb made, 2026-12-25: "teleported downwards". The way in is the cage's door. Nor the ladder up the
+/// Open Hand's belfry, walled all about: up it for the tressym on the roof beside it, two journeys by the map to get out of it again, in this run and the one before, 2026-12-31.)
+pub(super) const KEPT_OUT: [&str; 7] = [
+    "S_SCL_OliverPortal",
+    "S_SHA_NightsongPrison_ShadowfellEntranceHelper",
+    "S_DEN_TunnelFrontOut",
+    "S_DEN_TunnelSideOut",
+    "TOOL_Ladder_Web_10n5H",
+    "TOOL_Web_Ladder_10n5H",
+    "TOOL_Ladder_Wood_12H_A_010_5840bab6-b1e9-4e35-8b84-4be10ebf8c9f",
 ];
 
 /// How near an end of a rock-face climb a climber must stand to be on it (the climbs are about 12 m across).

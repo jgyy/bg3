@@ -53,6 +53,13 @@ pub(crate) fn kind_held(player: &mut Player, kind: &str) -> Result<Option<String
             return Ok(found.clone());
         }
     }
+    // (A template by its whole name is asked of the game, which looks into the pouches as well: both of Omeluum's mushrooms lay in one, and he was never brought them, 2026-12-31.)
+    if let Some(host) = player.story.host.clone().filter(|_| kind.len() > 36 && kind.as_bytes()[kind.len() - 13] == b'-') {
+        let answer = player.bridge.query("GetItemByTemplateInPartyInventory", &[json!(kind), json!(host), Value::Null])?;
+        let found = answer.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|item| !item.is_empty() && !item.starts_with("NULL_"));
+        player.story.gear.kinds.insert(kind.to_string(), (Instant::now(), found.clone()));
+        return Ok(found);
+    }
     let mut found = None;
     for member in crate::play::story::party(player)? {
         let items = player.bridge.inventory(&member)?;

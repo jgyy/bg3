@@ -62,12 +62,26 @@ pub(crate) fn unpen(player: &mut Player, from: Pos) -> bool {
     let chart = &mut player.travel.chart;
     let before = chart.shut.len();
     chart.shut.retain(|id, (spot, _)| !((id.starts_with("loop ") || id.starts_with("stuck ")) && flat_distance(*spot, from) <= PENNED));
-    let gone = before - chart.shut.len();
+    // (Nor does ground that hurts for a while shut the party in: it melts, burns out or is gone through. Ice across the gate of Bloomridge Park had thirty steps put off for the map one after
+    // another, eleven seconds long, and the party taken by it to where it would have walked, 2026-12-31.)
+    let gone = before - chart.shut.len() + player.story.ground.let_go(from, PENNED);
     if gone > 0 {
         log_info!(LOG, "no walk leads anywhere from [{:.0}, {:.0}, {:.0}] with {gone} spots kept off about it: they are let go of", from[0], from[1], from[2]);
         player.travel.forget_ways();
     }
     gone > 0
+}
+
+/// How long a spot is kept off in a hall whose walls slide and whose watchers set whoever they see back to its door.
+const MOMENT: Duration = Duration::from_secs(10);
+
+impl super::Chart {
+    /// Keeps every walk off `spot` for [`MOMENT`] only, and finds the way again: what bars the way there moves.
+    pub(crate) fn keep_off_a_moment(&mut self, spot: Pos) {
+        let since = Instant::now().checked_sub(super::LOOP_AGE.saturating_sub(MOMENT)).unwrap_or_else(Instant::now);
+        self.shut.insert(format!("loop {:.1} {:.1} {:.1}", spot[0], spot[1], spot[2]), (spot, since));
+        self.way = None;
+    }
 }
 
 /// How long after a walk was ordered it is still finished as it was ordered (see [`on_as_ordered`]), and how much nearer the target than the way found now its end must lie, in metres.

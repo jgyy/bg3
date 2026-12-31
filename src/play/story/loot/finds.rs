@@ -41,7 +41,8 @@ const THROUGH: f64 = 90.0;
 const ROUND_BY: (f64, f64) = (70.0, 120.0);
 /// See [`ROUND_BY`]. (The step that fetches a land's best goes as far as seven hundred metres for one: every one farther off than 120 was let be as "a long way round" the moment it was turned to, and
 /// the four vaults of the monastery's treasury, 258 m off, stayed shut, 2026-12-30.)
-const AS_CHOSEN: f64 = 1.25;
+/// (The way as it is walked is weighed heavier than as it was chosen: 510, 492 and 493 m for the 388, 377 and 382 to the vaults of the Counting House, all three let be, 2026-12-31.)
+const AS_CHOSEN: f64 = 1.6;
 /// How near where a passage sets one down the party has been to have been behind it.
 const BEEN: f64 = 9.0;
 /// How near a piece of equipment the map's way to it must end for the party to be led there, in metres.
@@ -254,6 +255,19 @@ impl Finds {
         if self.seen_to.insert(format!("shut once {}", guid(what)), now()).is_some() {
             self.seen_to.insert(format!("shut {}", guid(what)), now());
         }
+    }
+
+    /// Takes down that `what`, somebody's, was come to with somebody looking: the second time, or at once for a party with nothing left to grow (`grown`), it is gone for no more. (The same staff
+    /// was walked to three times in an afternoon and let be each time, the last by 73 m through a crowd, 2026-12-31.)
+    fn looked_after(&mut self, what: &str, grown: bool) {
+        if self.seen_to.insert(format!("looked after once {}", guid(what)), now()).is_some() || grown {
+            self.seen_to.insert(format!("looked after {}", guid(what)), now());
+        }
+    }
+
+    /// Whether `what` is known to be somebody's who keeps an eye on it.
+    pub(crate) fn is_looked_after(&self, what: &str) -> bool {
+        self.seen_to.contains_key(&format!("looked after {}", guid(what)))
     }
 
     /// Whether the container `what` is known to stay shut.
@@ -577,7 +591,10 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
     }
     if look.owned && lock::looked_at(player, what, host)? {
         // (By a party with nothing left to grow it is not gone for again: a murdered man's list, with his watch about it, cost two climbs back to his house, 2026-12-30.)
-        if player.story.lead.grown_up() && !prize {
+        let grown = player.story.lead.grown_up();
+        if prize {
+            player.story.loot.finds.looked_after(what, grown);
+        } else if grown {
             player.story.loot.finds.done(what);
         }
         let again = player.story.loot.finds.put_off(what, Instant::now());
@@ -617,6 +634,17 @@ mod tests {
     /// What stands in the open and can be used.
     fn standing() -> Look {
         Look { at: Some([0.0; 3]), staged: true, usable: true, ..Look::default() }
+    }
+
+    #[test]
+    fn what_is_looked_after_is_let_be_the_second_time_or_at_once_by_the_grown_up() {
+        let mut finds = Finds::default();
+        finds.looked_after("staff", false);
+        assert!(!finds.is_looked_after("staff"));
+        finds.looked_after("staff", false);
+        assert!(finds.is_looked_after("staff"));
+        finds.looked_after("ring", true);
+        assert!(finds.is_looked_after("ring"));
     }
 
     #[test]

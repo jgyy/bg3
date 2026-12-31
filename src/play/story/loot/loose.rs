@@ -157,7 +157,9 @@ impl Loose {
 /// What is never picked up whatever it is worth: the grove's idol, whose taking seals the grove for good.
 /// (The monastery's Blood of Lathander is taken only once the Dawnmaster's Crest is set in its altar: without it a
 /// lance brings the monastery and the crèche down within a few turns. Nor are its Abbots' weapons, which lie in their stands for its puzzle: the steps that want one take it.)
-const NEVER_TAKEN: [&str; 3] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19", "S_CRE_Abbot"];
+/// (Nor the Dark Justiciar's gauntlets in the orthon's lair: taken from under his eyes they set his whole band on the party, a second before it would have told him that he is free, and the
+/// fight, won, had to be taken back for his sake, 2026-12-31. `gear::prizes` fetches them once he is gone.)
+const NEVER_TAKEN: [&str; 4] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19", "S_CRE_Abbot", "S_SHA_JusticiarArmor_Gloves"];
 
 /// Whether a thing of this name is left where it lies whatever it is worth (a Sussur bloom among them: nobody casts about it).
 fn never(name: &str) -> bool {

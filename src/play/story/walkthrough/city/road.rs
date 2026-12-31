@@ -50,7 +50,7 @@ const LET_BE: [&[Objective]; 23] = [
 ];
 
 /// The steps of the other stretches that pay nothing: shops, errands for a clown, an ox and a postmaster, a vault with its guards about it.
-const TRIFLES: [&str; 54] = [
+const TRIFLES: [&str; 55] = [
     // (A tour of the whole town: what the brain asks for is bought in one go before it. "Help focus more on the 2 steam achievements", the user, 2026-12-24.)
     "buy from the Lower City's shops",
     "rent the Elfsong's upper floor",
@@ -86,6 +86,7 @@ const TRIFLES: [&str; 54] = [
     "tell the Elfsong's cook that his rats are dead",
     "take the forsaken skull from the sewers",
     "set the forsaken skull on its skeleton",
+    "look about the hall of the Emperor's hideout",
     "take Balduran's old sword from the Emperor's hideout",
     "buy from Nocturne in the cloister",
     "step into Ramazith's Tower",

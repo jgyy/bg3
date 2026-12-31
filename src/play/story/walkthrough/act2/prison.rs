@@ -26,6 +26,8 @@ use super::*;
 const WULBREN: &str = "S_GLO_Wulbren_2d70edbf-1a70-4047-8099-48f3e75d93bf";
 /// Lia, Rolan's sister (the first of the tieflings the party speaks to).
 const LIA: &str = "S_GLO_ProdigySister_44d09b0b-0568-456c-b18d-559a0a3f981d";
+/// The two of Wulbren's gnomes who share his cell.
+const HIS_GNOMES: [&str; 2] = ["S_GLO_GnomePrisoner_001_4fbd62e8-a486-471e-8a65-00966b058dd5", "S_GLO_GnomePrisoner_002_c9a7d921-bef0-4829-8792-d48c529daee5"];
 /// Barcus, the gnome who sent the party to Wulbren, and waits at the Last Light Inn.
 const BARCUS: &str = "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976";
 /// Alfira, the tieflings' bard, at the Last Light Inn.
@@ -173,6 +175,15 @@ const BARCUS_AT_THE_INN: &str = "GLO_UnfortunateGnome_State_InHaven_a5673d70-d18
 const WULBREN_CURT: Done = Done::Either(&Done::Flag("HAV_Mood_State_Alert_b073eeb9-1d29-449f-baf5-74307e63d085"), &Done::Flag("HAV_Mood_State_NightsongFreed_92fd7d61-0eec-480f-8c1e-0cabfc4074a6"));
 /// Barcus is at the inn to thank the party, the jailbreak over.
 const BARCUS_THERE: Done = Done::Both(&JAILBREAK_OVER, &Done::Flag(BARCUS_AT_THE_INN));
+/// Set as Barcus, told of it, runs to his friend.
+const BARCUS_TOLD: &str = "HAV_WrootRequest_Event_BarcusGoesToWulbren_01da3925-f97b-c096-e15b-615fc03f2934";
+/// Barcus stands by Wulbren at the inn: only now do both speak with the party, and he gives what he has for it. (Told of the rescue, he was spoken to again three seconds later, on his way
+/// there, and his thanks were given up as "nothing came of it", 2026-12-31.)
+const BARCUS_WITH_WULBREN: Done = Done::Both(&BARCUS_THERE, &Done::Flag("HAV_WrootRequest_State_WithWulbren_35bd10c9-fb1f-4670-8069-191282c0da34"));
+/// Bex's Danis, and where at the inn he goes to stand once he is back.
+const DANIS: (&str, &str) = ("S_GLO_YoungLover_01_dd9178e7-1e3f-43bc-8a38-666dfcac7d0c", "S_HAV_LoverPos_001_42ef3169-e468-43b2-b467-6fb55184e5f0");
+/// Danis is back with Bex: the two speak with the party only together. (Asked while he was still fifty metres off, Bex told of losing him all over again, 2026-12-31.)
+const DANIS_WITH_BEX: Done = Done::Both(&JAILBREAK_OVER, &Done::Laid(DANIS.0, DANIS.1, 5.0));
 /// Set once Rolan and his brother and sister were gathered and he had thanked the party.
 const ROLAN_THANKED: &str = "HAV_ProdigyLament_State_ReunionDone_d71cdc91-884a-c64d-81b7-81a3b43c5270";
 /// Set once Bex gave her cookies.
@@ -411,6 +422,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // is gone to where they stand, then the docks are kept to till all are gone. No save is made on the way: the freed are on a road.)
     see_off!("see the gnomes off at Moonrise's docks", WULBREN),
     see_off!("see the tieflings off at Moonrise's docks", LIA),
+    // (Whoever of the gnomes fell behind is gone back for: one stood at the prison's upper door, the party down at the docks without him, for as long as it waited there, 2026-12-31.)
+    see_off!("go back for the first of Wulbren's gnomes", HIS_GNOMES[0]),
+    see_off!("go back for the second of Wulbren's gnomes", HIS_GNOMES[1]),
     Objective {
         stays: true,
         sleepless: true,
@@ -436,6 +450,11 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         needs: Some(&BARCUS_THERE),
+        ..plain("tell Barcus that his friends are free", "SCL_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TOLD), &Done::Either(&Done::Flag(BARCUS_THANKED), &Done::Dead(BARCUS))))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&BARCUS_WITH_WULBREN),
         ..plain("take Barcus's thanks at the Last Light Inn", "SCL_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_THANKED), &Done::Dead(BARCUS)))
     },
     Objective {
@@ -465,7 +484,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     Objective {
         optional: true,
-        needs: Some(&JAILBREAK_OVER),
+        needs: Some(&DANIS_WITH_BEX),
         prefer: &["wanted to help", "the right thing", "come here"],
         avoid: &["convenient", "for the experience", "get too comfortable"],
         ..plain(

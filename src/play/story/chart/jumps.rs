@@ -312,7 +312,7 @@ fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f
             continue;
         }
         let reach = leap(player, &member)?;
-        if reach < gap && reach * LONG_JUMP.1 >= gap {
+        if super::climbing::reach_over(player, &member, from, landing)? < gap && reach * LONG_JUMP.1 >= gap {
             return Ok(Some(member));
         }
     }
@@ -786,7 +786,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         };
         spot = on;
     }
-    if flat_distance(from, spot) > reach + slack {
+    let wings = flat_distance(from, spot) > reach + slack && super::climbing::flies(player, who, from, spot)?;
+    if flat_distance(from, spot) > reach + slack && !wings {
         if helped && reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
             return Ok(None);
         }
@@ -834,7 +835,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.falling = Some(Instant::now());
     }
     // (Of one led what it was told before is dropped: its walks to the lip, ordered over and over, stood in its queue before the jump.)
-    let ordered = super::climbing::cross_to(player, who, spot, refused)?;
+    let ordered = super::climbing::cross_to(player, who, spot, refused || wings)?;
     // (Noted for the ones led, whose jumps came to nothing again and again, the game saying nothing.)
     if !host_leads {
         log_debug!(LOG, "{who}: a jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());

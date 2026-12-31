@@ -554,7 +554,7 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
     let fruitless = player.story.fruitless.clone();
     // (Nor the journeys to the first act's lands: each load of an older save made them due again, and the party went back and forth between the acts after
     // every load of an afternoon, 2026-12-19: "kept on spamming waypoint back and forth act 1 and 2".)
-    let journeys = [act2::TRIP, BACK_FOR_QUESTS, act2::QUESTS_TRIP, act2::QUESTS_REOPENED, act2::ON_TO_THE_PASS, SWEPT_ACT_ONE];
+    let journeys = [act2::ACT_ONE_FIRST, act2::TRIP, BACK_FOR_QUESTS, act2::QUESTS_TRIP, act2::QUESTS_REOPENED, act2::ON_TO_THE_PASS, SWEPT_ACT_ONE];
     player.story.given_up.retain(|name, (_, at)| *at <= made || journeys.contains(name) || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
     player.story.fruitless.retain(|_, first| *first <= made + LONG_BEFORE);
     super::gone::rewind(player, made);
@@ -879,11 +879,12 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 trip::taken_up(player, o);
                 if o.name == act2::QUESTS_TRIP && !player.story.given_up.contains_key(act2::QUESTS_REOPENED) {
                     player.story.give_up(act2::QUESTS_REOPENED);
-                    let reopened = reopen_act_one(player);
+                    let whole = player.story.lead.act_one_first;
+                    let reopened = if whole { super::undone::trip::whole(player) } else { reopen_act_one(player) };
                     log_warning!(LOG, "{}: the first act's {reopened} quests given up are taken up again for the journey back", o.name);
                     if reopened == 0 {
                         player.story.give_up(o.name);
-                    } else {
+                    } else if !whole {
                         // (Straight back to the inn from the wild country, not on to the pass first: the pass is owed nothing.)
                         player.story.give_up(act2::ON_TO_THE_PASS);
                     }

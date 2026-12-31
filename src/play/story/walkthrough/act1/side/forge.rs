@@ -16,6 +16,7 @@ use super::super::super::branches::forge::{ANCIENT_FORGE, BY_IT, MACE_MOULD, MOU
 use super::super::*;
 use super::underdark::GLUT_FOLLOWS;
 use crate::play::story::gear::forge::{GRYM, TO_THE_CAVE};
+use crate::play::story::strikes::gap::OVER_LAVA;
 
 /// Herdmaster Skarjall, the duergar who whips the deep rothe at the rubble.
 const SKARJALL: &str = "S_UND_FearfulRothe_Guard_001_90780cde-9241-478f-83a8-58a4a7d151fe";
@@ -91,16 +92,23 @@ pub(crate) const ACROSS: &str = "join whoever crossed to the Ancient Forge by th
 /// The adamantine chest on an island of the lava cave west of the forge (its lock gives way to the thieves' tools at 20, bg3.wiki, Help the Cursed Monk; the key lies elsewhere), and how
 /// near it the cave's ledge is, in metres, at which the platform's rim across the lava is not yet.
 const MONKS_CHEST: (&str, f64) = ("S_UND_MonkAmulet_AdamantineChest_5b55442a-cf8d-4c4b-aacd-2079f5648bd5", 54.6);
+/// How near the chest the party stands on its own bank of the lava, in metres.
+const ITS_BANK: f64 = 18.5;
 /// The amulet with the mad monk's spirit in it.
 pub(crate) const MONKS_AMULET: &str = "S_UND_MonkAmulet_Amulet_de2ea5a9-943a-4794-9ef7-208be7747178";
 /// The spirit has asked to be brought to its daughter.
 pub(crate) const MONK_ASKED: &str = "UND_MonkAmulet_Event_OfferedQuest_1226f854-c4f6-af9f-6863-e7c3d013647f";
 /// The amulet was had, or its spirit heard.
 const AMULET_HAD: Done = Done::Either(&Done::Held(MONKS_AMULET), &Done::Flag(MONK_ASKED));
+/// Nothing more is to be fetched from the monk's cave: the amulet is had, or one of the steps to it given up.
+const CAVE_OVER: Done = Done::Either(&AMULET_HAD, &Done::Either(&Done::GivenUp(TAKES_AMULET), &Done::GivenUp(OVER_LAVA)));
+/// The steps through the monk's cave that are taken again wherever the party was set down meanwhile, until nothing more is to be fetched there. (Its elemental beaten, the party was parted by
+/// the lava and gathered by the map; the ways in were done with, and it left the land without the amulet, 2026-12-31.)
+pub(crate) const INTO_THE_CAVE: [&str; 2] = [TO_THE_CAVE, OVER_LAVA];
 /// The lava elemental about the chest with it, which comes out on the stone to whoever it sees.
 const LAVA_ELEMENTAL: &str = "S_UND_KethericCity_LavaElemental_1c47b089-3e59-41ca-a300-47dfd941b5a0";
 /// The step that beats it.
-const BEATS_ELEMENTAL: &str = "beat the lava elemental by the monk's chest";
+pub(crate) const BEATS_ELEMENTAL: &str = "beat the lava elemental by the monk's chest";
 /// The step that takes the amulet.
 pub(crate) const TAKES_AMULET: &str = "take the monk's amulet out of its chest";
 
@@ -161,24 +169,33 @@ pub(crate) const WORKED: &[Objective] = &[
         optional: true,
         rested: true,
         needs: Some(&Done::Both(&Done::PartyLevel(6), &Done::Both(&Done::Waypoint(ANCIENT_FORGE.waypoint), &Done::Unset(MONK_ASKED)))),
-        ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &AMULET_HAD))
+        ..plain(TO_THE_CAVE, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1), &CAVE_OVER))
+    },
+    Objective {
+        optional: true,
+        // (No night's rest once the first of them is over: singed by the lava, one had all four of them sent to camp from both sides of it, 2026-12-31.)
+        sleepless: true,
+        needs: Some(&Done::AllNear(MONKS_CHEST.0, MONKS_CHEST.1)),
+        ..plain(OVER_LAVA, "WLD_Main_A", Goal::Forge, Done::Either(&Done::AllNear(MONKS_CHEST.0, ITS_BANK), &CAVE_OVER))
     },
     // (The elemental in the lava about the chest is met by all four at once, and by nobody before the rest of the party is over the gap: 66 hit points, which it has back out of the lava.)
     Objective {
         optional: true,
+        sleepless: true,
         focus: &[LAVA_ELEMENTAL],
-        needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)),
+        needs: Some(&Done::Near(MONKS_CHEST.0, ITS_BANK)),
         ..plain(BEATS_ELEMENTAL, "WLD_Main_A", Goal::Attack(LAVA_ELEMENTAL), Done::Either(&Done::Dead(LAVA_ELEMENTAL), &AMULET_HAD))
     },
     Objective {
         optional: true,
-        needs: Some(&Done::Both(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1), &Done::Either(&Done::Dead(LAVA_ELEMENTAL), &Done::GivenUp(BEATS_ELEMENTAL)))),
+        sleepless: true,
+        needs: Some(&Done::Both(&Done::Near(MONKS_CHEST.0, ITS_BANK), &Done::Either(&Done::Dead(LAVA_ELEMENTAL), &Done::GivenUp(BEATS_ELEMENTAL)))),
         ..plain(TAKES_AMULET, "WLD_Main_A", Goal::Take(MONKS_AMULET), AMULET_HAD)
     },
-    // (No way of the map leads off the cave but its waypoints.)
+    // (No way of the map leads off the cave but its waypoints. Not before the amulet is had or given up.)
     Objective {
         optional: true,
-        needs: Some(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1)),
+        needs: Some(&Done::Both(&Done::Near(MONKS_CHEST.0, MONKS_CHEST.1), &CAVE_OVER)),
         ..plain("come back from the monk's cave by the map", "WLD_Main_A", Goal::Travel(ANCIENT_FORGE.waypoint), Done::AllNear(ANCIENT_FORGE.shrine, BY_IT))
     },
 ];

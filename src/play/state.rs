@@ -9,6 +9,7 @@ use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::Event;
 use crate::log_info;
 use crate::logging::Logger;
+use crate::play::story::gear::forge::CASTING;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.state");
@@ -91,6 +92,8 @@ pub struct GameState {
     pub flags: super::flags::Flags,
     /// characters seen dying (GUIDs)
     pub dead: BTreeSet<String>,
+    /// who killed whom: the killer's GUID by the dead one's (a body does not talk to its killer)
+    pub killers: BTreeMap<String, String>,
     /// the credits rolled: the playthrough is complete
     pub credits: bool,
     /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the Illithid Powers screen is thought of
@@ -426,13 +429,11 @@ impl GameState {
                 if e.i(4) > 0 && !self.in_combat() && self.ours(struck) && fresh(e.ms) {
                     log_info!(LOG, "{struck} is hurt out of a fight: {} points of {}, by {by} with {} ({})", e.i(4), e.s(3), e.s(2), e.s(5));
                 }
-                // (Whoever hurts the party in a fight is a foe, be it of the lot the bot was told to leave be: Cazador's spawn in the ritual room, held
-                // in its runes, struck the party's own down while the four of them ended turn after turn for want of an enemy in sight, 2026-12-21.)
+                // (Whoever hurts the party in a fight is a foe, be it of the lot the bot was told to leave be: Cazador's spawn in the ritual room, held in its runes, struck the party's own down while the four of them ended turn after turn for want of an enemy in sight, 2026-12-21.)
                 if e.i(4) > 0 && self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
                     self.strikers.insert(by.to_string());
                 }
-                // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes, which sent it fleeing from three harmless places one after another.)
-                // (Nor one of long ago: a bot started again reads the game's events from before it, and fled from the village for blows struck in another land.)
+                // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes, which sent it fleeing from three harmless places one after another. Nor one of long ago: a bot started again reads the game's events from before it, and fled from the village for blows struck in another land.)
                 let blow = e.i(4) > 0 && e.s(5) == "Attack" && fresh(e.ms) && self.unhurt_until.is_none_or(|t| std::time::Instant::now() >= t);
                 if blow && !self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
                     self.hurt.retain(|(t, _)| t.elapsed() < HURT_KEPT);
@@ -442,6 +443,7 @@ impl GameState {
             "Died" => {
                 self.dead.insert(guid(e.s(0)).to_string());
             }
+            "KilledBy" => drop(self.killers.insert(guid(e.s(0)).to_string(), guid(e.s(1)).to_string())),
             "Resurrected" => {
                 self.dead.remove(guid(e.s(0)));
             }
@@ -535,18 +537,17 @@ impl GameState {
             }
             "DroppedBy" => self.fell(e.s(0)),
             "TemplateRemovedFrom" if e.s(0).contains("CriticalExecution") => self.fell(e.s(1)), // (taken out of a vanishing double's pack, not dropped)
-            // (What the Adamantine Forge has cast lies on its anvil.)
+            // (What the Adamantine Forge has cast lies on its anvil, as the level read again tells too.)
             "EnteredLevel" if e.s(0).contains("FurnaceWithBark") => drop(self.made.insert("FurnaceWithBark".into(), e.s(0).to_string())),
             "EnteredLevel" if e.s(0).contains("Stone_A_Socket_Wolf") => drop(self.made.insert("WolfRuneSocket".into(), e.s(0).to_string())),
-            "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
+            "ItemEnteredTrigger" | "TagSet" if e.s(0).contains(CASTING) => drop(self.made.insert(CASTING.into(), e.s(0).to_string())),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
             // (Gortash's gloves are made as he falls, and may end up in a pouch by him: which thing they are is told only now.)
             "TemplateAddedTo" if crate::play::story::loot::jars::made_on_the_body(e.s(0)) => {
                 self.made.insert(guid(e.s(0)).to_string(), e.s(1).to_string());
             }
-            // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
-            // `dialog`.)
+            // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by `dialog`.)
             "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),
             // (The second act's lost end, Gale let off at Moonrise, and the last battle's roll them too, over the party's graves: only
             // those after the party six months on are the story's end, and those of a brain claimed for one's own, which no party follows:

@@ -85,6 +85,85 @@ fn picked_up(player: &mut Player, member: &str, o: &Objective, gap: &Gap) -> Res
     Ok(Step::Acted(format!("{}: picked up beyond the gap", o.name)))
 }
 
+/// The step that takes the party over the lava of the cave west of the Adamantine Forge to the bank the chest with the monk's amulet stands on.
+pub(crate) const OVER_LAVA: &str = "jump the lava of the monk's cave to the bank of its chest";
+/// Where the first of its jumps is made from.
+pub(crate) const LAVA_EDGE: Pos = [-590.25, -4.4, 217.75];
+/// Its two jumps: from where, where to (one spot after the other as the game lets one not), and where those wait who are not next. (From the level's map and what the game calls dangerous
+/// of it, 2026-12-31: 5 m and 4.5 m, which all jump. The map's own way landed on one spot with lava on both sides of it, which nobody was let jump to, and the elemental of the lava had the
+/// party thirty metres apart, 2026-12-30.)
+const LAVA_HOPS: [(Pos, [Pos; 3], Pos); 2] = [
+    (LAVA_EDGE, [[-595.25, -8.4, 217.75], [-595.25, -8.5, 217.25], [-594.75, -8.4, 217.25]], [-586.75, -3.6, 218.25]),
+    ([-607.25, -6.4, 217.25], [[-611.25, -9.0, 219.25], [-611.25, -9.0, 219.75], [-611.75, -9.0, 219.25]], [-602.25, -7.4, 216.75]),
+];
+/// Where on the last bank they gather, and how near it each is there, in metres.
+const LAST_BANK: (Pos, f64) = ([-616.25, -8.6, 222.25], 4.0);
+/// How far east of a jump's landing one has yet to make it, how near where those wait who are not next, and how much farther than its reach a jump is measured, in metres.
+const HOPPED: (f64, f64, f64) = (1.5, 3.0, 0.6);
+/// How long the party is given to get over (a night in the camp on the way included).
+const HOPPING: Duration = Duration::from_secs(200);
+
+/// Which of [`LAVA_HOPS`] is the next for one who stands at `at`; None once over the last.
+fn next_hop(at: Pos) -> Option<usize> {
+    LAVA_HOPS.iter().position(|(_, lands, _)| at[0] > lands[0][0] + HOPPED.0)
+}
+
+/// Has the party jump the lava to the chest's bank, one after the other: at each jump the one nearest to it goes up to its edge and over, the others waiting well off the lava.
+pub(crate) fn over_the_lava(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
+    if player.story.gear.forge.hops.0.get_or_insert_with(Instant::now).elapsed() > HOPPING {
+        log_info!(LOG, "{}: not all of the party got over: given up", o.name);
+        player.story.gear.forge.hops = Default::default();
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    let mut stand = Vec::new();
+    for member in party(player)? {
+        if let Some(at) = player.bridge.position(&member)? {
+            stand.push((member, at));
+        }
+    }
+    let nearest = |hop: usize| {
+        let off = |at: Pos| flat_distance(at, LAVA_HOPS[hop].0);
+        stand.iter().filter(|(_, at)| next_hop(*at) == Some(hop)).min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|(member, _)| member.clone())
+    };
+    let first = [nearest(0), nearest(1)];
+    let paced = HOPS.0.div_f64(player.speed.max(1.0));
+    let mut told = None;
+    for (member, at) in &stand {
+        let (last, jumps) = player.story.gear.forge.hops.1.get(member).copied().map_or((None, 0), |(last, jumps)| (Some(last), jumps));
+        if last.is_some_and(|t| t.elapsed() < paced) || chart::mid_jump(player, member) {
+            continue;
+        }
+        let mut jumped = 0;
+        let (to, near) = match next_hop(*at) {
+            None => LAST_BANK,
+            Some(hop) if first[hop].as_ref() != Some(member) => (LAVA_HOPS[hop].2, HOPPED.1),
+            Some(hop) => {
+                let (edge, lands, _) = LAVA_HOPS[hop];
+                let (spot, reach) = (lands[jumps % lands.len()], chart::leap(player, member)?);
+                if flat_distance(*at, spot) <= reach + HOPPED.2 {
+                    log_info!(LOG, "{}: {member} jumps the lava to {spot:.2?}, {:.1} m (it jumps {reach:.1} m)", o.name, flat_distance(*at, spot));
+                    player.bridge.jump_to(member, spot, true)?;
+                    jumped = 1;
+                }
+                (edge, 0.0)
+            }
+        };
+        if jumped == 0 {
+            if flat_distance(*at, to) <= near {
+                continue;
+            }
+            player.bridge.move_to(member, to, "Run", "bg3bot_gap")?;
+        }
+        player.story.gear.forge.hops.1.insert(member.clone(), (Instant::now(), jumps + jumped));
+        told = Some(member);
+    }
+    Ok(match told {
+        Some(member) => Step::Acted(format!("{}: {member} goes over", o.name)),
+        None => Step::Waited(format!("{}: the party goes over", o.name)),
+    })
+}
+
 /// How far from the first of a gap's landings what is to be picked up beyond it may lie, in metres: farther off, it was taken or thrown.
 const TAKEN: f64 = 8.0;
 /// How long whoever a thing was thrown to is let be with it.
@@ -243,4 +322,20 @@ pub(crate) fn vanish(player: &mut Player, who: &str, o: &Objective, gap: &Gap) -
     player.story.uses = (o.name, times + 1);
     player.story.used_at = Some(Instant::now());
     Ok(Step::Acted(format!("{}: through the mists", o.name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lava_is_jumped_from_bank_to_bank() {
+        assert_eq!(next_hop([-576.0, -5.0, 222.0]), Some(0), "on the ledge the platform's jump leads to");
+        for (k, (edge, lands, waits)) in LAVA_HOPS.iter().enumerate() {
+            assert_eq!((next_hop(*edge), next_hop(*waits)), (Some(k), Some(k)));
+            // (Wyll and Astarion, of strength 8, jump 4.5 m.)
+            assert!(lands.iter().all(|at| flat_distance(*edge, *at) <= 4.5 + HOPPED.2 && next_hop(*at) != Some(k)));
+        }
+        assert_eq!(next_hop(LAST_BANK.0), None);
+    }
 }

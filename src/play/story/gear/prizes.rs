@@ -20,6 +20,7 @@ use crate::bridge::BridgeError;
 use crate::play::story::chart;
 use crate::play::story::explore::off_limits;
 use crate::play::story::loot::keys;
+use crate::play::story::walkthrough::Objective;
 use crate::play::story::{company, travel, waypoint};
 use crate::play::{Player, Step};
 use crate::{log_debug, log_info};
@@ -45,6 +46,8 @@ const NEAR: [(f64, f64); 3] = [(130.0, 220.0), (70.0, 110.0), (30.0, 45.0)];
 const FAR: [f64; 3] = [700.0, 300.0, 60.0];
 /// How near the map's way must end to a piece for the party to get at it.
 const SHORT: f64 = 7.5;
+/// How near it must end for one gone for already, in metres: come to the end of a longer way short of it once, the party finds no other the next time.
+const SHORT_AGAIN: f64 = 3.0;
 /// How often the pieces about are looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How long one no way was found to is left, unless the party has walked as far as this from where that was asked.
@@ -53,7 +56,7 @@ const LEFT: (Duration, f64) = (Duration::from_secs(120), 35.0);
 const TRIES: (u32, Duration) = (3, Duration::from_secs(240));
 
 /// The pieces, land by land, the best first.
-const PRIZES: [Prize; 121] = [
+const PRIZES: [Prize; 120] = [
     // WLD_Main_A.
     Prize { land: "WLD_Main_A", rank: 1, held: "S_FOR_VillageFightReward_5c487da2-cda8-4af9-bab7-ed491da20911", piece: "Haste Helm", wear: &[("MAG_Mobility_MomentumOnCombatStart_Helmet", 0)] },
     Prize {
@@ -178,7 +181,8 @@ const PRIZES: [Prize; 121] = [
         piece: "Helmet of Arcane Acuity",
         wear: &[("MAG_ElementalGish_ArcaneAcuity_Helmet", 0)],
     },
-    Prize { land: "SCL_Main_A", rank: 1, held: "S_SCL_BannedSeluneItemsChest_fc32bb9f-922e-4094-a8c6-a019cf65d074", piece: "Luminous Gloves", wear: &[("MAG_Radiant_RadiatingOrb_Gloves", 10)] },
+    // (Not the Luminous Gloves: their chest stands on top of a wall of the ruined potter's house, bg3.wiki. The map's way ends seven metres from it, the game refused every jump over from there, and
+    // the party was led to it and off again for a minute at a time, 2026-12-31.)
     Prize {
         land: "SCL_Main_A",
         rank: 1,
@@ -393,6 +397,8 @@ pub(crate) struct Prizes {
     looked: Option<Instant>,
     /// those no way was found to, or that somebody owns: when that was, and where the party stood
     left: HashMap<&'static str, (Instant, Pos)>,
+    /// since when a journey by the map waits for the best pieces about (see [`before_leaving`])
+    leaving: Option<Instant>,
     /// how many times each was gone for, and when last
     tried: HashMap<&'static str, (u32, Instant)>,
     /// those the party was taken towards by the map
@@ -480,12 +486,22 @@ fn standing(player: &mut Player, land: &str, here: Pos, open: bool) -> Result<Ve
                 continue;
             }
         }
-        if keys::out_of_hand(player, prize.held)? {
+        if keys::out_of_hand(player, prize.held)? || watched_over(player, prize)? {
             continue;
         }
         out.push((prize, at, rank(prize)));
     }
     Ok(out)
+}
+
+/// What lies under the eyes of somebody who fights for it though the game names nobody for its owner, and who that is: the gauntlets in the lair of the orthon Yurgir, who is to be told of the last
+/// justiciar's death, not fought (he stands by the party in the House of Hope).
+const UNDER_HIS_EYES: [(&str, &str); 1] = [("S_SHA_JusticiarArmor_Gloves", "S_GLO_Orthon_1dc8091d-2af6-4d33-9268-998ef266d19c")];
+
+/// Whether whoever watches over `prize` ([`UNDER_HIS_EYES`]) is there still, and alive.
+fn watched_over(player: &Player, prize: &Prize) -> Result<bool, BridgeError> {
+    let Some((_, who)) = UNDER_HIS_EYES.iter().find(|(held, _)| prize.held.starts_with(held)) else { return Ok(false) };
+    Ok(player.bridge.is("IsOnStage", who)? && !player.bridge.is("IsDead", who)?)
 }
 
 /// Whether `owner` of a chest is somebody it is no loot from: alive, about, and neither of the party's company nor its enemy. (The Amulet of Misty Step lay in the chest of an ogre long taken
@@ -507,7 +523,8 @@ fn go_for(player: &mut Player, host: &str, here: Pos, mut standing: Vec<(&'stati
     for (prize, at, rank) in standing {
         // (Of the walk what is walked: the goblins' temple lies six hundred metres from its own door on the map, and its hoard, 269 m on foot, was "873 m off", 2026-12-29.)
         let raw = if off_limits(player, &level, at) { None } else { chart::walk_there(player, host, here, at)? };
-        let way = raw.filter(|(short, long)| *short <= SHORT && *long <= most(rank));
+        let reach = if player.story.gear.prizes.tried.contains_key(prize.held) { SHORT_AGAIN } else { SHORT };
+        let way = raw.filter(|(short, long)| *short <= reach && *long <= most(rank));
         let back = way.is_some() && chart::comes_back(player, host, here, at)? != Some(false);
         let Some((_, long)) = way.filter(|_| back) else {
             log_debug!(LOG, "no way from {here:.0?} to {} at {at:.0?} (rank {rank}): {raw:?}, back: {back}", prize.held);
@@ -533,9 +550,37 @@ pub(crate) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     }
     player.story.gear.prizes.looked = Some(Instant::now());
     let (Some(here), Some(land)) = (player.bridge.position(host)?, player.state.level.clone()) else { return Ok(()) };
-    let near = standing(player, &land, here, true)?.into_iter().filter(|(_, at, rank)| flat_distance(*at, here) <= NEAR[*rank - 1].0).collect();
+    let near = about(player, &land, here)?;
     go_for(player, host, here, near, |rank| NEAR[rank - 1].1, true)?;
     Ok(())
+}
+
+/// How long the party looks after the best pieces about before a journey by the map is made all the same, and how long after one no other waits for them.
+const LEAVING: (Duration, Duration) = (Duration::from_secs(90), Duration::from_secs(300));
+
+/// Whether the party, about to leave by the map for `o`, goes for one of the best pieces near by first. (The step for the jar in the Counting House's sixth vault lets nothing else come between:
+/// the moment it was done the party went off by the map, past five vaults of the best equipment six to twenty metres from it, and came back for them over half a kilometre, 2026-12-31.)
+pub(crate) fn before_leaving(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    let since = player.story.gear.prizes.leaving.filter(|at| at.elapsed() < LEAVING.1);
+    if o.held || o.stays || o.sleepless || o.alone || player.travel.solo || player.branches.under.is_some() || since.is_some_and(|at| at.elapsed() >= LEAVING.0) {
+        return Ok(false);
+    }
+    if !player.story.loot.finds.going_for() {
+        let (Some(here), Some(land)) = (player.bridge.position(host)?, player.state.level.clone()) else { return Ok(false) };
+        let near = about(player, &land, here)?;
+        if !go_for(player, host, here, near, |rank| NEAR[rank - 1].1, false)? {
+            return Ok(false);
+        }
+    }
+    player.story.gear.prizes.leaving = Some(since.unwrap_or_else(Instant::now));
+    Ok(true)
+}
+
+/// The best pieces to be had in `land` as near `here` as each is worth, but for those that are looked after.
+fn about(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static Prize, Pos, usize)>, BridgeError> {
+    let mut near = standing(player, land, here, true)?;
+    near.retain(|(prize, at, rank)| flat_distance(*at, here) <= NEAR[*rank - 1].0 && !player.story.loot.finds.is_looked_after(prize.held));
+    Ok(near)
 }
 
 /// Takes the party by the map to the waypoint the shortest walk leads from to one of `left`, once for each of them. (From the myconids' colony no walk led to any of the wild country's, and
@@ -571,13 +616,18 @@ pub(crate) fn farm(player: &mut Player, host: &str, name: &str) -> Result<Option
     }
     let left = standing(player, &land, here, true)?;
     let many = left.len();
-    if go_for(player, host, here, left.clone(), |rank| FAR[rank - 1], false)? {
+    // (On foot no farther than any other walk, then by the map to the waypoint nearest one, and on foot all the way only where the map helps none: from Moonrise's docks the party set out for a
+    // ring 628 m off in the cellar of the inn, whose waypoint it knew, 2026-12-31.)
+    if go_for(player, host, here, left.clone(), |rank| FAR[rank - 1].min(waypoint::LONG_WALK), false)? {
         return Ok(Some(Step::Acted(format!("{name}: on to the next of {many}"))));
     }
     // (All of them: no way led to the goblins' hoard from the room next to it, and it was not looked at from the camp's waypoint either, 2026-12-29.)
-    let left = standing(player, &land, here, false)?;
-    if let Some(step) = by_the_map(player, host, name, &land, &left)? {
+    let all = standing(player, &land, here, false)?;
+    if let Some(step) = by_the_map(player, host, name, &land, &all)? {
         return Ok(Some(step));
+    }
+    if go_for(player, host, here, left, |rank| FAR[rank - 1], false)? {
+        return Ok(Some(Step::Acted(format!("{name}: on to the next of {many}, a long way"))));
     }
     let still = PRIZES.iter().filter(|p| p.land == land && !had(player, p)).map(|p| p.piece).collect::<Vec<_>>().join(", ");
     log_info!(LOG, "{name}: no way leads to any more of them ({many} stand somewhere still; not had: {still})");

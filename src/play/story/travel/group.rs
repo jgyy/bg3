@@ -143,7 +143,9 @@ pub(super) fn let_be(player: &mut Player, host: &str, member: &str, stands: Pos)
         let lip = player.travel.across.map_or(stands, |gap| gap.from);
         flat_distance(stands, lip) <= BY_THE_LIP && turn_at_the_gap(player, host)?.is_some_and(|turn| !same(&turn, member))
     };
-    if flies || waits {
+    // (Nor is the pause between two long jumps, in which none is ordered, time spent not coming.)
+    let paused = called && beyond(player, stands) && chart::in_the_air(player);
+    if flies || waits || paused {
         if let Some(recall) = player.travel.recalls.get_mut(member) {
             (recall.since, recall.walked.1) = (Instant::now(), Instant::now());
         }
@@ -213,6 +215,19 @@ fn steps_aside(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let ahead = player.travel.chart.walk_on(at);
     let Some(aside) = make_room(player, at, &ahead) else { return Ok(false) };
     walk_to(player, host, aside, "bg3bot_walk")
+}
+
+/// Has those yet to come over the gap the host has just jumped come over it before a fight is gone into: the step while they do. (However near: on the rock over the necromancer's the three were
+/// six to nine metres behind, which passed for together, and Astarion shot at him 0.7 s after he had landed. The fight began with the party in two halves, one of it down to 5%, 2026-12-31.)
+pub(super) fn crosses_first(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if !yet_to_cross(player, host)? || !regroup(player, host)? {
+        return Ok(None);
+    }
+    look_again(player);
+    if steps_aside(player, host)? {
+        return Ok(Some(Step::Acted("making room at the landing".into())));
+    }
+    Ok(Some(Step::Waited("the party comes over the gap before the fight".into())))
 }
 
 /// Whether one at `p` stands before the gap the host has just jumped, by its lip.
@@ -596,6 +611,9 @@ fn back_again(player: &Player, who: &str) -> Result<bool, BridgeError> {
 /// How long one whom no walk of the host's leads back to is given to come over by a way of its own, and how long that it was given is remembered.
 const COMES_OVER: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(300));
 
+/// How long one with no way of its own to the host is not asked again.
+const ASKED_AGAIN: Duration = Duration::from_secs(4);
+
 /// Has `stray`, whom no walk of the host's leads back to, come over to the host by the map's way of its own where it has one, a hop at a time:
 /// whether it is on that way. (Astarion stood by the portal out of the colony under Moonrise, five metres from it, the host through it and no way
 /// back: he was sent by the map from where the game allows no travel, the camp was gone to without him, a night asked for that could not begin
@@ -605,7 +623,9 @@ fn comes_over(player: &mut Player, stray: &str, host: &str) -> Result<bool, Brid
     let was = player.travel.coming.clone().filter(|(who, since, ..)| who == stray && since.elapsed() < COMES_OVER.1);
     if let Some((_, since, told, on_it)) = was {
         // (No way of its own either, or its time is up: another way to be together is looked for, and this one not searched for at every look.)
-        if !on_it || since.elapsed() > COMES_OVER.0 {
+        // (But looked for again in a few seconds: one jump down over a chasm waits for the one before it. Asked in that pause, once, Shadowheart and Karlach had no way for five minutes, and the
+        // host stood two rocks below them in the Shadowfell, 2026-12-31.)
+        if !on_it && told.elapsed() < ASKED_AGAIN || since.elapsed() > COMES_OVER.0 {
             return Ok(false);
         }
         if told.elapsed() < RECALL_LEAST {
@@ -613,7 +633,7 @@ fn comes_over(player: &mut Player, stray: &str, host: &str) -> Result<bool, Brid
         }
     }
     let on_it = join(player, stray, host)?;
-    if on_it && was.is_none() {
+    if on_it && was.as_ref().is_none_or(|(.., on_it)| !on_it) {
         log_info!(LOG, "no walk leads back to {stray}, but one leads it to the host: it comes over by itself");
     }
     player.travel.coming = Some((stray.to_string(), was.map_or(now, |(_, since, ..)| since), now, on_it));
@@ -645,6 +665,36 @@ fn walled_off(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
         }
     }
     Ok(None)
+}
+
+/// How far behind the host one of the party is that a trap may hold back, and how near that trap it stands then, in metres.
+const HELD_BY_ONE: (f64, f64) = (8.0, 9.0);
+
+/// Whether one of the party stands behind, before a trap the party has spotted.
+fn held_by_a_trap(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    loot::traps::look(player)?;
+    let Some(here) = player.bridge.position(host)? else { return Ok(false) };
+    let about = loot::traps::waited_at(player.story.lead);
+    let traps: Vec<Pos> = player.story.loot.traps.to_be_disarmed().map(|(at, _)| at).filter(|at| flat_distance(*at, here) <= about).collect();
+    if traps.is_empty() {
+        return Ok(false);
+    }
+    for member in strays(player, host, HELD_BY_ONE.0, true)? {
+        if player.bridge.position(&member)?.is_some_and(|at| traps.iter().any(|trap| flat_distance(*trap, at) <= HELD_BY_ONE.1)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether whom the step `o` is to fight stands alive within [`WARY`] of `host`, an enemy yet or not. (Kressa of the colony's barracks speaks first, and is nobody's enemy till then: the host ran
+/// on while Shadowheart still laid a ward on Lae'zel, and began her fight nineteen metres ahead of them, 2026-12-31.)
+fn prey_near(player: &Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    let Goal::Attack(prey) = o.goal else { return Ok(false) };
+    if player.state.in_combat() || player.state.in_dialog() || player.bridge.distance(host, prey)?.is_none_or(|d| d > WARY.0) {
+        return Ok(false);
+    }
+    Ok(!player.bridge.is("IsDead", prey)?)
 }
 
 /// Whether all the others have gone through the passage the step `o` leads by, and the host alone stands before it still: it goes after them. (The portal to the House of Hope took three
@@ -691,12 +741,13 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     // (A trap the party has spotted holds back those who follow: they walk through none they have seen. The host, across it
     // by its own order, waited four minutes for three who stood beyond the morgue's gas vent, five metres from it: a trap
     // near by is made safe first, as a player does who sees the others stop at it.)
-    if !player.state.in_combat() && !player.state.in_dialog() {
+    // (Only where one of them does stand before it: over the ladder with everybody by it, the host climbed back up for a wire eighteen metres off that held nobody, and down again, 2026-12-31.)
+    if !player.state.in_combat() && !player.state.in_dialog() && held_by_a_trap(player, host)? {
         if let Some(step) = loot::traps::disarm(player, host, loot::traps::waited_at(player.story.lead))? {
             return Ok(Some(step));
         }
     }
-    if foes_near(player, host)? {
+    if foes_near(player, host)? || prey_near(player, host, o)? {
         if let Some(step) = super::cut_off::muster_within(player, host, o.name, WARY.1)? {
             return Ok(Some(step));
         }
