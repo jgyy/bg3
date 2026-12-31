@@ -774,7 +774,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (Any of the party moved at once, where the engine had no way to walk it: told, and the stretch kept from.)
     travel::watch_for_leaps(player)?;
     ask_ahead(player, &host)?;
-    shrines::learn(player, &host)?;
+    shrines::learn(player, screen, &host)?;
     // (The waypoints found are read off the map once a run for each land, before any way is weighed by them.)
     if !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) && o.unseen.is_empty() && !o.stays {
         waypoint::survey(player);
@@ -888,7 +888,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. Meli's talk ran ten seconds, and the objective was given up in the five after it.)
                     // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens; nor the potions drunk there.)
                     let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2);
-                    let busy = talked || player.story.levels.worked_after(seen) || player.story.upkeep.healed_after(seen) || minor && travel::waits_for_others(player);
+                    let busy = talked || player.story.levels.worked_after(seen) || player.story.upkeep.healed_after(seen) || loot::rolls_under_way(player) || minor && travel::waits_for_others(player);
                     let since = if busy { Instant::now() } else { since };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)

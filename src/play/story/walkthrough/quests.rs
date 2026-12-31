@@ -266,6 +266,12 @@ pub(super) const PALE_ELF: &[Objective] = &[
         undo: &[ASTARION_GONE, ASTARION_HOSTILE, ASTARION_LORD, ASCENDED, ASTARION_LOST],
         ..plain("talk Astarion out of the ritual", "CTY_Main_A", Goal::Use(COFFIN_LID), Done::Both(&Done::Flag(CAZADOR_DEAD), &Done::Either(&Done::Flag(RELEASED), &Done::Flag(PUT_DOWN))))
     },
+    // (He dies in the scene by his coffin, when the fight's fallen are gone through already: his dagger Rhapsody was left on him, 2026-12-31.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Flag(CAZADOR_DEAD), &Done::Dead(CAZADOR))),
+        ..plain("search Cazador's body", "CTY_Main_A", Goal::Attack(CAZADOR), Done::GivenUp("search Cazador's body"))
+    },
     Objective {
         optional: true,
         needs: Some(&Done::Flag(CAZADOR_DEAD)),

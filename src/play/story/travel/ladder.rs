@@ -51,7 +51,7 @@ const ROOM_FOR: Duration = Duration::from_secs(20);
 /// How long a ladder just taken is not taken back for an errand by the way.
 const TURN_BACK: Duration = Duration::from_secs(40);
 /// The errands by the way: what the host does between two steps of what it is out for.
-const ERRANDS: [&str; 4] = ["loot", "forage", "pick up", "somebody has something to say"];
+const ERRANDS: [&str; 6] = ["loot", "forage", "pick up", "disarm", "a body has something to tell", "somebody has something to say"];
 
 /// A climb ordered.
 #[derive(Debug, Clone, PartialEq)]
@@ -305,6 +305,34 @@ pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, Br
     Ok(true)
 }
 
+/// Whether `who`, told at `told` to use the ladder `item`, is on it yet, or about to be: it is not told again meanwhile. (The flophouse's was asked for anew five seconds on, half way up it, and the
+/// host came down again as soon as it was up, and went up once more: "still a lot of going up and down ladder fix it", the user, 2026-12-31.)
+pub(crate) fn on_it_still(player: &Player, who: &str, item: &str, told: Instant) -> Result<bool, BridgeError> {
+    if !item.contains("Ladder") || told.elapsed() > LADDER_BUSY {
+        return Ok(false);
+    }
+    let lately = player.state.climbs.get(guid(who)).is_some_and(|(_, _, begun)| *begun >= told && begun.elapsed() < STEPS_OFF);
+    Ok(lately || player.bridge.has_status(who, CLIMBING)?)
+}
+
+/// How long after the game told of a climb's beginning its climber is given to be off the ladder.
+const STEPS_OFF: Duration = Duration::from_secs(5);
+
+/// How long nothing of the side on the floor a ladder was just left for is gone back to, how far about the ladder in metres, and how much nearer in height a spot is to that floor than to this one.
+const LEFT_BEHIND: (Duration, f64, f64) = (Duration::from_secs(120), 60.0, 1.0);
+
+/// Whether `at` lies on the floor the host has just left by a ladder: what is of the side there was to be seen to before, and is let be for a while. (Down from the flophouse's top floor on the way
+/// to Mamzell the party climbed straight back up, a body there having something to tell, 2026-12-31; for a sack, a trap and a doll before that.)
+pub(crate) fn left_behind(player: &Player, at: Pos) -> bool {
+    let Some(climb) = player.story.host().and_then(|host| player.travel.ladders.get(guid(host))) else { return false };
+    climb.since.elapsed() < LEFT_BEHIND.0 && behind(climb.foot, climb.far, at)
+}
+
+/// Whether `at` is on the floor of a ladder's `foot`, and not on the one at the height `far` it leads to.
+fn behind(foot: Pos, far: f64, at: Pos) -> bool {
+    (foot[1] - far).abs() > 2.0 * LEFT_BEHIND.2 && flat_distance(at, foot) < LEFT_BEHIND.1 && (at[1] - foot[1]).abs() + LEFT_BEHIND.2 < (at[1] - far).abs()
+}
+
 /// Notes a climb ordered of `who`, standing at `foot`, up `ladder` to the height `far`, for the walk `name`.
 pub(crate) fn note(player: &mut Player, who: &str, ladder: &str, foot: Pos, far: f64, name: &str) {
     let again = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY).map_or(0, |c| c.again);
@@ -326,6 +354,15 @@ pub(crate) fn again(player: &mut Player, who: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floor_a_ladder_was_left_for_is_not_gone_back_to() {
+        let (foot, far) = ([-10.0, 50.9, 78.0], 46.9);
+        assert!(behind(foot, far, [-14.0, 50.8, 80.0]), "the body up there");
+        assert!(!behind(foot, far, [3.0, 46.9, 82.0]), "what lies on this floor");
+        assert!(!behind(foot, far, [90.0, 50.9, 78.0]), "a roof a street away");
+        assert!(!behind(foot, 50.0, [-14.0, 50.8, 80.0]), "a step, no other floor");
+    }
 
     #[test]
     fn the_next_on_a_ladder_comes_right_after_the_last() {

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use super::beds::BEDS;
 use super::LOG;
 use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::travel;
@@ -35,6 +36,29 @@ const THE_CHESTS: Duration = Duration::from_secs(30);
 const STOWED_FOR: Duration = Duration::from_secs(240);
 /// How many unread books are taken out of the chest a night, and how long until it is looked through for more.
 const BOOKS: (usize, Duration) = (24, Duration::from_secs(600));
+
+/// How long after a night asked for with the way to camp greyed out none is asked for so again.
+const ASKED_UNLIT: Duration = Duration::from_secs(300);
+
+/// Whether no night is to be had where the party stands: the HUD's way to camp is greyed out, and its long rest too, or was asked for so a while ago (what came of it, the party knows). (In the
+/// Wyrm's Rock fortress, whose guards had turned on the party, the way to camp alone was: held to be no place for a night, it sent the party up to Gortash without a spell slot, 2026-12-31.)
+pub(super) fn shut(player: &Player, screen: &Screen) -> bool {
+    let asked = player.story.upkeep.asked_unlit.is_some_and(|t| t.elapsed() < ASKED_UNLIT);
+    unlit(screen) && (asked || screen.named("LongRestItem").is_none_or(|n| n.enabled != Some(true)))
+}
+
+/// Whether the HUD's way to camp is greyed out.
+fn unlit(screen: &Screen) -> bool {
+    screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false))
+}
+
+/// Notes a rest asked for, a `night` or a short one, for [`shut`].
+pub(super) fn asked_for_a_night(player: &mut Player, screen: &Screen, night: bool) {
+    if night && unlit(screen) {
+        log_info!(LOG, "the way to camp is greyed out, and the long rest is not: asked for all the same");
+        player.story.upkeep.asked_unlit = Some(Instant::now());
+    }
+}
 
 /// How far from a host in camp one of the party stands that the camp did not gather, and how far from the host it is still apart once the
 /// camp is left, in metres.
@@ -368,7 +392,7 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
     }
     // (With the larder full whatever is spent is worth a whole night: the party lay down before the githyanki's ambush with 603 supplies and 19 of its 31 slots, and got up with the same 19,
     // 2026-12-29.)
-    let enough = if left < full && crate::play::trade::supplies(player)? >= PLENTY { 1.0 } else { MENDS.1 };
+    let enough = if left < full && crate::play::trade::supplies(player)? >= PLENTY { 1.0 } else { super::nights::fresh(player, MENDS.1)? };
     let mends = full > 0.0 && left < enough * full;
     if !mends {
         log_info!(LOG, "the night mends nothing the party lacks ({left:.0} of {full:.0} spell slots left, nobody hurt): a partial rest, the camp's supplies kept");

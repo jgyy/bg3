@@ -74,6 +74,11 @@ const WAYS: [Way; 11] = [
     way("Target_MAG_Legendary_HellCrawler", 0.0, 0.0),
     way("Target_MistyStep", 0.0, 0.0),
 ];
+/// Whether `spell` is one of the flights: no step through the mists, which is made at once.
+pub(in crate::play::combat) fn flies(spell: &str) -> bool {
+    WAYS.iter().any(|way| way.walks() && way.spell == spell)
+}
+
 /// The ways' spells, for what a turn asks the game about (see [`tactics::known`]).
 pub(in crate::play::combat) const WINGS: [&str; 8] = [
     "Projectile_Fly",
@@ -220,6 +225,7 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         }
         log_info!(LOG, "{who} goes over to {} with {} ({d:.0} m away, landing {:.0} m from it)", target.name, way.spell, apart(at, target.at));
         go(player, who, t, way, &cost, (from, at))?;
+        t.crossed = true;
         return Ok(true);
     }
     Ok(false)

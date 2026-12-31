@@ -173,8 +173,26 @@ const SPOKEN_OVER: u32 = 3;
 
 /// How soon after the objective's thing was used a talk is the one that use began.
 const OF_ITS_USE: Duration = Duration::from_secs(60);
+/// How often the same answers are left with nothing said before the step they came up for is given up: once where a thing was used for it, twice where somebody was asked, whose mood may pass.
+const LEFT_UNSAID: (usize, usize) = (1, 2);
 
 impl Story {
+    /// Gives up the side matter whose thing, or somebody, had nothing to say for it: its answers were left by the way out for the `times`-th time, no other given since it began (`said`: when
+    /// the last answer before this one was). (Mystra's altar offered its words, an offering and "Leave." four times in twelve seconds, Gale not there: "dialogue is repeating fix it", the user,
+    /// 2026-12-31.)
+    pub(crate) fn left_unsaid(&mut self, times: usize, said: Option<Instant>) {
+        let Some(o) = self.current().filter(|o| o.optional && !o.rethrown && o.retries == 0) else { return };
+        let (begun, most) = match o.goal {
+            Goal::Use(_) if self.uses.0 == o.name => (self.used_at, LEFT_UNSAID.0),
+            Goal::Talk(_) => (self.asked_to_talk, LEFT_UNSAID.1),
+            _ => return,
+        };
+        if times >= most && begun.is_some_and(|at| at.elapsed() < OF_ITS_USE && said.is_none_or(|said| said < at)) {
+            log_info!(LOG, "{}: nothing in its talk but the way out: given up", o.name);
+            self.give_up(o.name);
+        }
+    }
+
     /// How many talks the objective pursued is given to come about, an `optional` one or not, by what the last one was.
     pub fn talk_tries(&self, optional: bool) -> u32 {
         let answered = self.asked_to_talk.zip(self.menu.as_ref()).is_some_and(|(asked, menu)| menu.seen >= asked);

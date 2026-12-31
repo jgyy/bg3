@@ -88,6 +88,8 @@ const IRN_LOCATION: &str = "LOW_SteelWatchFoundry_State_IRNLocationDiscovered_02
 const NEUROCITOR: &str = "LOW_SteelWatchFoundry_State_KnownsHowToDisableNeurocitor_0df02f4a-0d44-f355-4638-9aee2ea61fde";
 /// The party knows the Stone Lord hides in the sewers (and so where Minsc is).
 const STONE_LORD_LAIR: &str = "LOW_CountingHouse_Knows_StoneLordLairLocationSWDCultist_6cf33895-c356-af3c-7deb-5f2eafc0ebb5";
+/// The Stone Lord is beaten: where he hides is of no use any more. (The cultist was asked for it an hour after, 2026-12-31.)
+const STONE_LORD_DOWN: &str = "LOW_MinscHideout_State_StoneLordDisabled_1a138353-72eb-4442-80bf-d99baf3daa5d";
 /// The Archivist told how the House of Hope's password is found (GLO_FreeOrpheus or GLO_RaphaelDeal "LearnedAboutBoudoir").
 const WHERE_PASSWORD: &str = "LOW_HouseOfHope_Archivist_Event_ToldWherePassword_8dd842f4-a33c-2308-b3f0-c049b4cbc540";
 /// The party knows what the Open Hand's murderer looks like.
@@ -98,6 +100,9 @@ const TUNNELS_EXIST: &str = "WYR_OpenHand_Knows_SecretTunnelsExist_af06f863-926d
 const OPEN_TUNNELS: &str = "WYR_OpenHand_Knows_HowToOpenSecretTunnels_74184bb0-edd1-73a0-3d63-fe07b78c9e4b";
 /// The party knows the murderer's name.
 const KILLERS_NAME: &str = "WYR_OpenHand_Knows_KillersName_ce8dca23-7b94-4b18-81ef-ff40ca3d9bed";
+
+/// The Iron Throne is no more: the way down to it is of no use.
+const THRONE_SUNK: &str = "IRN_IronThrone_State_Destroyed_91795368-af06-4b56-9ac1-b78995aa9ea9";
 
 /// Every body worth asking, by level.
 pub(crate) const BODIES: &[Body] = &[
@@ -210,15 +215,22 @@ pub(crate) const BODIES: &[Body] = &[
         &["where is this tribunal", "where did your killer go", "leave."],
         &[WORD_OF_PASSAGE],
     ),
-    body("S_LOW_DeadGondian_41a7f5e2-c2d2-4fce-9fbb-4d534993e0b3", CITY, "where the submersible lies", &["how did you die", "what did you hear", "leave."], &[IRN_LOCATION]),
+    // (Asked with the Iron Throne sunk a quarter of an hour before, 2026-12-31.)
+    Body {
+        moot: &[THRONE_SUNK],
+        ..body("S_LOW_DeadGondian_41a7f5e2-c2d2-4fce-9fbb-4d534993e0b3", CITY, "where the submersible lies", &["how did you die", "what did you hear", "leave."], &[IRN_LOCATION])
+    },
     body("S_LOW_GondianWorker08_Leader_3607ec31-f939-41aa-a7d2-e32f8c46979d", CITY, "how the Steel Watch is stopped", &["how do i destroy the steel watch", "leave."], &[NEUROCITOR]),
-    body(
-        "S_LOW_CountingHouse_Cultist_01_6217b97e-3715-4e88-ae20-7ba1aa9da1aa",
-        CITY,
-        "of the Stone Lord's lair",
-        &["where can i find the stone lord", "what do you mean", "leave."],
-        &[STONE_LORD_LAIR],
-    ),
+    Body {
+        moot: &[STONE_LORD_DOWN],
+        ..body(
+            "S_LOW_CountingHouse_Cultist_01_6217b97e-3715-4e88-ae20-7ba1aa9da1aa",
+            CITY,
+            "of the Stone Lord's lair",
+            &["where can i find the stone lord", "what do you mean", "leave."],
+            &[STONE_LORD_LAIR],
+        )
+    },
     body(
         "S_LOW_HouseOfHope_Archivist_d2d4a5ac-4a57-40dd-a317-f749146da306",
         CITY,

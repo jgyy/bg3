@@ -367,7 +367,8 @@ fn look(player: &Player, things: &[String]) -> Result<Vec<Look>, BridgeError> {
             container: yes(i, 3),
             full: arg(i, 4, 1).and_then(Value::as_i64) == Some(0) || about::sealed(player, &things[i]),
             locked: yes(i, 5),
-            carried: yes(i, 6),
+            // (Nor is what the story lets nobody touch, see [`about::barred`].)
+            carried: yes(i, 6) && arg(i, 7, 1).and_then(Value::as_i64) != Some(0),
             // (A door that stands open is made use of already: the hag's hidden one, let open by its lever, was noticed next, used, and shut before the party's nose, 2026-12-28.)
             usable: yes(i, 7) && !yes(i, 8) && !yes(i, 12),
             armed: yes(i, 9),
@@ -432,7 +433,7 @@ pub(crate) fn step(player: &mut Player, host: &str, o: &Objective) -> Result<Opt
             continue;
         };
         let prize = player.story.loot.finds.is_prize(&what);
-        if prize && off_limits(player, &level, at) || look.locked && look.container && super::keys::out_of_hand(player, &what)? {
+        if prize && off_limits(player, &level, at) || travel::ladder::left_behind(player, at) || look.locked && look.container && super::keys::out_of_hand(player, &what)? {
             player.story.loot.finds.put_off(&what, Instant::now());
             continue;
         }

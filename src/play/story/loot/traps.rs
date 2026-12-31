@@ -78,8 +78,9 @@ const CHUNK: usize = 2400;
 const SWEEP_SLICE: Duration = Duration::from_millis(300);
 /// How many rolls a trap is given before it is left (and kept off): one, as the game gives.
 const TRIES: u32 = 1;
-/// How long a roll asked for is waited on.
-const ANSWER: Duration = Duration::from_secs(20);
+/// How long a roll asked for is waited on: its answer came within four to nine seconds, thirty times over. (A blessing cast in the midst of one called the dice off, and the host stood by a
+/// mine for the twenty seconds this was, 2026-12-31.)
+const ANSWER: Duration = Duration::from_secs(12);
 /// How long the walk up to one may take before it is left.
 const WALK_TIME: Duration = Duration::from_secs(30);
 /// How long it may where the trap bars the party's way: it may lie hundreds of metres off.
@@ -739,7 +740,7 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| {
         let near = flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING);
-        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && near
+        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && near && !travel::ladder::left_behind(player, *at)
     };
     // (The one walked to stays the one: the nearest changes as the walk goes. But not from beside a container the party has gone to meanwhile, see [`Traps::nearly_at`].)
     let elsewhere = |at: Pos| player.story.loot.foraging.is_some() && flat_distance(at, here) > reach;

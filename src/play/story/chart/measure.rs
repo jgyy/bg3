@@ -169,10 +169,10 @@ pub fn walked_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Resu
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| on_the_ground(from, &way.legs)))
 }
 
-/// Whether the map's way from `from` to `to` for `who` gets there by walking and climbing alone, with no jump: what a
-/// thing passed by is worth (a herb was jumped down a ledge for, and the ledge jumped back up).
+/// Whether the map's way from `from` to `to` for `who` gets there by walking alone, with no jump, ladder or climb: what a
+/// thing passed by is worth (a herb was jumped down a ledge for, and the ledge jumped back up; bottles of wine were climbed for, 2026-12-31).
 pub fn on_foot(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
-    Ok(way(player, who, from, to)?.is_some_and(|way| !way.legs.iter().any(|leg| matches!(leg, Leg::Jump(_)))))
+    Ok(way(player, who, from, to)?.is_some_and(|way| way.legs.iter().all(|leg| matches!(leg, Leg::Walk(_)))))
 }
 
 /// How far the walk from `from` to each of `spots` is for `who`, where one gets there (None when the level has no
@@ -344,18 +344,22 @@ const ENDS_SHORT: (f64, f64) = (2.5, 1.0);
 
 /// How much of a way's stretches is left to walk from `from`: from the one nearest it on. A door that leads elsewhere counts as the search for ways counts it, however far
 /// off it sets its user down. (Counted as far as it leads, the village 187 m from the spiders' depths by the ladder out of them was "1,037 m, not the 187 m it was chosen
-/// for", and a dozen stops above were left one after another, 2026-12-23.)
+/// for", and a dozen stops above were left one after another, 2026-12-23.) One who is far from all that is ahead stands before the door that leads there still. (Of what lies behind a hatch the chest
+/// was the nearest as the numbers go, 867 m off: come 192 m for it, the party let it be at the hatch, thirteen metres short, and came back for it by 428 m, 2026-12-31.)
 pub(super) fn left_of(from: Pos, legs: &[Leg]) -> f64 {
     let spot = |leg: &Leg| match leg {
         Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
     };
     let here = (0..legs.len()).min_by(|&a, &b| super::apart(spot(&legs[a]), from).total_cmp(&super::apart(spot(&legs[b]), from)));
+    let passage = f64::from(crate::map::route::PASSAGE_COST);
+    let before = |k: usize| (0..=k).rev().find(|&u| matches!(legs[u], Leg::Use(..))).filter(|_| flat_distance(spot(&legs[k]), from) > passage);
+    let here = here.map(|k| before(k).unwrap_or(k));
     let mut last = from;
     let stretch = |leg: &Leg| {
         let d = flat_distance(last, spot(leg));
         last = spot(leg);
         if matches!(leg, Leg::Use(..)) {
-            d.min(f64::from(crate::map::route::PASSAGE_COST))
+            d.min(passage)
         } else {
             d
         }
@@ -858,6 +862,10 @@ mod tests {
         assert!(on < start && through < on, "{start} {on} {through}");
         assert!(start < 120.0, "{start}: the door leads 880 m off, which nobody walks");
         assert_eq!(left_of([0.0, 0.0, 0.0], &[]), 0.0);
+        let below = [Leg::Use("hatch".into(), [900.0, -30.0, 0.0]), Leg::Walk([890.0, -30.0, 0.0]), Leg::Walk([887.0, -30.0, 0.0])];
+        let at_the_hatch = left_of([0.0, 0.0, 0.0], &below);
+        assert!(at_the_hatch < 80.0, "{at_the_hatch}: thirteen metres are walked beyond it");
+        assert!((left_of([900.0, -30.0, 0.0], &below) - 13.0).abs() < 0.1);
     }
 
     #[test]

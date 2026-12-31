@@ -78,6 +78,8 @@ const CROWD: f64 = 6.0;
 const MANY: usize = 3;
 /// How far the instinct reaches (less a step), and the share of its life below which an ally is given it.
 const INSTINCT_AT: (f64, f64) = (17.0, 0.5);
+/// The same share where the giver has an enemy to strike. (Beside the Farslayer, wounded and blinded, Astarion gave his action to Jaheira at 46 % of her life, 2026-12-31.)
+const INSTINCT_IN_REACH: f64 = 0.25;
 /// The radius of the sanctuary about its caster, in metres.
 const SANCTUARY_RADIUS: f64 = 3.0;
 /// How many of the party (the caster among them) stand in the sanctuary at the least, and how many enemies make a fight it is cast for.
@@ -189,12 +191,13 @@ fn blasts_now(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], hp: i64) -
 }
 
 /// Whom of the party the instinct is given: the one worst hurt of those alive within its reach, with less than half their life left (each one's
-/// share of it and how far off they stand, or None where that is not known).
-fn eased(states: &[Option<(f64, f64)>]) -> Option<usize> {
+/// share of it and how far off they stand, or None where that is not known); less than [`INSTINCT_IN_REACH`] of it where the giver has an enemy to strike (`strikes`).
+fn eased(states: &[Option<(f64, f64)>], strikes: bool) -> Option<usize> {
+    let least = if strikes { INSTINCT_IN_REACH } else { INSTINCT_AT.1 };
     states
         .iter()
         .enumerate()
-        .filter_map(|(at, s)| s.filter(|(share, apart)| *share > 0.0 && *share < INSTINCT_AT.1 && *apart <= INSTINCT_AT.0).map(|(share, _)| (at, share)))
+        .filter_map(|(at, s)| s.filter(|(share, apart)| *share > 0.0 && *share < least && *apart <= INSTINCT_AT.0).map(|(share, _)| (at, share)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(at, _)| at)
 }
@@ -273,7 +276,8 @@ pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, f
             let names: Vec<&str> = members.iter().map(String::as_str).collect();
             let states = tactics::healths(player, who, &names)?;
             let hurt: Vec<Option<(f64, f64)>> = states.iter().map(|s| s.map(|(share, apart, _)| (share, apart))).collect();
-            if let Some(ally) = eased(&hurt).map(|at| members[at].clone()) {
+            let strikes = foes.iter().any(|e| e.seen && !e.asleep && e.distance <= tactics::MELEE_REACH);
+            if let Some(ally) = eased(&hurt, strikes).map(|at| members[at].clone()) {
                 if !player.bridge.has_status(&ally, INSTINCT_STATUS)? {
                     return Ok(Some((INSTINCT, ally, cost)));
                 }
@@ -312,14 +316,6 @@ pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, f
             }
         }
     }
-    // (A warlock's beams each carry the overload's die: two or three a turn from the fifth level, in a fight of many.)
-    if t.knows.as_ref().is_some_and(|known| known.contains(&ELDRITCH)) && foes.iter().filter(|e| !e.asleep).count() >= LONG_FIGHT && player.bridge.level(who)?.unwrap_or(1) >= 5 {
-        if let Some(cost) = can_cast(player, who, t, OVERLOAD, 0.0)? {
-            if !player.bridge.has_status(who, STATUS.0)? && !refused_last(player, who, OVERLOAD) {
-                return Ok(Some((OVERLOAD, who.to_string(), cost)));
-            }
-        }
-    }
     if let Some(cost) = can_cast(player, who, t, BLAST, 0.0)? {
         if let Some((enemy, hp)) = blasted(foes).map(|e| (e.name.clone(), e.hp)) {
             if blasts_now(player, who, t, foes, hp)? {
@@ -340,10 +336,14 @@ pub(in crate::play::combat) fn idle(player: &mut Player, who: &str, t: &Turn, fo
     if let Some(found) = fright(player, who, t, foes)? {
         return Ok(Some(found));
     }
-    // (Every blow of one who strikes three times a turn: not a caster's one spell.)
-    if !tactics::caster(who) && foes.len() >= 2 {
+    // (Every blow of one who strikes three times a turn, or a warlock's beams, which carry its die each: not a caster's one spell. Only here, where the action has nothing better to go to: it
+    // brings a warlock five points a turn for the twenty of the beams it costs. Wyll spent his first turn on it with four of the Foundry's Banites before him, 2026-12-31.)
+    let beams = t.knows.as_ref().is_some_and(|known| known.contains(&ELDRITCH)) && player.bridge.level(who)?.unwrap_or(1) >= 5;
+    // (Nor against what no thought hurts: the Steel Watch's machines.)
+    let feel = |e: &&Foe| !e.asleep && player.combat.sums.sheet(&e.name).takes("Psychic", true) > 0.0;
+    if (beams || !tactics::caster(who)) && foes.iter().filter(feel).count() >= LONG_FIGHT {
         if let Some(cost) = can_cast(player, who, t, OVERLOAD, 0.0)? {
-            if !player.bridge.has_status(who, STATUS.0)? {
+            if !player.bridge.has_status(who, STATUS.0)? && !refused_last(player, who, OVERLOAD) {
                 return Ok(Some((OVERLOAD, who.to_string(), cost)));
             }
         }
@@ -420,10 +420,12 @@ mod tests {
 
     #[test]
     fn the_instinct_goes_to_the_worst_hurt_within_its_reach() {
-        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.4, 5.0)), Some((0.2, 8.0)), None]), Some(2), "the worst hurt");
-        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.6, 3.0))]), None, "nobody is hurt enough");
-        assert_eq!(eased(&[Some((0.2, 30.0)), Some((0.45, 16.0))]), Some(1), "the one out of reach is passed by");
-        assert_eq!(eased(&[Some((0.0, 2.0))]), None, "one already down is for the others' healing");
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.4, 5.0)), Some((0.2, 8.0)), None], false), Some(2), "the worst hurt");
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.6, 3.0))], false), None, "nobody is hurt enough");
+        assert_eq!(eased(&[Some((0.2, 30.0)), Some((0.45, 16.0))], false), Some(1), "the one out of reach is passed by");
+        assert_eq!(eased(&[Some((0.0, 2.0))], false), None, "one already down is for the others' healing");
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.46, 5.0))], true), None, "an enemy in reach is struck instead");
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.2, 5.0))], true), Some(1), "but for one at death's door");
     }
 
     #[test]

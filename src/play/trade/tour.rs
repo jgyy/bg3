@@ -69,6 +69,8 @@ pub(super) struct Tour {
     name: &'static str,
     /// the shops still to be gone to
     left: Vec<&'static str>,
+    /// whether a shop was gone to on it yet
+    begun: bool,
     /// the shop the party is at, or on its way to
     shop: Option<&'static str>,
     /// whether that shop is done with
@@ -154,7 +156,14 @@ pub(crate) fn order(player: &mut Player, host: &str, name: &'static str, shops: 
 /// The same, to the shops within `within` metres of the host only, where that is given.
 fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&'static str], within: Option<f64>) -> Result<Option<Step>, BridgeError> {
     if player.trade.tour.as_ref().is_none_or(|tour| tour.name != name) {
-        player.trade.tour = Some(Tour { name, left: shops.to_vec(), ..Tour::default() });
+        let land = player.state.level.clone().unwrap_or_default();
+        let party = story::party(player)?;
+        // (Nor to a keeper bought out a moment ago: the Stormshore Armoury's was sold to and bought from at 22:01, and gone back to from the alchemist's two minutes later for nothing, 2026-12-31:
+        // "a lot of walking back forth fix it", the user.)
+        let bought_out =
+            |shop: &&str| within.is_none() && lately(player.trade.kit_verdicts.iter().find(|(who, _)| same(who, shop)).map(|(_, told)| told)) && wishes::ahead(&land, &[*shop], &party) == 0;
+        let left: Vec<&'static str> = shops.iter().filter(|shop| !bought_out(shop)).copied().collect();
+        player.trade.tour = Some(Tour { name, left, ..Tour::default() });
         player.trade.stage = Stage::Idle;
     }
     if player.trade.stage != Stage::Idle {
@@ -183,7 +192,7 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         log_info!(LOG, "{name}: there is more to sell, and the shops have gold again: round {}", tour.again + 1);
     }
     // (Nor is a round begun for a purse that buys next to nothing: eight minutes went by from shop to shop with 899 gold, over the streets of the round before it, for nine potions, 2026-12-28.)
-    let thin = within.is_none() && player.story.lead.grown_up() && purse < WORTH_A_ROUND && tour.shop.is_none() && tour.left.len() == shops.len();
+    let thin = within.is_none() && player.story.lead.grown_up() && purse < WORTH_A_ROUND && !tour.begun;
     while let Some(purse) = Some(purse).filter(|gold| !thin && (*gold >= PURSE || last)) {
         let (shop, again) = match tour.shop {
             Some(shop) => (shop, true),
@@ -204,7 +213,7 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         if !again {
             log_info!(LOG, "{name}: to {shop} with {purse} gold ({} shops after it)", tour.left.len());
         }
-        tour.shop = Some(shop);
+        (tour.shop, tour.begun) = (Some(shop), true);
         player.trade.tour = Some(tour);
         player.trade.with = Some(shop.to_string());
         player.trade.place = place;
@@ -231,6 +240,11 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         player.save()?;
     }
     Ok(None)
+}
+
+/// Whether a keeper was found to hold nothing more the party wants (`told`: when, and whether something was left) so short a while ago that it is so still.
+fn lately(told: Option<&(Instant, bool)>) -> bool {
+    told.is_some_and(|(at, holds)| !holds && at.elapsed() < super::AGAIN)
 }
 
 /// Whether a shop is sold to whose keeper has `gold` as the game tells it: enough of it, or none, which is what it tells of a purse not filled before the first trade.
@@ -417,6 +431,13 @@ mod tests {
         assert!(sells_to(0), "never traded with: its purse is filled as the window opens");
         assert!(sells_to(519));
         assert!(!sells_to(27), "bought out");
+    }
+
+    #[test]
+    fn a_keeper_bought_out_a_moment_ago_is_not_gone_back_to() {
+        let now = Instant::now();
+        assert!(lately(Some(&(now, false))));
+        assert!(!lately(Some(&(now, true))) && !lately(None), "something was left with that one, and this one was never asked");
     }
 
     #[test]

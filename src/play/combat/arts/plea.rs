@@ -23,6 +23,15 @@ const FALLEN: usize = 2;
 /// How many hit points the enemies have left at least for the fight to be far from won.
 const LEFT: i64 = 40;
 
+/// Hope, freed from Raphael's prison.
+const HOPE: &str = "S_LOW_RealHope_1947e869-a95d-43c6-81f7-b4c4f90d95ce";
+
+/// Whether `spell` is the death of `who` that casts it: Hope's god answers her and takes her for it. (She called for the enemies to be struck down against three debtors and an imp, and went
+/// from 141 hit points to none 1.7 s later, twice over, the save loaded for it each time, 2026-12-31.)
+pub(in crate::play::combat) fn costs_her_life(who: &str, spell: &str) -> bool {
+    spell.starts_with("Shout_DivineIntervention") && same(who, HOPE)
+}
+
 /// Whether a fight goes badly, by the share of its life each of the party has (the dead and the fallen none) and the life the
 /// enemies have left.
 fn badly(shares: &[f64], enemies: i64) -> bool {
@@ -133,6 +142,13 @@ pub(in crate::play::combat) fn cloak(player: &mut Player, who: &str, t: &mut Tur
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hope_never_calls_upon_her_god() {
+        assert!(costs_her_life("1947e869-a95d-43c6-81f7-b4c4f90d95ce", "Shout_DivineIntervention_Attack") && costs_her_life(HOPE, PLEA));
+        assert!(!costs_her_life(HOPE, "Shout_SpiritGuardians_Radiant"), "nor is she kept from anything else");
+        assert!(!costs_her_life("3ed74f06-3c60-42dc-83f6-f034cb47c679", PLEA), "Shadowheart lives through it");
+    }
 
     #[test]
     fn a_god_is_asked_only_where_the_fight_goes_badly() {

@@ -351,7 +351,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
 pub(crate) const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
 
 /// Whether `member` walks with the party for a while only: one of [`GUESTS`], or somebody of the story's own who follows it.
-fn guest(member: &str) -> bool {
+pub(crate) fn guest(member: &str) -> bool {
     GUESTS.iter().any(|g| member.contains(g)) || member.starts_with("S_") && !member.contains("_Player_") && !member.contains("_GLO_Halsin_")
 }
 
@@ -369,7 +369,7 @@ pub(crate) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, Bridge
 
 /// Whether an objective is done.
 pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
-    Ok(super::gone::came_to(player, o) || holds(player, host, level, &o.done)? || super::gone::nobody_to_talk_to(player, o)?)
+    Ok(super::gone::came_to(player, o) || holds(player, host, level, &o.done)? || super::gone::nobody_to_talk_to(player, o)? || super::gone::with_one_away(player, o)?)
 }
 
 /// Whether an objective could be taken up: it is not done, and what it needs holds.
@@ -921,11 +921,15 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     if let Some(owed) = owed_first {
         return Ok(Some((release(player, owed), host)));
     }
+    // (Full-grown, the party takes up again what a quest still open needs, and no other side matter: across the city for a jar in a cellar, 2026-12-31: "a lot of roaming around fix it", the user.)
+    let owed = player.story.lead.grown_up().then(|| crate::play::story::explore::areas::journal::steps_left(player));
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
+        let asked_for = owed.as_ref().is_some_and(|steps| steps.contains(&o.name));
         // (With no quest and no prey left, and the party short of the second act's level, a Dark Urge explores after all.)
-        if enough && super::urge::left(player, o)
+        if o.optional && owed.is_some() && !asked_for
+            || enough && super::urge::left(player, o)
             || super::urge::goes_by(player, o) && (o.goal != Goal::Explore || party_at_least(player, ACT_TWO_LEVEL)?)
             || sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Prizes)
         {
@@ -940,7 +944,10 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         // as long as a gate held, Halsin's talk with Art Cullagh, Jaheira and the ritual circle among them, 2026-12-20: "now looping at lastlight inn fix it".)
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if player.story.fruitless.contains_key(o.name)
-            || (o.optional && !matches!(o.goal, Goal::Hunt | Goal::Explore) && player.story.given_up.get(o.name).is_some_and(|(_, at)| now.saturating_sub(*at) < TRIED_LATELY && *at >= MENDED_AT))
+            || (o.optional
+                && !asked_for
+                && !matches!(o.goal, Goal::Hunt | Goal::Explore)
+                && player.story.given_up.get(o.name).is_some_and(|(_, at)| now.saturating_sub(*at) < TRIED_LATELY && *at >= MENDED_AT))
         {
             continue;
         }

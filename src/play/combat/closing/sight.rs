@@ -5,12 +5,14 @@
 //! to where fewer of them see it. (On the High Hall's stair goblins on a roof six metres up shot at the party round after round; it stood close under them with nobody in sight,
 //! walked up to the wall below them, and passed its actions, 2026-12-24.)
 
-use super::{free_blows, party, standing, steps_out, A_BLOW_COSTS, LEDGE};
+use serde_json::{json, Value};
+
+use super::{beside, free_blows, party, standing, steps_out, A_BLOW_COSTS, LEDGE, WAYS_OUT};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::tactics::{self, Foe};
-use crate::play::combat::{mind, Deed, Doing, Turn, LOG, MAX_WALKS};
+use crate::play::combat::{arts, can_cast, cast, mind, Deed, Doing, Turn, LEAST_WALK, LOG, MAX_WALKS};
 use crate::play::{story, Player, Step};
 
 /// How far spells and shots are aimed at the most, in metres.
@@ -52,6 +54,8 @@ pub(in crate::play::combat) struct Walls {
     sought: std::collections::BTreeMap<String, i64>,
     /// the round the party last cast daylight in (see `arts::light`)
     pub(in crate::play::combat) lit: Option<i64>,
+    /// where the magical darkness hung when it was last looked at (see [`gloom`])
+    dark: Vec<Pos>,
 }
 
 impl Walls {
@@ -195,4 +199,159 @@ pub(in crate::play::combat) fn into_cover(player: &mut Player, who: &str, t: &mu
         log_info!(LOG, "{who}, badly hurt, steps {way:.0} m into cover ({seen} enemies had it in sight)");
         Step::Acted("stepped into cover".into())
     }))
+}
+
+/// The status of one blinded by the magical darkness about it (whoever has the devil's sight never bears it), and what is noted of a turn in which one got out of it.
+const BLIND: (&str, &str) = ("BLINDED_DARKNESS", "out of the dark");
+/// How far a magical darkness reaches from its middle, and how far off ground out of it is looked for, in metres.
+const CLOUD: (f64, f64) = (5.0, 14.0);
+/// How near to one who stands in the light a spot is taken to lie in it too, in metres.
+const BESIDE_ONE: f64 = 2.0;
+/// How many enemies, the nearest first, are asked about, and how many things about a spot nobody stands on.
+const WITNESSES: (usize, usize) = (18, 2);
+/// What a metre from the nearest of the party in the light counts for beside a metre of the walk out of the dark.
+const TOWARDS: f64 = 0.5;
+/// From how many free blows on the way out one goes through the air instead, and from how many it stays where it is.
+const BLOWS: (usize, usize) = (2, 3);
+
+/// Where a magical darkness hangs in the fight, as far as those who stand in it tell: the game says what lies about a body, not about a spot.
+#[derive(Debug, Clone, Default)]
+pub(in crate::play::combat) struct Gloom {
+    /// where those stand who are in one
+    pub(in crate::play::combat) dark: Vec<Pos>,
+    /// where those stand who are in none
+    clear: Vec<Pos>,
+    /// how many of the party it blinds
+    pub(in crate::play::combat) own: usize,
+}
+
+impl Gloom {
+    /// Whether `at` is taken to lie in the light: a cloud's width from everybody who stands in the dark, or right by one who does not.
+    pub(in crate::play::combat) fn lit(&self, at: Pos) -> bool {
+        let nearest = |of: &[Pos]| of.iter().map(|p| arts::apart(*p, at)).fold(f64::INFINITY, f64::min);
+        let dark = nearest(&self.dark);
+        dark > CLOUD.0 || dark > BESIDE_ONE && nearest(&self.clear) <= BESIDE_ONE
+    }
+}
+
+/// For each of `about`, whether a magical darkness hangs about it.
+fn in_darkness(player: &mut Player, about: &[String]) -> Result<Vec<bool>, BridgeError> {
+    if about.is_empty() {
+        return Ok(Vec::new());
+    }
+    let asks: Vec<Value> = about.iter().map(|one| json!({ "query": "GetSurfaceCloudAt", "args": [one, null] })).collect();
+    let clouds = player.bridge.batch(&asks)?;
+    Ok((0..about.len()).map(|i| clouds.get(i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).is_some_and(|cloud| cloud.contains("Darkness"))).collect())
+}
+
+/// Where a magical darkness hangs now, told by the party, `who` and the nearest of `foes`.
+pub(in crate::play::combat) fn gloom(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Gloom, BridgeError> {
+    let mut bodies: Vec<(String, Pos)> = Vec::new();
+    for member in story::party(player)? {
+        if let Some(at) = player.bridge.position(&member)? {
+            bodies.push((member, at));
+        }
+    }
+    let own = bodies.len();
+    if !bodies.iter().any(|(name, _)| same(name, who)) {
+        bodies.extend(player.bridge.position(who)?.map(|at| (who.to_string(), at)));
+    }
+    let mut near: Vec<&Foe> = foes.iter().collect();
+    near.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    bodies.extend(near.into_iter().take(WITNESSES.0).map(|f| (f.name.clone(), f.at)));
+    let names: Vec<String> = bodies.iter().map(|(name, _)| name.clone()).collect();
+    let told = in_darkness(player, &names)?;
+    let mut gloom = Gloom::default();
+    for (i, ((name, at), dark)) in bodies.iter().zip(told).enumerate() {
+        if i < own && dark && player.bridge.has_status(name, BLIND.0)? {
+            gloom.own += 1;
+        }
+        (if dark { &mut gloom.dark } else { &mut gloom.clear }).push(*at);
+    }
+    player.combat.walls.dark = gloom.dark.clone();
+    Ok(gloom)
+}
+
+/// Whether `at` lies in the darkness `who`, whose turn `t` is, got out of this turn: it does not go back in.
+pub(super) fn dark_again(player: &Player, t: &Turn, at: Pos) -> bool {
+    t.used.iter().any(|u| u == BLIND.1) && player.combat.walls.dark.iter().any(|dark| arts::apart(*dark, at) <= CLOUD.0 - BESIDE_ONE)
+}
+
+/// Brings `who`, blinded by a magical darkness, out of it before it does anything else: in there it aims at nobody, strikes amiss, and everybody strikes it the better. A rogue slips off
+/// first where enemies stand beside it; then by the shortest walk to ground in the light, towards those of the party who stand in it and past as few free blows as may be; through the air
+/// where the way would cost several. (The cloister's fidelians laid their darkness over Astarion and Gale, and there the two stood for three rounds: no sneak attack, blows of three points,
+/// 344 hit points taken off them, both down in the fifth. "battle looks difficult, help improve on battle strategy code", the user, 2026-12-31.) Whether something was ordered.
+pub(in crate::play::combat) fn out_of_the_dark(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    let walk = movement - 0.2;
+    if t.walks >= MAX_WALKS || t.used.iter().any(|u| u == BLIND.0) || mind::inside(foes) || !player.bridge.has_status(who, BLIND.0)? {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let about = foes.iter().filter(|e| beside(e)).count();
+    let loosed = player.bridge.has_status(who, party::DISENGAGE.1)?;
+    if about > 0 && !loosed {
+        if let Some(cost) = can_cast(player, who, t, party::SLIPS_OFF, 0.0)? {
+            log_info!(LOG, "{who} is blinded by the darkness, {about} enemies beside it: it slips off, to get out into the light");
+            cast(player, who, t, party::SLIPS_OFF, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    let gloom = gloom(player, who, foes)?;
+    let company: Vec<Pos> = standing(player, who)?.into_iter().filter(|at| gloom.lit(*at)).collect();
+    let strikers: &[Foe] = if loosed { &[] } else { foes };
+    let out: Vec<Pos> = story::chart::footholds(player, from, CLOUD.1, story::chart::FOOTHOLDS).into_iter().filter(|p| gloom.lit(*p)).collect();
+    let ways = story::chart::walks_to(player, who, from, &out)?.unwrap_or_default();
+    let cost = |way: f64, blows: usize, at: Pos| {
+        let friend = company.iter().map(|c| flat_distance(*c, at)).fold(f64::INFINITY, f64::min);
+        way + A_BLOW_COSTS * blows as f64 + if friend.is_finite() { TOWARDS * friend } else { 0.0 }
+    };
+    let mut spots: Vec<(f64, f64, usize, Pos)> = Vec::new();
+    for (at, way) in out.iter().zip(&ways) {
+        if let Some(way) = way {
+            let blows = free_blows(strikers, from, *at);
+            spots.push((cost(*way, blows, *at), *way, blows, *at));
+        }
+    }
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, way, blows, spot) in spots.iter().copied().filter(|(_, way, ..)| *way >= LEAST_WALK && *way <= walk).take(WAYS_OUT) {
+        let things = story::chart::things_by(player, spot, BESIDE_ONE, WITNESSES.1);
+        if in_darkness(player, &things)?.contains(&true) {
+            continue;
+        }
+        if blows >= BLOWS.0 && arts::over_to(player, who, t, "the light", spot, movement)? {
+            t.used.push(BLIND.1.to_string());
+            return Ok(true);
+        }
+        if blows >= BLOWS.1 {
+            continue;
+        }
+        let Some(at) = story::chart::approach(player, who, spot, walk)?.filter(|at| gloom.lit(*at)) else { continue };
+        if steps_out(player, who, t, from, at)? {
+            log_info!(LOG, "{who} is blinded by the darkness: it walks {way:.0} m out into the light ({blows} free blows on the way)");
+            t.used.push(BLIND.1.to_string());
+            return Ok(true);
+        }
+    }
+    // (Once a turn: through the air where no walk gets there, else what is left of the turn is fought blind.)
+    t.used.push(BLIND.0.to_string());
+    if let Some((.., spot)) = spots.first().copied() {
+        if arts::over_to(player, who, t, "the light", spot, movement)? {
+            return Ok(true);
+        }
+    }
+    log_info!(LOG, "{who} is blinded by the darkness and gets out of it by no walk or flight this turn ({} spots in the light, {walk:.0} m to walk)", out.len());
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_light_begins_a_cloud_s_width_from_whoever_stands_in_the_dark_or_beside_one_who_does_not() {
+        let gloom = Gloom { dark: vec![[0.0; 3]], clear: vec![[4.0, 0.0, 0.0]], own: 1 };
+        assert!(gloom.lit([6.0, 0.0, 0.0]) && gloom.lit([4.5, 0.0, 1.0]));
+        assert!(!gloom.lit([1.0, 0.0, 0.0]) && !gloom.lit([-3.0, 0.0, 0.0]));
+        assert!(Gloom::default().lit([0.0; 3]), "no darkness anywhere");
+    }
 }

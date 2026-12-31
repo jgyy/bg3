@@ -93,6 +93,15 @@ pub(in crate::play::combat) fn marks(player: &mut Player, who: &str, t: &Turn, n
     Ok(beset(player, who, &standing)?.into_iter().map(|i| standing[i]).min_by_key(|e| e.hp).cloned())
 }
 
+/// Whether `who` has a shot now that is a sneak attack: one of `foes` in sight and in the bow's range, another of the party beside it. Shot then before a scroll is read or a flask thrown. (With
+/// Lae'zel beside Orin and twenty-one points of dice on the shot, Astarion read a scroll at her that a rogue's wits seldom make stick, 2026-12-31.)
+pub(in crate::play::combat) fn sure_shot(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let Some(shot) = can_cast(player, who, t, SNEAKS[1], 0.0)? else { return Ok(false) };
+    let range = shot.range.unwrap_or(tactics::SPELL_RANGE).min(tactics::SPELL_RANGE);
+    let near: Vec<Foe> = foes.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
+    Ok(marks(player, who, t, &near)?.is_some())
+}
+
 /// Whether hiding would make a sneak attack of a shot that is none yet: an enemy in sight within `range`, none so near that there is no room to hide, and none beside whom another of the party stands
 /// (`beset`: how many).
 fn worth_hiding(foes: &[Foe], range: f64, beset: usize) -> bool {

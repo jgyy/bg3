@@ -61,6 +61,8 @@ const THROUGH_THE_CITY: &[Haul] = &[
             ("look into the cellars by Gortash's people", "climb out of the submersible"),
             ("hear Ravengard out in camp with Wyll", "hear Ravengard out in camp with Wyll"),
             ("pick the gate in the Foundry's fence", "overload the Steel Watch's switchboard"),
+            // (Freed from the Throne he thanks the party in the lodge, 270 m north of the docks: of no course, he was gone to from the submersible, and the Foundry beside it come back to.)
+            ("take Omeluum's thanks at the Society's lodge", "take Omeluum's thanks at the Society's lodge"),
             // (Up from the docks past two of the murdered clown's cellars.)
             ("unlock Rainforest's house", "go down the hatch of Rainforest's house"),
             ("take Dribbles' foot from Rainforest's cellar", "take Dribbles' foot from Rainforest's cellar"),

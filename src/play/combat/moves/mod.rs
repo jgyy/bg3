@@ -169,14 +169,8 @@ fn meets(player: &Player, who: &str, asks: &[Ask], hp: Option<i64>) -> Result<bo
         let met = match ask {
             Ask::With(status) => bears(player, who, status)?,
             Ask::Without(status) => !bears(player, who, status)?,
-            Ask::Sort(sort, wanted) => {
-                let is = match sort.as_str() {
-                    "UNDEAD" => tactics::undead(who),
-                    "HUMANOID" => tactics::humanoid(who),
-                    _ => false,
-                };
-                is == *wanted
-            }
+            Ask::Sort(sort, wanted) => of_sort(who, sort) == *wanted,
+            Ask::OneOf(sorts) => sorts.iter().any(|sort| of_sort(who, sort)),
             Ask::AtMost(most) => hp.is_none_or(|hp| hp <= *most),
         };
         if !met {
@@ -184,6 +178,15 @@ fn meets(player: &Player, who: &str, asks: &[Ask], hp: Option<i64>) -> Result<bo
         }
     }
     Ok(true)
+}
+
+/// Whether `who` is of the `sort`, a tag of the game's, as far as the bot can tell.
+fn of_sort(who: &str, sort: &str) -> bool {
+    match sort {
+        "UNDEAD" => tactics::undead(who),
+        "HUMANOID" => tactics::humanoid(who),
+        _ => false,
+    }
 }
 
 /// Whether `who` has the status on, or one of the group where a group is named (`SG_Prone`).
@@ -242,6 +245,19 @@ fn odds(player: &Player, who: &str, skill: &Move, enemy: &str, badly: bool) -> O
     odds
 }
 
+/// Whether what `skill` lays never takes hold of `enemy`, by the game's data.
+fn shrugged(player: &Player, skill: &Move, enemy: &str) -> bool {
+    skill.status.as_ref().is_some_and(|status| player.combat.sums.sheet(enemy).shrugs_off(status, &skill.groups))
+}
+
+/// Whether `spell` does nothing at all to `enemy`: what it lays never takes hold of it, and it hurts it not. (Astarion opened the fight with the Foundry's Titan with a scroll of a phantasm that
+/// frightens to death, read at a machine that no fright takes hold of, 2026-12-31.)
+pub(super) fn lost_on(player: &Player, spell: &str, enemy: &str) -> bool {
+    let Some(skill) = book().find(|m| m.spell == spell) else { return false };
+    let hurts = skill.weapon + skill.hurt * player.combat.sums.sheet(enemy).takes(&skill.sort, true);
+    hurts <= 0.0 && (shrugged(player, skill, enemy) || skill.hurt > 0.0)
+}
+
 /// What a plain blow (or a `shot`) of `who`'s does to `enemy` on the whole.
 pub(super) fn plainly(player: &Player, who: &str, enemy: &Foe, shot: bool) -> f64 {
     let odds = player.combat.sums.odds(who, &enemy.name, (if shot { Roll::Shot } else { Roll::Hand }, "", false), false);
@@ -272,7 +288,7 @@ fn best(player: &Player, who: &str, skills: Vec<(&'static Move, Cost)>, enemy: &
             sharper = Some(Move { hurt: rogue::dice(player.bridge.level(who)?.unwrap_or(1)), ..skill.clone() });
         }
         let fresh = match &skill.status {
-            Some(status) => !player.bridge.has_status(&enemy.name, status)?,
+            Some(status) => !shrugged(player, skill, &enemy.name) && !player.bridge.has_status(&enemy.name, status)?,
             None => true,
         };
         let worth = does(sharper.as_ref().unwrap_or(skill), odds(player, who, skill, &enemy.name, badly), enemy.hp, fresh) - price(&cost);
@@ -331,7 +347,7 @@ pub(super) fn chosen(player: &Player, who: &str, t: &Turn, afar: &[Foe], foes: &
         let skill = book().find(|m| m.spell == spell);
         for enemy in afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range && arts::harms(spell, &e.name, foes)) {
             let does = match skill {
-                Some(skill) => does(skill, odds(player, who, skill, &enemy.name, badly), enemy.hp, true),
+                Some(skill) => does(skill, odds(player, who, skill, &enemy.name, badly), enemy.hp, !shrugged(player, skill, &enemy.name)),
                 None => LANDS * if cost.slot.is_some() { UNTOLD.0 } else { UNTOLD.1 }.min(enemy.hp as f64),
             };
             let worth = does - price(&cost) + if focus.contains(&enemy.name.as_str()) { MORE * 2.0 } else { 0.0 };
@@ -674,6 +690,7 @@ mod tests {
             laid,
             own: 0.0,
             status: None,
+            groups: String::new(),
             roll: Roll::Hand,
             sort: "Fire".into(),
             spared: 0.0,

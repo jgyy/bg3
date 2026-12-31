@@ -157,7 +157,18 @@ impl Owed {
 
 /// Whether `o` is to wait now for its journey by the map, had it one to make.
 pub(super) fn waits(player: &Player, o: &Objective) -> bool {
-    player.branches.under.is_none() && may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0
+    may_wait(o) && put_off_now(player, o)
+}
+
+/// Whether nothing keeps `o` from being put off now: no branch played, no leave given it already, no burning inn to see to.
+fn put_off_now(player: &Player, o: &Objective) -> bool {
+    player.branches.under.is_none() && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0
+}
+
+/// Whether `o`, done once and for good, waits all the same while it would have somebody fetched from the camp first. (Wyll was fetched in Lae'zel's place for the submersible with the House of
+/// Grief still ahead: the fight with Viconia was lost without her, and two more changes were made, 2026-12-31.)
+fn waits_for_its_company(o: &Objective) -> bool {
+    o.once && !o.with.is_empty() && may_wait(&Objective { once: false, ..*o })
 }
 
 /// How lately a journey to a waypoint counts as the one made for the side matter now found cut off.
@@ -227,7 +238,7 @@ pub(super) fn put_off(player: &mut Player, host: &str, o: &Objective, bound: &st
 /// Puts `o` off before anybody is fetched from the camp for it, where it is a journey away and what lies near goes first: the step, or None where it is gone about now. (Jaheira was fetched
 /// for the Guild's stand in Gale's place, the stand was put off as a journey away the moment the party was out of the camp, and to the camp it went again, 2026-12-28.)
 pub(in crate::play::story) fn before_the_company(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    if player.travel.solo || !o.unseen.is_empty() || !waits(player, o) {
+    if player.travel.solo || !o.unseen.is_empty() || !waits(player, o) && !(waits_for_its_company(o) && put_off_now(player, o)) {
         return Ok(None);
     }
     let bound = sides::bound_anew(player, host, o)?;
@@ -342,6 +353,8 @@ mod tests {
         let named = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).copied();
         let Some(cub) = named("ask the owlbear's cub to the camp from the goblins' pen") else { return };
         assert!(may_wait(&cub) && !main_story(&cub));
+        let dive = MAIN_LINE.iter().find(|o| o.name == "take the submersible to the Iron Throne").expect("the objective");
+        assert!(!may_wait(dive) && waits_for_its_company(dive) && !waits_for_its_company(&cub), "nobody is fetched for it while other things are left near by");
         if let Some(explore) = named("explore Grymforge and the far shore") {
             assert!(!may_wait(&explore) && !main_story(&explore), "exploring goes on where the party stands");
         }

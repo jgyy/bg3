@@ -355,7 +355,7 @@ pub fn gold(player: &Player, host: &str) -> Result<i64, BridgeError> {
 fn guarded(player: &mut Player, host: &str, cache: &str) -> Result<bool, BridgeError> {
     // (Nor ground the party keeps out of for now: a fortress whose guards turn on whoever trespasses.)
     if let (Some(level), Some(at)) = (player.state.level.clone(), player.bridge.position(cache)?) {
-        if super::explore::off_limits(player, &level, at) {
+        if super::explore::off_limits(player, &level, at) || travel::ladder::left_behind(player, at) {
             return Ok(true);
         }
     }
@@ -626,7 +626,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     }
     // (A container walked to already is walked on to first.)
     // (While the larder is not full, food is gone after: from far off where the stock is low and the story does not wait on it.)
-    let food_reach = food::reach(player, afield)?;
+    let food_reach = food::reach(player, host, afield)?;
     // (A Dark Urge's party with a week's food in hand goes straight on: 63 sacks and bottles in five minutes were most of its walk to the Last Light Inn, 2026-12-23: "character
     // roaming around fix it".)
     if (player.story.lead.urge || player.story.lead.grown_up()) && food_reach <= food::NEAR && !at_it {
@@ -901,9 +901,9 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }
-        // (One in the flames is left for later, and not only while the flames are near enough to be seen: a cultist who lay in some on the floor below was walked to, let be, forgotten to be
-        // burning on the way back up the stairs and walked to again, seven times in two minutes: "fix the back and forth loop", the user, 2026-12-28.)
-        if player.story.ground.burns_at(player.bridge.position(&body)?) {
+        // (One in the flames is left for later, and not only while the flames are near enough to be seen: a cultist who lay in some on the floor below was walked to, let be, forgotten and walked to again, seven times in two minutes, 2026-12-28. So is one on a floor just left.)
+        let at = player.bridge.position(&body)?;
+        if player.story.ground.burns_at(at) || at.is_some_and(|at| travel::ladder::left_behind(player, at)) {
             player.story.loot.put_off(&body);
         }
         if !player.story.loot.is_put_off(&body) {

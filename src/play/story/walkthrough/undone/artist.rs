@@ -4,6 +4,8 @@
 //! dialogs LOW_OskarsBeloved_PossessionScene, _Kerri, _OskarPostCombat.) Nobody leaves the house between the portrait and the talk: Oskar dies of it.
 
 use super::super::allies::errands::REVOCATION;
+use super::super::allies::spoils::SCROLL;
+use super::super::allies::LORROAKAN_DEAD;
 use super::super::ending::BLOW;
 use super::super::*;
 
@@ -102,5 +104,12 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: &["long and happy marriage", "what will you do now", "about my payment"],
         avoid: &["attack", "make me sick"],
         ..plain("hear Oskar's thanks", "CTY_Main_A", Goal::Talk(OSKAR), Done::Either(&THANKED, &Done::Dead(OSKAR)))
+    },
+    // (Five metres from where Oskar was quelled, for the levers of Ramazith's Tower: fetched after the wizard's death it was a way across the city and back, 2026-12-31.)
+    Objective {
+        optional: true,
+        unwatched: true,
+        needs: Some(&QUELLED),
+        ..plain("take the scroll that shows the unseen from the Jannath estate", "CTY_Main_A", Goal::Take(SCROLL), Done::Either(&Done::Held(SCROLL), &Done::Flag(LORROAKAN_DEAD)))
     },
 ];

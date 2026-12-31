@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -71,6 +72,10 @@ pub struct Shrines {
     found: Option<(String, Vec<(&'static str, Pos)>)>,
     /// the waypoint the host is by, not known to be unlocked yet, and since when
     by: Option<(&'static str, Instant)>,
+    /// the land, and where on it the host stood last with the way to camp lit on the HUD
+    pub(crate) lit: Option<(String, Pos)>,
+    /// since when Gale, said to wait at Mystra's shrine, is seen not to be there
+    pub(crate) gale_off: Option<Instant>,
 }
 
 impl Shrines {
@@ -119,10 +124,13 @@ fn set_right(places: &mut std::collections::BTreeMap<String, Pos>, here: &[(&'st
     }
 }
 
-/// Notes the waypoint the host stands by, if any, as one the map can take the party back to.
-pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+/// Notes the waypoint the host stands by, if any, as one the map can take the party back to; and where it stands, while the `screen` shows the way to camp lit.
+pub(crate) fn learn(player: &mut Player, screen: &Screen, host: &str) -> Result<(), BridgeError> {
     ask(player)?;
     let Some(at) = player.bridge.position(host)? else { return Ok(()) };
+    if screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(true)) && !player.state.in_camp(host) {
+        player.story.shrines.lit = player.state.level.clone().map(|level| (level, at));
+    }
     let Some((_, here)) = &player.story.shrines.found else { return Ok(()) };
     let by = here.iter().find(|(name, place)| flat_distance(*place, at) <= BY.0 && (place[1] - at[1]).abs() <= BY.1 && !player.story.waypoints.places.contains_key(*name));
     let Some((name, place)) = by.copied() else {
@@ -137,6 +145,9 @@ pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> 
     if told || since.elapsed() >= UNLOCKS {
         log_info!(LOG, "by the waypoint {name}: the map can bring the party back to it{}", if told { "" } else { " (as far as the bot knows: the game said nothing)" });
         player.story.waypoints.places.insert(name.to_string(), place);
+        // (Looked for on the map before it was found, it counted as not on it for twenty minutes more: the party, spent, saw no way out to a camp 45 m from it, and went on to Gortash's men with
+        // three of sixteen spell slots, 2026-12-31.)
+        player.story.waypoints.found(name);
         player.story.shrines.by = None;
     }
     Ok(())

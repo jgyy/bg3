@@ -493,7 +493,7 @@ pub(crate) use act2::moonrise::TOWERS_WALK;
 pub(crate) use act2::sweep::CHAMBER_LOOK;
 pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
 pub(crate) use ending::ATOP;
-pub(crate) use gone::{bound_to_a_place, note_come_to, shops_about};
+pub(crate) use gone::{ahead_of_us, bound_to_a_place, note_come_to, shops_about};
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;

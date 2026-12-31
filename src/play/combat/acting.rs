@@ -635,6 +635,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         }
     }
     // With the weapon: struck where it stands in reach, walked up to first where it does not.
+    let first = blade::first_struck(foes, objective, stale);
+    let foes = &first[..];
     let here = player.bridge.position(who)?.unwrap_or_default();
     // (Where the one chosen proves out of reach, the next: a barbarian at a tenth of its hit points let the redcap beside it be, its blows
     // meant for one across the glade it would not walk to, and a fighter at its full stood by five metres from another, 2026-12-18.)
@@ -795,7 +797,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // No enemy the weapon gets to this turn: a grenade the pack holds thrown where two enemies or more stand in its
     // burst and none of the party (a rage stops no throw), where nobody is to be knocked out.
-    if whole && !caster && !(shootable && mind::inside(foes)) && objective.is_none_or(|o| o.knock_out.is_empty()) {
+    let sure = whole && !caster && moves::rogue::sure_shot(player, who, t, &afar)?;
+    if whole && !sure && !caster && !(shootable && mind::inside(foes)) && objective.is_none_or(|o| o.knock_out.is_empty()) {
         if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes, 0)? {
             log_info!(LOG, "{who} throws {} at {enemy}", kit::short(grenade));
             player.combat.foes.insert(enemy.clone());
@@ -807,14 +810,14 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // No enemy the weapon gets to this turn: a scroll the pack holds read at one worth it (a fighter's twenty scrolls
     // went unread through a lost fight), where nobody is to be knocked out and its reader is in no rage.
-    if whole && !caster && !t.silenced && objective.is_none_or(|o| o.knock_out.is_empty()) && !tactics::raging(player, who)? {
+    if whole && !sure && !caster && !t.silenced && objective.is_none_or(|o| o.knock_out.is_empty()) && !tactics::raging(player, who)? {
         // (A cantrip's scroll only by one with no shot of its own.)
         let cantrips = tactics::ranged(player, who, t, true)?.is_none();
         if let Some(step) = read_scroll(player, who, t, &afar, focus, cantrips)? {
             return Ok(Some(step));
         }
     }
-    if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
+    if whole && !sure && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
         if let Some(step) = kit::hurl(player, who, t, &afar, focus)? {
             return Ok(Some(step));
         }
@@ -838,7 +841,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
                 let extra = if whole && spell == tactics::SHOT { classes::extra_blows(player, who, t)? } else { 0 };
-                let spell = kit::nock(player, who, spell, enemy, foes)?;
+                let spell = if mark.is_some() { spell } else { kit::nock(player, who, spell, enemy, foes)? };
                 // (With no arrow for it: a shot of the bow's own or the archer's in place of the plain one, the extra attack's second too: a battle master's dice
                 // went unspent through a whole fight at range. The user, 2026-12-25: "make sure characters fully utilise all replenishable resources in battle".)
                 let own = if spell == tactics::SHOT { moves::shot(player, who, t, enemy)? } else { None };

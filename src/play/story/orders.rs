@@ -318,7 +318,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
                 let answers = if o.name.contains("wall") || super::sides::slides(&o.done, item) { WALL_ANSWERS } else { USE_ANSWERS }.div_f64(player.speed.max(1.0));
-                if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < answers) {
+                let told = player.story.used_at.filter(|_| player.story.uses.0 == o.name);
+                if told.map_or(Ok(false), |t| Ok(t.elapsed() < answers || travel::ladder::on_it_still(player, who, item, t)?))? {
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
                 if super::sides::used_in_vain(player, o) {
@@ -603,7 +604,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 travel::look_again(player);
                 return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
             }
-            if player.story.waypoints.missing(place) {
+            // (Nor is it to be had in Wyrm's Rock while Gortash lives, no camp either: the party stood by its waypoint, the bridge fifty metres off, 2026-12-31.)
+            let on_foot = matches!((o.level, place), ("BGO_Main_A", super::walkthrough::BY_HELSIK)) && waypoint::barred_here(player);
+            if on_foot || player.story.waypoints.missing(place) {
                 // (A waypoint the map does not show (never found in this playthrough) cannot be travelled to, and the wait
                 // for it never ends: the level's teleporter, the road to the Mountain Pass, is walked to and used instead.)
                 // (Out of the wilderness there is no such teleporter: from the cursed lands after Ketheric's fall the map lists

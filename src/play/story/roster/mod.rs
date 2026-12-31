@@ -157,7 +157,19 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     if camped && player.story.upkeep.on_its_way_out() {
         return Ok(Some(Step::Waited("leaving camp".into())));
     }
-    let usual = walking_with(host, player.story.lead);
+    // (What somebody came along for is over, or nobody but the host is asked for, and the party in the camp still: those who walk with the host otherwise come back in before it leaves. With his
+    // father heard out Wyll stayed in Lae'zel's place for all the Foundry's fights, 2026-12-31.)
+    let ahead = super::walkthrough::ahead_of_us(player)?;
+    let waits_there = ahead && o.with.iter().all(|with| same(with, host) || same(with, GALE));
+    let over = !o.with.is_empty() && (waits_there || camped && (o.with.iter().all(|with| same(with, host)) || done(player, host, o.level, o)?));
+    let for_nobody = Objective { with: &[], ..*o };
+    let o = if over { &for_nobody } else { o };
+    let mut usual = walking_with(host, player.story.lead);
+    if ahead {
+        // (Another is asked along in his place, by the upkeep.)
+        usual.retain(|c| !same(c, GALE));
+        player.story.roster_of.makes_do |= camped;
+    }
     let brain = for_the_brain(&usual, host);
     if let Some(step) = answered(player, o)? {
         return Ok(Some(step));
@@ -256,6 +268,10 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
         if o.with.is_empty() && matches!(step, Some(Step::Acted(_))) {
             player.story.roster_of.fetched = Some(Instant::now());
             player.story.roster_of.sent_for = (!back.is_empty()).then(|| (Instant::now(), back.clone()));
+        }
+        // (Where no camp is to be had, all of Wyrm's Rock while Gortash lives, the party walks out to where one was last: it stood in the fortress for the Wyrmway, Gale at home, 2026-12-31.)
+        if step.is_none() && !o.with.is_empty() && screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
+            return waypoint::out_to_rest(player, host);
         }
         return Ok(step);
     }
@@ -493,7 +509,10 @@ const ROUND_AHEAD: usize = 5;
 /// night, and forty seconds later the party came back to the camp to change her for Jaheira, whom the next step but one was played with, 2026-12-30.)
 fn called(player: &mut Player, host: &str, o: &Objective) -> Result<Vec<&'static str>, BridgeError> {
     let camped = player.state.in_camp(host);
-    let ahead: Vec<&'static Objective> = player.story.explore.nearness.ahead.iter().take(ROUND_AHEAD).copied().filter(|next| next.level == o.level && !next.with.is_empty()).collect();
+    // (The round is planned step by step in the first act alone: in the others the walkthrough's line tells what comes.)
+    let line = crate::play::story::walkthrough::act1::nearest::upcoming(player, o);
+    let ahead: Vec<&'static Objective> =
+        player.story.explore.nearness.ahead.iter().take(ROUND_AHEAD).copied().chain(line.into_iter().take(ROUND_AHEAD)).filter(|next| next.level == o.level && !next.with.is_empty()).collect();
     for next in ahead {
         if player.story.given_up.contains_key(next.name) || done(player, host, o.level, next)? {
             continue;

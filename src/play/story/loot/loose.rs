@@ -216,12 +216,15 @@ fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, Bri
                 json!({ "query": "GetInventoryOwner", "args": [n, null] }),
                 json!({ "query": "GetCanPickUp", "args": [n, null] }),
                 json!({ "query": "IsInvisible", "args": [n, null] }),
+                json!({ "query": "GetCanInteract", "args": [n, null] }),
             ]
         })
         .collect();
     let answers = player.bridge.batch(&asks)?;
     let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
-    lying.extend(names.iter().enumerate().filter(|(i, _)| yes(5 * i) && yes(5 * i + 1) && nobody(answers.get(5 * i + 2)) && yes(5 * i + 3) && !yes(5 * i + 4)).map(|(_, n)| n.clone()));
+    let barred = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(0);
+    let free = |i: usize| yes(6 * i) && yes(6 * i + 1) && nobody(answers.get(6 * i + 2)) && yes(6 * i + 3) && !yes(6 * i + 4) && !barred(6 * i + 5);
+    lying.extend(names.iter().enumerate().filter(|(i, _)| free(*i)).map(|(_, n)| n.clone()));
 
     Ok(lying)
 }

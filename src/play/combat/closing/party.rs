@@ -23,6 +23,9 @@ const PARTY_LEASH: f64 = 12.0;
 const CROWD_LEASH: f64 = 10.0;
 /// How many enemies make a crowd for the leash.
 const CROWD: usize = 8;
+/// How many of a crowd within [`PRESSED`]'s metres of a member make the thick of it, where nobody comes to who stands clear: whoever is in there comes out. (Gale walked twenty metres from the
+/// cloister's gallery down to Astarion, whom fifteen stood about, and both were down three rounds later, 2026-12-31.)
+const THICK: usize = 4;
 /// How much farther than the leash a member stands from the others before it is called back, in metres (a step beyond is no straying).
 const SLACK: f64 = 3.0;
 /// What a metre of the way another has to walk or jump to a member counts for beside a metre of the straight line between them: round a table is no
@@ -172,6 +175,7 @@ fn strayed(now: f64, then: f64, leash: f64) -> bool {
 /// straight line alone counts, and twice as much of it: somebody has to get to the enemies that are left.
 /// The line alone counts, too, against the [`FEW`] that are left, and for one no way joins to the others where it stands: every step it could take was farther from them by the way
 /// they would have to go, so that whoever was on a ledge of their own did not move for a whole fight.
+/// Nor does one leave it who goes ahead of it by no more than such a stretch towards him whose fall ends the fight: the others come after ([`regroup`]).
 /// (Nor does one leave the party who goes to one of it that lies down: Lae'zel was held by the leash as the Dark Urge lay nineteen metres off, 2026-12-23.)
 pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: usize, loose: bool) -> Result<bool, BridgeError> {
     if super::refuge::fallen(player)?.iter().any(|(_, down)| span(*down, at) + LEAST_WALK < span(*down, from)) {
@@ -180,6 +184,9 @@ pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: u
     let (others, own): (Vec<Fellow>, Vec<Fellow>) = fellows(player)?.into_iter().partition(|f| !same(&f.name, who));
     let far = |spot: Pos, line: bool| from_the_party(others.iter().map(|f| if line { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
     if far(from, true) >= ELSEWHERE {
+        return Ok(false);
+    }
+    if player.combat.made_for.is_some_and(|lead| span(lead, at) + LEAST_WALK < span(lead, from)) && far(at, true) <= rope(foes, true) {
         return Ok(false);
     }
     let line = loose || foes <= FEW.0 || far(from, false) >= PARTED;
@@ -231,15 +238,22 @@ fn bands(count: usize, joined: impl Fn(usize, usize) -> bool) -> Vec<usize> {
 }
 
 /// The group of `bands` the others gather at, one and the same for everybody, that no two pass each other on the way: one with somebody `held` by
-/// an enemy in reach (it cannot come), then the largest, then the one nearest an enemy (`near`, how far each member's nearest is).
-fn home(bands: &[usize], held: &[bool], near: &[f64]) -> usize {
+/// an enemy in reach (it cannot come), then the largest, then the one nearest an enemy (`near`, how far each member's nearest is). Before all that, one with nobody `beset`, in the thick of a
+/// crowd.
+fn home(bands: &[usize], held: &[bool], near: &[f64], beset: &[bool]) -> usize {
     let of = |band: usize| (0..bands.len()).filter(move |i| bands[*i] == band);
     let nearest = |band: usize| of(band).map(|i| near[i]).fold(f64::INFINITY, f64::min);
     let rank = |a: usize, b: usize| {
         let (held_a, held_b) = (of(a).any(|i| held[i]), of(b).any(|i| held[i]));
-        held_a.cmp(&held_b).then(of(a).count().cmp(&of(b).count())).then(nearest(b).total_cmp(&nearest(a))).then(b.cmp(&a))
+        let clear = |band: usize| !of(band).any(|i| beset[i]);
+        clear(a).cmp(&clear(b)).then(held_a.cmp(&held_b)).then(of(a).count().cmp(&of(b).count())).then(nearest(b).total_cmp(&nearest(a))).then(b.cmp(&a))
     };
     bands.iter().copied().max_by(|a, b| rank(*a, *b)).unwrap_or(0)
+}
+
+/// The group of `bands` one of whom stands nearest to him the party makes for (`from_him`, how far each member is from him): the others come up to it, nobody is called back from there.
+fn front(bands: &[usize], from_him: &[f64]) -> usize {
+    bands.iter().zip(from_him).min_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(band, _)| *band)
 }
 
 /// The groups `party` stands in, in a fight against `foes` enemies.
@@ -329,7 +343,8 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     }
     let walk = movement - 0.2;
     let stale = player.combat.stalemate(player.state.round);
-    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
+    // (Nor one who went over to an enemy this turn: Astarion, two metres from the Farslayer after two flights, was called back to the party twenty-four metres off, 2026-12-31.)
+    if t.crossed || t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
         return Ok(false);
     }
     let mut party = fellows(player)?;
@@ -341,7 +356,13 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     let near: Vec<f64> = party.iter().map(able).collect();
     let (round, parted) = (player.state.round, &player.combat.parted);
     let held: Vec<bool> = party.iter().zip(&near).map(|(f, d)| *d <= PINNED || parted.get(&f.name).is_some_and(|at| round - at <= 1)).collect();
-    let home = home(&groups, &held, &near);
+    let home = match player.combat.made_for {
+        Some(lead) => front(&groups, &party.iter().map(|f| span(f.at, lead)).collect::<Vec<f64>>()),
+        None => {
+            let thick = |f: &Fellow| foes.iter().filter(|e| !e.asleep && e.hp > 0 && span(e.at, f.at) <= PRESSED.0).count() >= THICK;
+            home(&groups, &held, &near, &party.iter().map(|f| foes.len() >= CROWD && thick(f)).collect::<Vec<bool>>())
+        }
+    };
     if groups[own] == home {
         return Ok(false);
     }
@@ -536,12 +557,14 @@ mod tests {
     #[test]
     fn the_party_gathers_at_one_group_the_same_for_everybody() {
         // (The three call the one back; held by an enemy, it is come to.)
-        assert_eq!(home(&[0, 0, 0, 3], &[false; 4], &[20.0, 20.0, 20.0, 5.0]), 0);
-        assert_eq!(home(&[0, 0, 0, 3], &[false, false, false, true], &[20.0, 20.0, 20.0, 1.5]), 3);
-        assert_eq!(home(&[0, 0, 0, 3], &[true, false, false, true], &[1.5, 20.0, 20.0, 1.5]), 0, "both held: the larger");
+        assert_eq!(home(&[0, 0, 0, 3], &[false; 4], &[20.0, 20.0, 20.0, 5.0], &[false; 4]), 0);
+        assert_eq!(home(&[0, 0, 0, 3], &[false, false, false, true], &[20.0, 20.0, 20.0, 1.5], &[false; 4]), 3);
+        assert_eq!(home(&[0, 0, 0, 3], &[true, false, false, true], &[1.5, 20.0, 20.0, 1.5], &[false; 4]), 0, "both held: the larger");
         // (Two pairs: the one nearer the enemies, and with nothing between them the first.)
-        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[20.0, 18.0, 9.0, 12.0]), 2);
-        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[f64::INFINITY; 4]), 0);
+        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[20.0, 18.0, 9.0, 12.0], &[false; 4]), 2);
+        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[f64::INFINITY; 4], &[false; 4]), 0);
+        assert_eq!(home(&[0, 0, 0, 3], &[false, false, false, true], &[20.0, 20.0, 20.0, 1.5], &[false, false, false, true]), 0, "in the thick of a crowd: it comes out to them");
+        assert_eq!(front(&[0, 0, 0, 3], &[40.0, 38.0, 42.0, 15.0]), 3, "whoever is ahead towards him whose fall ends it: the three come up");
     }
 
     #[test]

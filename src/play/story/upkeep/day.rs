@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::super::gear;
-use super::super::walkthrough::GALE;
+use super::super::walkthrough::{Objective, GALE};
 use super::LOG;
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
@@ -114,6 +114,70 @@ pub(super) struct DayCast {
     order: (String, i64),
 }
 
+/// The day's spells as they are cast.
+#[derive(Debug, Clone, Default)]
+pub(super) struct DayCasts {
+    /// the one just cast, until it is seen to have taken hold
+    last: Option<DayCast>,
+    /// the hard fight the host stands before till all of them are, and since when
+    before: Option<(&'static str, Instant)>,
+}
+
+/// How long a day's spell is given to take hold before it is looked whether it did, in the game's time, and its bounds (seconds).
+const TAKES_GAME: (f64, f64, f64) = (6.0, 1.5, 4.0);
+/// How near the leader of a hard fight the host stands till the party is ready for it, in metres.
+const READY_FROM: f64 = 45.0;
+/// For how long it does so at the most, in the game's time, and its bounds (seconds).
+const READY_GAME: (f64, f64, f64) = (70.0, 20.0, 40.0);
+
+/// How long a day's spell is given at the pace the game runs at.
+fn takes(player: &Player) -> Duration {
+    super::super::at_speed(player, TAKES_GAME)
+}
+
+/// Whether the party has not been looked at for the day's spells since it last rested.
+fn unlooked(player: &Player) -> bool {
+    let upkeep = &player.story.upkeep;
+    upkeep.day_spells.is_none_or(|looked| upkeep.last_rest.is_some_and(|rested| rested > looked))
+}
+
+/// Has the host stand before the hard fight the step `o` leads into till the day's spells are cast ([`day_spells`]) and the packs seen to for it (`combat::kit::days`): the step, or None once all
+/// is done, or has been given long enough. (Ten seconds after the camp's night the party was in Viconia's hall, one spell of nine cast: no deva, no aid, and won with every one of the four near
+/// death, 2026-12-31. "Battle looks difficult", the user.)
+pub(in crate::play::story) fn readying(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    if !o.rested || player.travel.solo || player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host) {
+        return Ok(None);
+    }
+    let Some(leader) = super::super::target(&o.goal) else { return Ok(None) };
+    if player.bridge.distance(host, leader)?.is_none_or(|d| d > READY_FROM) || player.bridge.is("IsDead", leader)? {
+        return Ok(None);
+    }
+    let rested = player.story.upkeep.last_rest;
+    if player.story.upkeep.day_cast.last.is_none() && !unlooked(player) && crate::play::pack::readied(player, o.name, rested) {
+        return Ok(None);
+    }
+    let since = match player.story.upkeep.day_cast.before {
+        Some((name, since)) if name == o.name && rested.is_none_or(|rested| rested < since) => since,
+        _ => {
+            log_info!(LOG, "{}: a hard fight ahead: the party makes itself ready first", o.name);
+            player.story.upkeep.day_cast.before = Some((o.name, Instant::now()));
+            crate::play::pack::look_now(player);
+            Instant::now()
+        }
+    };
+    if since.elapsed() > super::super::at_speed(player, READY_GAME) {
+        return Ok(None);
+    }
+    // (A walk under way goes on into the fight itself: it is ended here.)
+    if player.travel.walk.take().is_some() {
+        if let Some(here) = player.bridge.position(host)? {
+            super::super::travel::walk_to(player, host, here, "bg3bot_walk")?;
+        }
+        player.story.last_order = None;
+    }
+    Ok(Some(Step::Waited(format!("{}: making ready for the fight", o.name))))
+}
+
 /// Whether `who` bears one of `statuses`.
 fn bears(player: &Player, who: &str, statuses: &[&str]) -> Result<bool, BridgeError> {
     for status in statuses {
@@ -150,11 +214,12 @@ fn spot(player: &Player, who: &str, here: Pos) -> Result<Option<Pos>, BridgeErro
 /// a fight); the step, or None when there is none to cast now. A spell that did not take hold (its caster was walking, or the game
 /// refused it) costs nothing after all, and is left for this run.
 pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    if player.story.upkeep.day_spells.is_some_and(|t| t.elapsed() < EVERY) {
+    // (Looked at at once after a rest, which ends what was cast the day before.)
+    if player.story.upkeep.day_spells.is_some_and(|t| t.elapsed() < EVERY) && !unlooked(player) {
         return Ok(None);
     }
     player.story.upkeep.day_spells = Some(Instant::now());
-    if let Some(cast) = player.story.upkeep.day_cast.take() {
+    if let Some(cast) = player.story.upkeep.day_cast.last.take() {
         if !cast.left.0.is_empty() && !bears(player, &cast.left.1, cast.left.0)? {
             // (Once more in a while: a fight's end or a scene cuts a casting short, and Gale went into the third act without his ward for the whole run, 2026-12-29.)
             let again = player.story.upkeep.day_refused.insert((format!("{} once", cast.caster), cast.spell));
@@ -213,9 +278,9 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
             }
             log_info!(LOG, "{member} casts {order} for the day{}", if target == *member { String::new() } else { format!(", on {target}") });
             player.combat.ledger.charge(member, &paid, day.spell);
-            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, bearer), paid, order: (order, player.state.cursor) });
+            player.story.upkeep.day_cast.last = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, bearer), paid, order: (order, player.state.cursor) });
             // (Looked at again soon: whether it took hold, and the next of the day's spells.)
-            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + takes(player));
             return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));
         }
     }
@@ -245,7 +310,7 @@ fn recover(player: &mut Player, members: &[String]) -> Result<Option<Step>, Brid
                 player.combat.ledger.refund(member, &slot, &spell);
                 player.combat.ledger.charge(member, &Cost { other: vec![points.to_string(); level as usize], ..Cost::default() }, &spell);
                 log_info!(LOG, "{member} recovers a spell slot of level {level} ({:.0} {points} left)", has - f64::from(level));
-                player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+                player.story.upkeep.day_spells = Some(Instant::now() - EVERY + takes(player));
                 return Ok(Some(Step::Acted("recovered a spell slot".into())));
             }
         }
@@ -299,7 +364,7 @@ fn give_back(player: &mut Player, members: &[String]) -> Result<Option<Step>, Br
             player.combat.ledger.refund(member, &back, spell);
             player.combat.ledger.spent.entry(guid(member).to_string()).or_default().insert(called(once), 1);
             log_info!(LOG, "{member} uses {spell}, of what it wears: a {thing}{} is back", if level > 0 { format!(" of level {level}") } else { String::new() });
-            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + takes(player));
             return Ok(Some(Step::Acted("had something back of what it wears".into())));
         }
     }

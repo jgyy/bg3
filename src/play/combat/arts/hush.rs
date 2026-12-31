@@ -5,8 +5,6 @@
 //! And daylight over the darkness an enemy casts, in which nobody sees whom to strike. (Viconia's fidelians laid theirs over the whole hall: eighteen of them within
 //! eighteen metres and none in sight, and the party walked about in it for three rounds, 2026-12-25; bg3.wiki "Viconia DeVir/Combat".)
 
-use serde_json::{json, Value};
-
 use super::{apart, cast_at};
 use crate::bridge::osi::{guid, Pos};
 use crate::bridge::BridgeError;
@@ -57,18 +55,24 @@ pub(in crate::play::combat) fn hush(player: &mut Player, who: &str, t: &mut Turn
 
 /// Daylight: a sphere of fifteen metres in which no magical darkness holds, cast at the ground.
 pub(super) const DAYLIGHT: &str = "Target_Daylight";
-/// How many enemies within a spell's range and out of sight make a darkness worth the action, and how many of the nearest are asked about.
-const HIDDEN: (usize, usize) = (3, 5);
+/// How many enemies within a spell's range and out of sight make a darkness worth the action, and how many of the party blinded by it.
+const HIDDEN: (usize, usize) = (3, 2);
 /// How many rounds it is left at the one daylight, wherever it was cast.
 const LIT: i64 = 3;
-/// How far from the middle of the darkness it may be cast, and how far from anybody's feet, in metres. (It wants a spot nobody stands on: cast at the caster's own feet the game refused it every
-/// time, and two fights were fought blind, 2026-12-30.)
-const FREE: (f64, f64) = (5.0, 1.5);
+/// How far from the middle of the darkness it is cast at the most (three metres of its fifteen kept for the cloud's own width), how far from anybody's feet, and how far from the caster it is
+/// looked for, in metres. (It wants a spot nobody stands on, and one in the light: nothing is aimed into a magical darkness or out of it, and cast at the darkness itself it was refused every
+/// time, in nine fights, the cleric's action lost with it, 2026-12-31.)
+const FREE: (f64, f64, f64) = (12.0, 1.5, 14.0);
 
-/// The spot of `ground` nearest to `middle` that nobody of `folk` stands on.
-fn free_spot(middle: Pos, ground: &[Pos], folk: &[Pos]) -> Option<Pos> {
-    let free = ground.iter().filter(|spot| folk.iter().all(|at| apart(*at, **spot) > FREE.1));
-    free.min_by(|a, b| apart(**a, middle).total_cmp(&apart(**b, middle))).copied()
+/// The spot of `ground` nearest to `from`, no farther than it may be from `middle`, that nobody of `folk` stands on.
+fn free_spot(from: Pos, middle: Pos, ground: &[Pos], folk: &[Pos]) -> Option<Pos> {
+    let free = ground.iter().filter(|spot| apart(middle, **spot) <= FREE.0 && folk.iter().all(|at| apart(*at, **spot) > FREE.1));
+    free.min_by(|a, b| apart(**a, from).total_cmp(&apart(**b, from))).copied()
+}
+
+/// The one of `dark` with the most of the others within a cloud's reach: the middle of the darkness.
+fn thickest(dark: &[Pos]) -> Option<Pos> {
+    dark.iter().max_by_key(|at| dark.iter().filter(|other| apart(**at, **other) <= FREE.0).count()).copied()
 }
 
 /// The game refused `spell`: where that was the daylight, it is cast again in the next round, not in the fourth.
@@ -86,32 +90,31 @@ pub(in crate::play::combat) fn light(player: &mut Player, who: &str, t: &mut Tur
         return Ok(None);
     }
     let near = |seen: bool| foes.iter().filter(move |f| !f.asleep && f.distance <= SPELL_RANGE && f.seen == seen);
-    if !dark_enough(near(false).count(), near(true).count()) {
+    if near(false).count() < HIDDEN.0 {
         return Ok(None);
     }
-    let mut hidden: Vec<&Foe> = near(false).collect();
-    hidden.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    let about: Vec<&str> = std::iter::once(who).chain(hidden.iter().take(HIDDEN.1).map(|f| f.name.as_str())).collect();
-    let asks: Vec<Value> = about.iter().map(|one| json!({ "query": "GetSurfaceCloudAt", "args": [one, null] })).collect();
-    let clouds = player.bridge.batch(&asks)?;
-    let dark = |at: usize| clouds.get(at).and_then(|a| a.get("args")).and_then(|a| a.get(1)).and_then(Value::as_str).is_some_and(|cloud| cloud.contains("Darkness"));
-    // (Over whoever casts it where that one stands in it, else over the nearest that do.)
-    let Some(middle) = (if dark(0) { player.bridge.position(who)? } else { hidden.iter().take(HIDDEN.1).enumerate().find(|(i, _)| dark(i + 1)).map(|(_, f)| f.at) }) else { return Ok(None) };
-    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let gloom = closing::gloom(player, who, foes)?;
+    if !dark_enough(near(false).count(), near(true).count(), gloom.own) {
+        return Ok(None);
+    }
+    let hidden = near(false).count();
+    // (Over the thick of it, from where the caster sees: one who stands in it itself gets out first, see `closing::out_of_the_dark`.)
+    let (Some(from), Some(middle)) = (player.bridge.position(who)?, thickest(&gloom.dark)) else { return Ok(None) };
     let mut folk = tactics::bystanders(player, who, foes, true)?;
     folk.extend(foes.iter().map(|f| f.at));
-    let ground: Vec<Pos> = chart::footholds(player, middle, FREE.0, chart::FOOTHOLDS).into_iter().filter(|spot| apart(from, *spot) <= SPELL_RANGE).collect();
-    let Some(at) = free_spot(middle, &ground, &folk) else { return Ok(None) };
+    folk.push(from);
+    let ground: Vec<Pos> = chart::footholds(player, from, FREE.2, chart::FOOTHOLDS).into_iter().filter(|spot| gloom.lit(*spot)).collect();
+    let Some(at) = free_spot(from, middle, &ground, &folk).filter(|_| gloom.lit(from)) else { return Ok(None) };
     let Some(cost) = can_cast(player, who, t, DAYLIGHT, 0.0)? else { return Ok(None) };
-    log_info!(LOG, "{who} casts {DAYLIGHT} into the darkness: {} enemies near and out of sight", hidden.len());
+    log_info!(LOG, "{who} casts {DAYLIGHT} beside the darkness ({:.0} m from its middle): {hidden} enemies near and out of sight, {} of the party blinded", apart(at, middle), gloom.own);
     player.combat.walls.lit = Some(round);
     cast_at(player, who, t, DAYLIGHT, &cost, at)?;
     Ok(Some(Step::Acted("cast daylight into the darkness".into())))
 }
 
-/// Whether so many enemies near and `hidden`, beside so many in sight, make a darkness worth an action.
-fn dark_enough(hidden: usize, seen: usize) -> bool {
-    hidden >= HIDDEN.0 && hidden > seen
+/// Whether so many enemies near and `hidden`, beside so many in sight, or so many of the party `blinded` make a darkness worth an action.
+fn dark_enough(hidden: usize, seen: usize, blinded: usize) -> bool {
+    hidden >= HIDDEN.0 && (hidden > seen || blinded >= HIDDEN.1)
 }
 
 #[cfg(test)]
@@ -120,15 +123,17 @@ mod tests {
 
     #[test]
     fn a_darkness_is_lit_where_it_hides_more_than_are_seen() {
-        assert!(dark_enough(18, 0) && dark_enough(9, 4));
-        assert!(!dark_enough(2, 0) && !dark_enough(4, 11));
+        assert!(dark_enough(18, 0, 0) && dark_enough(9, 4, 0) && dark_enough(4, 11, 2));
+        assert!(!dark_enough(2, 0, 3) && !dark_enough(4, 11, 1));
     }
 
     #[test]
-    fn daylight_is_cast_where_nobody_stands() {
-        let ground = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 3.0]];
-        assert_eq!(free_spot([0.0; 3], &ground, &[[0.0; 3]]), Some([2.0, 0.0, 0.0]), "not at the caster's own feet");
-        assert_eq!(free_spot([0.0; 3], &ground, &[[0.0; 3], [2.5, 0.0, 0.0]]), Some([0.0, 0.0, 3.0]), "nor at another's");
-        assert_eq!(free_spot([0.0; 3], &ground[..1], &[[0.0; 3]]), None);
+    fn daylight_is_cast_by_the_caster_and_near_enough_to_the_darkness() {
+        let ground = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [6.0, 0.0, 0.0]];
+        assert_eq!(free_spot([0.0; 3], [10.0, 0.0, 0.0], &ground, &[[0.0; 3]]), Some([2.0, 0.0, 0.0]), "not at the caster's own feet");
+        assert_eq!(free_spot([0.0; 3], [16.0, 0.0, 0.0], &ground, &[[0.0; 3]]), Some([6.0, 0.0, 0.0]), "nearer, for its light to get there");
+        assert_eq!(free_spot([0.0; 3], [30.0, 0.0, 0.0], &ground, &[[0.0; 3]]), None);
+        assert_eq!(thickest(&[[0.0; 3], [20.0, 0.0, 0.0], [24.0, 0.0, 0.0], [28.0, 0.0, 0.0]]).map(|at| at[0] >= 20.0), Some(true));
+        assert_eq!(thickest(&[]), None);
     }
 }

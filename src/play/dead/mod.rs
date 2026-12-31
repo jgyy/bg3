@@ -232,7 +232,7 @@ fn look(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     for (d, at, body) in found {
         let passing = d <= IN_PASSING.1 && story::chart::passes_by(player, here, at, IN_PASSING.0);
-        if (d > AT_HAND && !passing) || story::explore::off_limits(player, &level, at) {
+        if (d > AT_HAND && !passing) || story::explore::off_limits(player, &level, at) || story::travel::ladder::left_behind(player, at) {
             continue;
         }
         // (Not across a ditch or up a cliff, nor a long way round: the walk is a step aside, or none.)

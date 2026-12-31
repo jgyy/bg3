@@ -19,7 +19,7 @@ use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::play::story::chart;
 use crate::play::story::explore::off_limits;
-use crate::play::story::loot::keys;
+use crate::play::story::loot::{about::barred, keys};
 use crate::play::story::walkthrough::Objective;
 use crate::play::story::{company, travel, waypoint};
 use crate::play::{Player, Step};
@@ -42,6 +42,11 @@ struct Prize {
 
 /// How far off a piece of the first, the second and the third rank is gone for as the party comes by, in metres: as the crow flies, and by the way there.
 const NEAR: [(f64, f64); 3] = [(130.0, 220.0), (70.0, 110.0), (30.0, 45.0)];
+/// See [`NEAR`]: for a party with nothing left to grow. (Of level twelve, it went back and forth over the Lower City for the last ten pieces, 1,900 m in six minutes: "try reduce aimless roaming
+/// around", the user, 2026-12-31. Its quests lead it by most of them.)
+const NEAR_GROWN: [(f64, f64); 3] = [(60.0, 90.0), (30.0, 45.0), (15.0, 25.0)];
+/// How near pieces lie that no journey is made away from while a cloud lies on the way to them, in metres: flat, and up or down.
+const AT_HAND: (f64, f64) = (60.0, 6.0);
 /// How long a way is walked for one by the step made for them.
 const FAR: [f64; 3] = [700.0, 300.0, 60.0];
 /// How near the map's way must end to a piece for the party to get at it.
@@ -467,18 +472,19 @@ fn standing(player: &mut Player, land: &str, here: Pos, open: bool) -> Result<Ve
         .iter()
         .flat_map(|p| {
             let one = |query: &str| json!({ "query": query, "args": [p.held, null] });
-            [one("IsOnStage"), one("GetDirectInventoryOwner"), one("GetOwner"), json!({ "query": "GetPosition", "args": [p.held, null, null, null] }), one("IsInvisible")]
+            [one("IsOnStage"), one("GetDirectInventoryOwner"), one("GetOwner"), json!({ "query": "GetPosition", "args": [p.held, null, null, null] }), one("IsInvisible"), one("GetCanInteract")]
         })
         .collect();
     let answers = player.bridge.batch(&asks)?;
-    let arg = |i: usize, k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
+    let arg = |i: usize, k: usize, at: usize| answers.get(6 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
     let named = |i: usize, k: usize| arg(i, k, 1).and_then(Value::as_str).filter(|n| !n.is_empty() && !n.starts_with("NULL_"));
     let mut out = Vec::new();
     for (i, prize) in of.into_iter().enumerate() {
         let at = (1..4).map(|k| arg(i, 3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|p| [p[0], p[1], p[2]]);
         let (Some(at), Some(1), None) = (at, arg(i, 0, 1).and_then(Value::as_i64), named(i, 1)) else { continue };
         // (Buried, or behind what nobody has seen through yet: there once somebody of the party notices it.)
-        if arg(i, 4, 1).and_then(Value::as_i64) == Some(1) {
+        // (Nor what the story lets nobody touch: the robe under its globe in Ramazith's Tower.)
+        if arg(i, 4, 1).and_then(Value::as_i64) == Some(1) || arg(i, 5, 1).and_then(Value::as_i64) == Some(0) {
             continue;
         }
         if let Some(owner) = named(i, 2) {
@@ -543,6 +549,31 @@ fn go_for(player: &mut Player, host: &str, here: Pos, mut standing: Vec<(&'stati
     Ok(false)
 }
 
+/// How far off the pieces of each rank are gone for as the party comes by, as [`NEAR`] has it.
+fn near(player: &Player) -> [(f64, f64); 3] {
+    if player.story.lead.grown_up() {
+        NEAR_GROWN
+    } else {
+        NEAR
+    }
+}
+
+/// The two pieces that lie under globes no hand reaches through, in Ramazith's Tower, till the lever before each is pulled.
+const UNDER_GLOBES: [&str; 2] = ["S_LOW_MagicItemRamazith_000_7a15ab31-e722-4ce0-8f1c-907025e3bef0", "S_LOW_MagicItemRamazith_001_8ed5daac-b55f-40df-938c-34dc189101ad"];
+
+/// Has what was taken out from under its globe with the globe still standing laid down again: no player could have it. (See [`barred`]; "find all forms of cheating and fix it", the
+/// user, 2026-12-29.)
+fn laid_down_again(player: &mut Player) -> Result<(), BridgeError> {
+    for piece in UNDER_GLOBES {
+        let Some(holder) = player.bridge.query("GetInventoryOwner", &[json!(piece), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string)) else { continue };
+        if player.bridge.in_party(&holder)? && barred(player, piece)? {
+            log_info!(LOG, "{holder} lays {piece} down again: it was taken through the globe over it, which no player's hand reaches through");
+            player.bridge.call("Drop", &[json!(piece)])?;
+        }
+    }
+    Ok(())
+}
+
 /// Has the party go for the best piece of equipment it comes by, if there is one near enough for how good it is.
 pub(crate) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if player.story.loot.finds.going_for() || player.story.gear.prizes.looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
@@ -550,8 +581,12 @@ pub(crate) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     }
     player.story.gear.prizes.looked = Some(Instant::now());
     let (Some(here), Some(land)) = (player.bridge.position(host)?, player.state.level.clone()) else { return Ok(()) };
+    if land == "CTY_Main_A" {
+        laid_down_again(player)?;
+    }
+    let reach = near(player);
     let near = about(player, &land, here)?;
-    go_for(player, host, here, near, |rank| NEAR[rank - 1].1, true)?;
+    go_for(player, host, here, near, |rank| reach[rank - 1].1, true)?;
     Ok(())
 }
 
@@ -567,8 +602,9 @@ pub(crate) fn before_leaving(player: &mut Player, host: &str, o: &Objective) -> 
     }
     if !player.story.loot.finds.going_for() {
         let (Some(here), Some(land)) = (player.bridge.position(host)?, player.state.level.clone()) else { return Ok(false) };
+        let reach = near(player);
         let near = about(player, &land, here)?;
-        if !go_for(player, host, here, near, |rank| NEAR[rank - 1].1, false)? {
+        if !go_for(player, host, here, near, |rank| reach[rank - 1].1, false)? {
             return Ok(false);
         }
     }
@@ -578,8 +614,9 @@ pub(crate) fn before_leaving(player: &mut Player, host: &str, o: &Objective) -> 
 
 /// The best pieces to be had in `land` as near `here` as each is worth, but for those that are looked after.
 fn about(player: &mut Player, land: &str, here: Pos) -> Result<Vec<(&'static Prize, Pos, usize)>, BridgeError> {
+    let reach = near(player);
     let mut near = standing(player, land, here, true)?;
-    near.retain(|(prize, at, rank)| flat_distance(*at, here) <= NEAR[*rank - 1].0 && !player.story.loot.finds.is_looked_after(prize.held));
+    near.retain(|(prize, at, rank)| flat_distance(*at, here) <= reach[*rank - 1].0 && !player.story.loot.finds.is_looked_after(prize.held));
     Ok(near)
 }
 
@@ -618,8 +655,18 @@ pub(crate) fn farm(player: &mut Player, host: &str, name: &str) -> Result<Option
     let many = left.len();
     // (On foot no farther than any other walk, then by the map to the waypoint nearest one, and on foot all the way only where the map helps none: from Moonrise's docks the party set out for a
     // ring 628 m off in the cellar of the inn, whose waypoint it knew, 2026-12-31.)
-    if go_for(player, host, here, left.clone(), |rank| FAR[rank - 1].min(waypoint::LONG_WALK), false)? {
+    let (grown, reach) = (player.story.lead.grown_up(), near(player));
+    if go_for(player, host, here, left.clone(), |rank| if grown { reach[rank - 1].1 } else { FAR[rank - 1].min(waypoint::LONG_WALK) }, false)? {
         return Ok(Some(Step::Acted(format!("{name}: on to the next of {many}"))));
+    }
+    // (The gas of the vaults' trap lay between the ninth and the four others: with no way to them the party was off by the map to the other end of the city, and back over 413 m, 2026-12-31.)
+    if player.story.ground.passing() && left.iter().any(|(_, at, _)| flat_distance(*at, here) <= AT_HAND.0 && (at[1] - here[1]).abs() <= AT_HAND.1) {
+        player.story.gear.prizes.left.clear();
+        return Ok(Some(Step::Waited(format!("{name}: a cloud lies on the way to the next"))));
+    }
+    if grown {
+        log_info!(LOG, "{name}: none of the {many} left lies near enough for a party with nothing left to grow: they are taken as its quests lead by them");
+        return Ok(None);
     }
     // (All of them: no way led to the goblins' hoard from the room next to it, and it was not looked at from the camp's waypoint either, 2026-12-29.)
     let all = standing(player, &land, here, false)?;
@@ -648,6 +695,11 @@ mod tests {
         for land in ["WLD_Main_A", "CRE_Main_A", "SCL_Main_A", "BGO_Main_A", "CTY_Main_A"] {
             assert!(PRIZES.iter().any(|p| p.land == land && p.rank == 1), "{land}");
         }
+    }
+
+    #[test]
+    fn a_party_with_nothing_left_to_grow_goes_less_far() {
+        assert!(NEAR.iter().zip(NEAR_GROWN).all(|(young, grown)| grown.0 < young.0 && grown.1 < young.1));
     }
 
     #[test]

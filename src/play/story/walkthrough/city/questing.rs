@@ -6,6 +6,7 @@
 
 use super::super::act1::fights::unfought::{CAMP_LEFT, TEMPLE_LEFT};
 use super::super::act1::side::forge;
+use super::super::gone::AREAS_LEFT;
 use super::super::interlude::INTERLUDE;
 use super::super::{act2, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::urge::{for_its_own_sake, Lead};
@@ -75,7 +76,9 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
         return true;
     }
     if o.goal == Goal::Explore {
-        return FIRST_LOOKS.contains(&o.name) || lead.level >= LAST_LOOKS.0 && LAST_LOOKS.1.contains(&o.name);
+        // (Nor that last walk over the city, but where every part of every land is wished for: no quest and no experience is left in it. "try reduce aimless roaming around", the user, 2026-12-31.)
+        let last = LAST_LOOKS.1.contains(&o.name) || o.name == AREAS_LEFT && !lead.everywhere;
+        return FIRST_LOOKS.contains(&o.name) || lead.level >= LAST_LOOKS.0 && last;
     }
     // (Nor the last of those journeys, once the first act was ended from here before all else: nothing was left to go for, and the party was back 25 s later, 2026-12-31. One an area is owed for is
     // made all the same: `urge::goes_by`.)
@@ -185,7 +188,8 @@ mod tests {
     fn every_map_is_swept_once_whatever_the_level() {
         assert!(FIRST_LOOKS.iter().all(|name| passes(3, name)), "the quests first");
         for land in ["WLD_Main_A", "CRE_Main_A", "SCL_Main_A", "BGO_Main_A", "CTY_Main_A"] {
-            let walked = |level: i64| MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Explore && !passes(level, o.name)).count();
+            let whole = |level: i64| Lead { quests: true, everywhere: true, level, ..Lead::default() };
+            let walked = |level: i64| MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Explore && !goes_by(whole(level), o)).count();
             assert!(walked(1) > 0 && walked(12) > 0, "{land}");
             assert!(land == "CTY_Main_A" || walked(1) == walked(12), "{land}");
         }
@@ -201,11 +205,19 @@ mod tests {
     }
 
     #[test]
-    fn a_party_of_the_last_level_walks_the_city_s_leftovers_once_its_errands_are_run() {
+    fn a_party_of_the_last_level_walks_the_city_s_leftovers_once_its_errands_are_run_where_that_is_wished_for() {
         assert!(LAST_LOOKS.1.iter().all(|name| passes(12, name) && !passes(11, name)));
         let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
         let last = at("walk what is left of the Lower City");
-        assert!(!passes(12, MAIN_LINE[last].name) && last > at("kill Orin") && last > at("climb out of the submersible") && last < at("go back to Wyrm's Rock for Gortash"));
+        let whole = Lead { quests: true, everywhere: true, level: 12, ..Lead::default() };
+        assert!(
+            passes(12, AREAS_LEFT)
+                && !passes(11, AREAS_LEFT)
+                && !goes_by(whole, &MAIN_LINE[last])
+                && last > at("kill Orin")
+                && last > at("climb out of the submersible")
+                && last < at("go back to Wyrm's Rock for Gortash")
+        );
     }
 
     #[test]

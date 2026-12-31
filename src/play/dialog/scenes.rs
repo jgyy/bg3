@@ -9,7 +9,7 @@ use crate::play::story::NULL_GUID;
 use crate::play::Player;
 
 /// A guard's warning off the ground it keeps, by a part of the dialog's name, and what the names of the goblins' own begin with.
-const WARNED_OFF: (&str, &str) = ("Warning_Trespassing", "S_GOB_");
+pub(super) const WARNED_OFF: (&str, &str) = ("Warning_Trespassing", "S_GOB_");
 /// What is said in a talk, best first, and what never is.
 type Wishes = (&'static [&'static str], &'static [&'static str]);
 /// What is said to such a guard whose masters are dead, and what is not.

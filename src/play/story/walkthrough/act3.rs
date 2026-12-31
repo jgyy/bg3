@@ -243,7 +243,7 @@ const DUKE_KILLED: &str = "IRN_Ravengard_State_KilledByPlayer_289b160c-1225-4b86
 /// the story went on without him). Not set where he was dead before.
 const DUKE_SEEN_DEAD: &str = "GLO_Ravengard_State_SeenDeadRavengardDuringIRN_43cea123-9650-46f3-99d4-64c6d284ef1f";
 /// Gortash is dead.
-const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
+pub(super) const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
 /// She was put into the cells of Wyrm's Rock over what was said at his coronation (Act3_OriginMoments_Karlach.txt), and is lost for good where nobody comes for her.
 const KARLACH_JAILED: &str = "ORI_GortashConfrontation_Event_KarlachSentToPrison_f6764bce-1df3-4f81-91d0-bf986329798e";
 /// His gloves, which hold his stone (what they are made from: they are made as he falls).
@@ -950,9 +950,10 @@ pub const GORTASH_FALL: &[Objective] = &[
         with: &[ASTARION],
         ..plain("walk what is left of the Lower City", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("walk what is left of the Lower City"), &Done::GivenUp("explore the Lower City")))
     },
-    // (Until his stone is the party's, not only until he is dead: with him dead and the stone left on him the party went for the brain without it, 2026-12-23. Nor for ever: given up there, it had the party go back and forth between the two lands.)
+    // (Until his stone is the party's, not only until he is dead: with him dead and the stone left on him the party went for the brain without it, 2026-12-23. Nor for ever: given up there, it had the party go back and forth between the two lands. Rested on this side, and Karlach along from here: over there no camp is to be had while he lives, and he was gone at with no slot left, and lost, 2026-12-31. Florrick's cell, where Wyll is wanted, is seen to before.)
     Objective {
         with: &[KARLACH],
+        rested: true,
         ..plain(
             "go back to Wyrm's Rock for Gortash",
             "CTY_Main_A",

@@ -3,7 +3,7 @@
 //! unlocked from the side of its sleeping guard, makes the place free to walk. She goes out by the crack in the storeroom's wall, to the
 //! river's shore, and by no other way.
 
-use super::super::{plain, waypoints, Done, Goal, Objective, WYLL};
+use super::super::{plain, waypoints, Done, Goal, Objective};
 
 /// Counsellor Florrick, under sentence in Wyrm's Rock's prison.
 const FLORRICK: &str = "S_GLO_Desire_8b9fa503-7205-4ddd-bdfa-bfaa781d9ea9";
@@ -41,7 +41,7 @@ const FLORRICK_NO: &[&str] = &["won't help you", "turn your back", "good luck", 
 /// The door the fortress's roof is come to by.
 const ROOF_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
 
-/// Her freeing, with Wyll by.
+/// Her freeing, with whoever is along. (Wyll was fetched from camp for it, and taken back for Karlach at Gortash's door five minutes on: she follows the host without him, 2026-12-31.)
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // (Act3_WYR_WyrmRock.txt: "only South bridge can be actually lowered / raised". From the Lower City the party comes to the fortress's north
     // side, over a bridge that is always down; gone on from there to Rivington by the map, it stood south of the raised bridge, and the
@@ -52,23 +52,23 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         ..plain("go round by the Lower City to Wyrm's Rock", "BGO_Main_A", Goal::Travel("Basilisk Gate"), Done::Either(&Done::Waypoint("Wyrm's Rock"), &Done::Near(ROOF_DOOR, 120.0)))
     },
     waypoints::WYRMS_ROCK,
-    Objective { optional: true, with: &[WYLL], ..plain("unlock Wyrm's Rock's prison", "BGO_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&Done::Opened(PRISON_DOOR), &FLORRICK_FREE)) },
+    Objective { optional: true, ..plain("unlock Wyrm's Rock's prison", "BGO_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&Done::Opened(PRISON_DOOR), &FLORRICK_FREE)) },
     // (The cell first, then the talk inside it: through the bars nobody comes near enough. The party stood before the closed door for a
     // quarter of a minute, gave the talk up, opened the cell after it and left her standing in it, 2026-12-17.)
     Objective {
         optional: true,
         stays: true,
-        with: &[WYLL],
         prefer: FLORRICK_YES,
         avoid: FLORRICK_NO,
         guard: &[FLORRICK],
         undo: &[FLORRICK_DEAD, FLORRICK_EXECUTED],
+        // (Pressed for once Wyll was along, while the prison's own door was a journey away yet, it had the party stand fifteen seconds and was given up, 2026-12-31.)
+        needs: Some(&Done::Opened(PRISON_DOOR)),
         ..plain("open Counsellor Florrick's cell", "BGO_Main_A", Goal::Use(FLORRICKS_CELL), Done::Either(&Done::Either(&Done::Opened(FLORRICKS_CELL), &Done::Flag(FLORRICK_FOLLOWS)), &FLORRICK_FREE))
     },
     Objective {
         optional: true,
         guided: true,
-        with: &[WYLL],
         prefer: FLORRICK_YES,
         avoid: FLORRICK_NO,
         undo: &[FLORRICK_DEAD, FLORRICK_EXECUTED],
@@ -79,7 +79,6 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         optional: true,
         stays: true,
         sleepless: true,
-        with: &[WYLL],
         prefer: FLORRICK_YES,
         avoid: FLORRICK_NO,
         guard: &[FLORRICK],

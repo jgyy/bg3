@@ -445,6 +445,13 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
     if player.state.in_camp(&host) {
         return Ok(());
     }
+    // (A guard at the door the party is bound through warns it off at every step it comes back, and leads it out each time: off at the second word, and back once he has gone his round, the
+    // door not kept clear of. Five times in fifteen seconds at the Foundry's: "try to reduce looping of conversations", the user, 2026-12-31.)
+    let warned = talk.contains(scenes::WARNED_OFF.0) && bound_near(player, &host)?;
+    if warned && super::story::waypoint::start(player, &format!("{talk} turns the party back")) {
+        player.story.left = None;
+        return Ok(());
+    }
     if let Some(at) = player.bridge.position(&host)?.filter(|at| !player.story.turned.iter().any(|(t, _)| flat_distance(*t, *at) < 2.0)) {
         log_info!(LOG, "{talk} turns the party back again and again: that spot is kept clear of for a while");
         player.story.turned.push((at, Instant::now()));
@@ -454,6 +461,15 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
         player.story.left = None;
     }
     Ok(())
+}
+
+/// How near the thing the objective is after is, in metres, for a guard's ground to lie on the way there.
+const BOUND_WITHIN: f64 = 80.0;
+
+/// Whether what the party is after stands near `host`: the ground it is warned off is on its way.
+fn bound_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(what) = player.story.current().and_then(|o| super::story::target(&o.goal)) else { return Ok(false) };
+    Ok(player.bridge.distance(host, what)?.is_some_and(|d| d <= BOUND_WITHIN))
 }
 
 /// What the game's own measure of the screen is multiplied by to give the screen's, on each step of the graphics
@@ -674,6 +690,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
     }
     picked.push(i);
+    // (A passer-by's or a guard's word, the game's generic talks, is not what the thing used or the one asked had to say.)
+    if way_out(&offered) == Some(i) && wished != Some(i) && !player.state.dialogs.values().any(|d| d.starts_with("NGB_")) {
+        let said = player.story.menu.as_ref().map(|menu| menu.at);
+        player.story.left_unsaid(picked.iter().filter(|p| **p == i).count(), said);
+    }
     player.story.menu = Some(Menu::answered(texts, picked, now, player.story.menu.take()));
     let pick = &offered[i];
     player.story.boost.fate.answered(&pick.text, player.state.lost_roll);

@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use super::allies::{hope, ANSUR_DOWN};
 use super::progress::{done, holds};
-use super::{Done, Goal, Objective, MAIN_LINE};
+use super::{Done, Goal, Objective, GALE, MAIN_LINE};
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::story::NULL_GUID;
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
@@ -136,6 +137,30 @@ pub(super) fn homeward(player: &mut Player, host: &str, level: &str) -> Result<H
     Ok(Homeward { on: true, upper: false, all: player.story.lead.quests, quests: crate::play::story::explore::areas::journal::steps_left(player) })
 }
 
+/// How long the way to Gale at Mystra's shrine, given up, is let be.
+const WAITS_ON: Duration = Duration::from_secs(10 * 60);
+
+/// Whether what `o` takes is in the pack of a companion who is not along: theirs as much as the party's, there is nothing to go for till they come along again. (Dribbles' arm and head were
+/// Gale's to carry, at Mystra's shrine then: the two steps were taken up and given up in turn, twice a second for half a minute, the party standing in a cellar, 2026-12-31.)
+pub(super) fn with_one_away(player: &Player, o: &Objective) -> Result<bool, BridgeError> {
+    let Goal::Take(item) = o.goal else { return Ok(false) };
+    if item.starts_with('~') {
+        return Ok(false);
+    }
+    let owner = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
+    let ours = |owner: &String| {
+        let camp = crate::play::story::company::COMPANY.iter().map(|(_, who)| *who);
+        camp.chain([GALE, super::SHADOWHEART, super::LAEZEL, super::WYLL, super::KARLACH, super::ASTARION]).any(|who| same(who, owner))
+    };
+    let Some(owner) = owner.filter(ours) else { return Ok(false) };
+    Ok(!player.bridge.in_party(&owner)?)
+}
+
+/// How near Mystra's statue Gale waits for the party, in metres, and how long he is given to get there from the camp.
+const BY_THE_SHRINE: f64 = 40.0;
+/// (See [`BY_THE_SHRINE`].)
+const ON_HIS_WAY: Duration = Duration::from_secs(45);
+
 /// The steps that lead somebody who follows the party to a place: not done, and he follows. (Toobin, on his way to the Foundry's switchboard, was left out of the count for some unseen ground beside
 /// it, and then led off to a trader five hundred metres away for potions, which no escort goes for, 2026-12-30.)
 const ESCORTS: [&str; 1] = ["bring Toobin to the switchboard"];
@@ -160,7 +185,36 @@ pub(super) fn pressing(player: &mut Player, host: &str, level: &str) -> Result<O
             return Ok(Some(out));
         }
     }
+    // (To Gale, who has gone ahead to Mystra's shrine with whatever of the party's he carries: Dribbles' arm was gone after a hundred metres to him, as if it had yet to be found, 2026-12-31.)
+    if level == "CTY_Main_A" && ahead_of_us(player)? {
+        if let Some(shrine) = super::branches::step_named(super::allies::gale::TO_MYSTRA) {
+            // (Given up a while ago for his not being at home, he waits there all the same.)
+            let let_be = player.story.given_up.get(shrine.name).is_some_and(|(at, _)| at.elapsed() < WAITS_ON);
+            if !let_be && !done(player, host, level, shrine)? {
+                player.story.given_up.remove(shrine.name);
+                return Ok(Some(shrine));
+            }
+        }
+    }
     super::urge::pressing(player, host, level)
+}
+
+/// Whether Gale has gone ahead to Mystra's shrine and waits there, out of the party: nobody asks him along, nor goes to camp for him. (Asked twice over as he walked out of the camp, he answered
+/// nobody, the party standing by for twenty seconds, 2026-12-31.)
+///
+/// Not where he only is said to: back over the bridge with the camp he stood in it, 1,877 m from the shrine, and the party used the statue four times for its own four words, "Leave." the answer to
+/// each, 2026-12-31 ("dialogue is repeating fix it", the user). He is asked along from the camp then, as for any other step.
+pub(crate) fn ahead_of_us(player: &mut Player) -> Result<bool, BridgeError> {
+    use super::allies::gale::{GALE_AHEAD, MYSTRA_STATUE};
+    if !player.story.lead.quests || player.state.level.as_deref() != Some("CTY_Main_A") || player.bridge.in_party(GALE)? || !player.bridge.flag(GALE_AHEAD, NULL_GUID)? {
+        player.story.shrines.gale_off = None;
+        return Ok(false);
+    }
+    if player.bridge.distance(GALE, MYSTRA_STATUE)?.is_some_and(|d| d < BY_THE_SHRINE) {
+        player.story.shrines.gale_off = None;
+        return Ok(true);
+    }
+    Ok(player.story.shrines.gale_off.get_or_insert_with(Instant::now).elapsed() < ON_HIS_WAY)
 }
 
 /// Whether a passage done by `done` is a way into some place, not one out of it. (Where the nearest step is taken first, a later one given up does not tell that the party is past it: with
@@ -193,8 +247,14 @@ pub(crate) fn note_come_to(player: &mut Player, host: &str, o: &'static Objectiv
     if matches!(o.goal, Goal::Attack(_)) {
         crate::play::story::travel::harm::safe_again(player);
     }
+    // (Out of Tolna's office once for each time the vault below it was gone down to: the tower's portal is eight metres from the book the office is told by, behind its wall, and the party that had
+    // come back to it was to leave the office again, and stood there for fifteen seconds, 2026-12-31.)
+    let out = super::allies::gale::OUT_OF_THE_OFFICE;
+    if o.goal == Goal::Use(super::act3::TO_VAULT) {
+        go_again(player, out);
+    }
     let again = super::act1::side::forge::INTO_THE_CAVE.contains(&o.name);
-    if o.optional && !o.stays && !o.held && !again && !player.story.came_to.contains_key(o.name) && stands_by(player, host, &o.done)? {
+    if o.optional && !o.stays && !o.held && !again && !player.story.came_to.contains_key(o.name) && (o.name == out || stands_by(player, host, &o.done)?) {
         if let Some(next) = still_ahead(player, host, o)? {
             log_info!(LOG, "{}: come to, and not done with before what it leads to: {next}", o.name);
             return Ok(());

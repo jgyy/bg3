@@ -76,10 +76,15 @@ const BY_THE_WAY: f64 = 30.0;
 
 /// How far off food is worth walking to now, in metres: far where the camp's stock is short (under two nights) and the party is free to
 /// go, a little way off while the larder is not full (ten nights), and no farther than anything else once it is (0).
-pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeError> {
+pub(super) fn reach(player: &mut Player, host: &str, afield: bool) -> Result<f64, BridgeError> {
     let supplies = crate::play::trade::supplies(player)?;
     let last_act = player.state.level.as_deref().is_some_and(|level| crate::play::story::walkthrough::progress::act_of(level) == 3);
     if player.story.lead.quests && supplies >= if last_act { LAST_NIGHTS } else { NIGHTS_ENOUGH } {
+        return Ok(0.0);
+    }
+    // (Nor for any by a party of the last level whose purse buys it: with two nights' food and 884 gold it left its way out of the House of Hope for a bottle of wine 17 m off, and paced to
+    // another and back while Gale threw his dice: "a lot of roaming around fix it", the user, 2026-12-31.)
+    if player.story.lead.grown_up() && buys_it(super::gold(player, host)?) {
         return Ok(0.0);
     }
     Ok(reach_for(supplies, afield, if player.story.lead.quests { FEW_NIGHTS } else { HUNGRY }))
@@ -97,6 +102,14 @@ const LAST_NIGHTS: i64 = 160;
 /// The stock under which a party that plays for its quests goes after food: three nights. (Two bottles of the goblins' were gone 29 m for, and back, with four nights in hand: "still quite a
 /// lot of wasted walking fix it", the user, 2026-12-24.)
 const FEW_NIGHTS: i64 = 120;
+
+/// The gold that buys a few nights' food of any trader.
+const BUYS_FOOD: i64 = 200;
+
+/// Whether a purse of `gold` buys the food the party still needs.
+fn buys_it(gold: i64) -> bool {
+    gold >= BUYS_FOOD
+}
 
 /// The reach for a larder holding `supplies` (see [`reach`]) that is low under `hungry` of them.
 fn reach_for(supplies: i64, afield: bool, hungry: i64) -> f64 {
@@ -156,6 +169,7 @@ mod tests {
         assert_eq!(reach_for(crate::play::trade::LARDER, true, HUNGRY), 0.0, "a full larder");
         assert_eq!((reach_for(156, false, FEW_NIGHTS), reach_for(100, false, FEW_NIGHTS)), (NEAR, BY_THE_WAY), "a run for the quests goes round for food only when it runs out");
         assert_eq!((worth_walking(1), worth_walking(10), worth_walking(60)), (NEAR, 40.0, FAR), "the more food, the longer the walk it is worth");
+        assert!(buys_it(884) && !buys_it(60), "bought by who has the gold, gone after by who has none");
         assert!(longest_walk(5) < 35.0, "no ninety metres for a berry bush");
         assert!(cost(40, 60.0) < cost(5, 14.0) && cost(5, 14.0) < cost(5, 30.0), "the full crate before the bush by the way");
         assert!(cost(0, 3.0) < cost(40, 20.0) && cost(3, 190.0) < cost(0, 20.0), "what is at hand first, what holds no food last");

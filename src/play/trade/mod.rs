@@ -331,7 +331,7 @@ impl Trade {
 /// The camp supplies in the party's packs (and in the bags inside them, and in the camp's chest once the bot has
 /// sent something there), counted now and then.
 pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
-    let rested = player.story.upkeep.short_of_supplies;
+    let rested = player.story.upkeep.short_of_supplies.max(player.story.upkeep.last_rest);
     if let Some((at, n)) = player.trade.counted {
         if at.elapsed() < COUNT_EVERY && rested.is_none_or(|t| t < at) {
             return Ok(n);
@@ -835,6 +835,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             let Some((i, worth)) = choice else {
                 if touring {
                     log_info!(LOG, "{trader} has nothing more that the party wants and can pay");
+                    player.trade.kit_verdicts.insert(trader.clone(), (Instant::now(), false));
                     player.trade.stage = Stage::Closing(None);
                 } else {
                     verdicts_mut(&mut player.trade, want).insert(trader.clone(), (Instant::now(), false));

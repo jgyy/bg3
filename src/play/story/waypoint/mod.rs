@@ -30,7 +30,7 @@ pub(crate) use owed::{come_to, main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
 pub(crate) use walks::{first_by_the_map, homes, nearest_to_each, nearest_within_each, round_trip, NEAR_ENOUGH};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
-use walks::{ways_out, ASKED, FAR_SHORT};
+use walks::{lit_first, ways_out, ASKED, FAR_SHORT};
 use zones::{bar_holds, barred_at, let_go, one_kept_behind};
 pub(super) use zones::{call_out, kept_behind};
 
@@ -354,7 +354,7 @@ fn in_camp(player: &Player) -> bool {
 
 /// Whether the game barred fast travel about where the host stands (the map said so lately): none is tried while the party
 /// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
-fn barred_here(player: &mut Player) -> bool {
+pub(super) fn barred_here(player: &mut Player) -> bool {
     let_go(player);
     let Some(at) = player.story.waypoints.nowhere else { return one_kept_behind(player) };
     if player.story.waypoints.kept.is_none() && player.story.waypoints.bar.is_some_and(|(_, times, since)| since.elapsed() >= bar_holds(times)) {
@@ -452,7 +452,7 @@ pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step
     }
     let Some(from) = player.bridge.position(host)?.filter(|_| !over) else { return Ok(None) };
     let mut places: Vec<(String, Pos)> = ways_out(player, host)?.into_iter().filter(|(place, _)| !player.story.waypoints.no_walk_out.contains(place)).collect();
-    places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    lit_first(player, &mut places, from);
     for (place, at) in places {
         let towards = format!("out to rest, towards {place}");
         player.travel.heading(&towards, name);

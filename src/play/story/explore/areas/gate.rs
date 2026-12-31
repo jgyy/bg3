@@ -139,7 +139,7 @@ pub(crate) fn grown_for_the_pool(player: &mut Player) -> Result<bool, BridgeErro
     // (A guest's own level counts for nothing: with Minthara of the sixth freed beside a party of the eighth, the save just loaded in the prison was taken for a trap and an older one loaded,
     // 2026-12-25.)
     let mut members = crate::play::story::party(player)?;
-    members.retain(|m| !crate::play::story::walkthrough::progress::GUESTS.iter().any(|guest| m.contains(guest)));
+    members.retain(|m| !crate::play::story::walkthrough::progress::guest(m));
     if members.is_empty() {
         return Ok(false);
     }

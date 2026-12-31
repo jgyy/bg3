@@ -164,6 +164,8 @@ pub struct Turn {
     sent_from: Option<crate::bridge::osi::Pos>,
     /// how many times the member went over to an enemy by a flight or a step through the mists this turn (see [`arts`])
     flights: u32,
+    /// whether it went over to an enemy that way, and stays there (see [`closing::regroup`])
+    crossed: bool,
     /// the flight under way: from where, the metres the turn had left, and how many of them it takes
     flight: Option<(crate::bridge::osi::Pos, f64, f64)>,
     /// how many of the turn's metres its flights took that the game did not count
@@ -297,6 +299,8 @@ pub struct Combat {
     /// whom (or what) the walkthrough wants kept alive in this fight, as the last turn found it: no blast falls on them,
     /// and nobody walks off far from them
     guarded: Vec<&'static str>,
+    /// where he stands whose fall ends the fight (see [`plans::made_for`]): the party goes up to him together
+    made_for: Option<crate::bridge::osi::Pos>,
     /// where those enemies stand who are to be knocked out, not killed, and the life each has left: no blast is thrown where it would catch one it may kill
     spared: Vec<(crate::bridge::osi::Pos, i64)>,
     /// the round of this fight in which each member (by GUID) last took a ladder, up or down (see `closing`: a member keeps to its floor a few rounds after)
@@ -353,6 +357,8 @@ pub struct Combat {
     /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
     /// has taken at it
     to_draw: Option<(Vec<String>, u32)>,
+    /// those whose melee weapons did not come out in this fight, and since when they are let be
+    undrawn: BTreeMap<String, Instant>,
     /// a weapon the party had an enemy commanded to drop
     dropped: Option<String>,
     /// where the enemies out of sight were seen last
@@ -401,6 +407,8 @@ impl Combat {
         self.heedless.clear();
         self.gathered = None;
         self.to_draw = None;
+        self.undrawn.clear();
+        self.made_for = None;
         self.dropped = None;
         self.glimpses.forget();
         self.sparing = false;
@@ -465,7 +473,7 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
     // (One thing at a time is kept in mind: a second ends the first, a hold cast over the party's blessing among them.
     // A mark moved on from the fallen is the same one.)
     let second = cost.concentration && !spell.contains("Reapply") && player.combat.concentrating.contains(guid(who));
-    if !turn_has || used || second || moves::given_up(player, who, spell) {
+    if !turn_has || used || second || moves::given_up(player, who, spell) || arts::plea::costs_her_life(who, spell) {
         return Ok(None);
     }
     Ok(budget::payable(player, who, spell, &cost, keep)?.filter(|paid| tactics::worth(spell, paid.slot)))
@@ -609,6 +617,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let all = foes.clone();
     let kept = plans::kept_for_the_air(player, &all, t)?;
     let foes = plans::without_bursting(plans::without_ansur(player, plans::without_spared(foes))?, !tactics::caster(who));
+    player.combat.made_for = plans::made_for(&all);
     player.combat.spared = acting::spots_of_the_spared(player, objective, &foes)?;
     let foes = arts::one_at_a_time(player, foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect());
     let mut focus = first_down(player, objective, &foes)?;
@@ -670,6 +679,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         if moves::veiled::bides(player, who, t, &foes)? {
             return Ok(None);
         }
+    }
+    if free && closing::out_of_the_dark(player, who, t, &foes, movement)? {
+        return Ok(Some(Step::Acted("got out of the darkness".into())));
     }
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));

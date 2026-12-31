@@ -140,7 +140,12 @@ fn chosen(player: &mut Player, who: &str, level: &str, from: Pos) -> Result<Opti
         // (By the walk itself, and without a jump: a wall between makes a long way of a short one.)
         let more = more + 2.0 * (walk.unwrap_or(f64::INFINITY) - flat_distance(from, at)).max(0.0);
         let many = player.story.hunt.group(&prey).len();
-        if more <= worth(many) && !explore::off_limits(player, level, at) && chart::on_foot(player, who, from, at)? && !super::petrified(player, &prey.name)? {
+        if more <= worth(many)
+            && !explore::off_limits(player, level, at)
+            && !travel::ladder::left_behind(player, at)
+            && chart::on_foot(player, who, from, at)?
+            && !super::petrified(player, &prey.name)?
+        {
             return Ok(Some((prey, more, many)));
         }
         if more > 2.0 * worth(many) {

@@ -161,6 +161,15 @@ pub(super) fn first(foes: &[Foe]) -> Vec<String> {
     plan.focus.iter().flat_map(|part| foes.iter().filter(move |f| f.name.contains(part)).map(|f| f.name.clone())).collect()
 }
 
+/// Parts of the names of those whose fall ends the fight about them, everybody else leaving it: the Farslayer of Bhaal, on his ledge over the Undercity's ruins. (The party held back by its own
+/// leash and walked to and fro below him for ten rounds, seventeen in the fight it lost, while his patrols came one after another; the round he fell, four enemies out of five were gone, 2026-12-31.)
+const ENDS_IT: [&str; 1] = ["S_LOW_UndercityRuins_Cultist_Sniper"];
+
+/// Where he stands whose fall ends the fight against `foes`, if there is one (see [`ENDS_IT`]): the party makes for him together.
+pub(super) fn made_for(foes: &[Foe]) -> Option<Pos> {
+    foes.iter().find(|f| f.hp > 0 && ENDS_IT.iter().any(|part| f.name.contains(part))).map(|f| f.at)
+}
+
 /// Names of those who burst where they fall, over five metres about them (a Steel Watcher: four twelve-sided dice and twenty-six,
 /// bg3.wiki/wiki/Steel_Watcher_(creature)).
 const BURSTS: [&str; 2] = ["SteelWatch", "DockWatchers"];

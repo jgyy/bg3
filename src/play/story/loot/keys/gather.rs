@@ -21,6 +21,8 @@ const EVERY: Duration = Duration::from_secs(10);
 const ABOUT: (f64, f64) = (25.0, 8.0);
 /// How long the way to a key taken along may be, in metres. (It was forty: on the way to a fight the party turned round for one thirty metres back, 2026-12-27.)
 const WAY: f64 = 20.0;
+/// See [`WAY`]: for a party with nothing left to grow, whose thief picks what a key would open. (A vacant house's door was broken down for the key of a hatch nobody goes to, 2026-12-31.)
+const WAY_GROWN: f64 = 6.0;
 
 /// The keys of a level, each with what it opens there.
 #[derive(Debug, Clone, Default)]
@@ -133,7 +135,8 @@ pub(super) fn by_the_way(player: &mut Player, host: &str) -> Result<(), BridgeEr
     }
     let spots: Vec<Pos> = near.iter().map(|(.., at)| *at).collect();
     let ways = chart::walks_to(player, host, from, &spots)?.unwrap_or_default();
-    let best = near.into_iter().zip(ways).filter_map(|((key, lock, _), way)| way.filter(|way| *way <= WAY).map(|way| (way, key, lock))).min_by(|a, b| a.0.total_cmp(&b.0));
+    let most = if player.story.lead.grown_up() { WAY_GROWN } else { WAY };
+    let best = near.into_iter().zip(ways).filter_map(|((key, lock, _), way)| way.filter(|way| *way <= most).map(|way| (way, key, lock))).min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((way, key, lock)) = best {
         log_info!(LOG, "{key} lies {way:.0} m off by the way, and {lock}, which it opens, is locked still: taken along");
         player.story.loot.keys.errand = Some(Errand { in_passing: true, ..Errand::new(key, lock, way) });

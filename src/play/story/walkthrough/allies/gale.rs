@@ -2,7 +2,7 @@
 //! Annals read, Elminster heard, Mystra asked. Every answer keeps him from the crown: swayed to it he ends as a god, or dead.
 
 use super::super::act1::side::cellar::{THAY_TOME, TOME_FINISHED};
-use super::super::act3::{CLASPED_BOOK, FROM_VAULT, TO_VAULT};
+use super::super::act3::{BY_HELSIK, CLASPED_BOOK, FROM_VAULT, TO_VAULT};
 use super::super::{plain, Done, Goal, Objective, ASTARION, GALE};
 
 /// The step that takes the party out of Tolna's office by the map, once it was in the vault.
@@ -20,11 +20,17 @@ const KARSUS_KEPT: &str = "ORI_Gale_State_PlayersStoppedFromReadingKarsus_568aaa
 /// Set when Elminster has given him Mystra's summons (in Sorcerous Sundries if Gale reads there, else in camp with a "!").
 const ELMINSTER_MET: &str = "ORI_Gale_State_Met_ElminsterInWYR_82b0cbde-1d3b-1f67-86a8-d05744462209";
 /// Mystra's statue in the Stormshore Tabernacle.
-const MYSTRA_STATUE: &str = "S_LOW_MystraStatue_ab6b7142-2333-4b38-9506-fb3e72157145";
+pub(in crate::play::story) const MYSTRA_STATUE: &str = "S_LOW_MystraStatue_ab6b7142-2333-4b38-9506-fb3e72157145";
+/// Set while Gale, told of her summons, has gone ahead to her shrine and waits there, out of the party.
+pub(in crate::play::story) const GALE_AHEAD: &str = "ORI_Gale_State_SentToMystraShrine_0dd4342b-02ab-e50e-0e63-d11bce159625";
+/// The step that goes to him there.
+pub(in crate::play::story::walkthrough) const TO_MYSTRA: &str = "bring Gale before Mystra";
 /// Set when Gale has been before her.
 const MYSTRA_HEARD: &str = "ORI_Gale_State_MystraOM_40a7e59c-2473-504b-27ec-b2903fd5cf96";
 /// Set when he was talked out of it.
 const MYSTRA_REFUSED: &str = "ORI_Gale_MystraOM_State_RefusedOM_617d8194-0aa8-4fd9-9c8c-c6fd545afd64";
+/// Gale is with the party or in its camp: not gone ahead to her shrine, or been there. (Asked for while he waited there, the Wyrmway's torches were given up for good, 2026-12-31.)
+pub(in crate::play::story::walkthrough) const GALE_AT_HAND: Done = Done::Either(&Done::Unset(GALE_AHEAD), &Done::Either(&Done::Flag(MYSTRA_HEARD), &Done::Flag(MYSTRA_REFUSED)));
 /// The button that slides the brick wall north of the vault's portal room aside.
 const WALL_BUTTON: &str = "PUZ_GEN_CONST_Button_B_000_c1a0e3cd-8e37-48b6-8518-8389668471c3";
 /// The party is in the Sorcerous Vault, with the way out of it near.
@@ -193,11 +199,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective { optional: true, alone: true, apart: true, needs: Some(&TOME_WAITS), ..plain("take the Tharchiate Codex", "CTY_Main_A", Goal::Take(CODEX.0), CODEX_HAD) },
     Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
     // (Out of the office by the map at once: its door stands open, and one of the shop's armours, eleven metres down the gallery, falls upon whoever it sees in there without a word. Four fights with
-    // the whole shop, each taken back by a save, 2026-12-30.)
+    // the whole shop, each taken back by a save, 2026-12-30. To the waypoint nearest to the shop: the tower's portal, eight metres from that door, comes next, and from the docks it was a walk of 243 m
+    // back, 2026-12-31: "a lot of walking back forth fix it", the user.)
     Objective {
         optional: true,
         needs: Some(&Done::Both(&Done::Near(CLASPED_BOOK, 12.0), &Done::SetFoot("CTY_SorcerousSundriesBasement"))),
-        ..plain(OUT_OF_THE_OFFICE, "CTY_Main_A", Goal::Travel("Grey Harbour Docks"), Done::Far(CLASPED_BOOK, 40.0))
+        ..plain(OUT_OF_THE_OFFICE, "CTY_Main_A", Goal::Travel(BY_HELSIK), Done::Far(CLASPED_BOOK, 40.0))
     },
     // (Read by whoever the tome is bound to, and handed to them for it: `travel::cut_off::BOUND`.)
     Objective { optional: true, needs: Some(&Done::Both(&TOME_WAITS, &Done::Held(CODEX.0))), ..plain("read the Tharchiate Codex", "CTY_Main_A", Goal::Use(CODEX.0), CODEX_READ) },
@@ -235,6 +242,6 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         prefer: NO_CROWN,
         avoid: CROWN,
         undo: &[MYSTRA_REFUSED],
-        ..plain("bring Gale before Mystra", "CTY_Main_A", Goal::Use(MYSTRA_STATUE), Done::Either(&Done::Flag(MYSTRA_HEARD), &Done::Flag(MYSTRA_REFUSED)))
+        ..plain(TO_MYSTRA, "CTY_Main_A", Goal::Use(MYSTRA_STATUE), Done::Either(&Done::Flag(MYSTRA_HEARD), &Done::Flag(MYSTRA_REFUSED)))
     },
 ];

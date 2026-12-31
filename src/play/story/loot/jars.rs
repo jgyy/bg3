@@ -272,6 +272,12 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
     if led(player, who, item)? {
         return Ok(Some(Step::Waited(format!("{name}: on the way the engine leads to {item}"))));
     }
+    if super::about::barred(player, item)? {
+        return Ok(Some(match player.story.current().filter(|o| o.name == name) {
+            Some(o) => super::super::orders::waiting_for_it(player, o, "nobody can lay a hand on it as things are"),
+            None => Step::Acted(format!("{name}: {item} is not to be laid a hand on")),
+        }));
+    }
     if !travel::walk_up(player, who, item, super::super::USE_NEAR, super::super::TAKE_RANGE, name)? {
         return Ok(None);
     }

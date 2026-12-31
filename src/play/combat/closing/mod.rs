@@ -30,7 +30,7 @@ pub(super) use channel::{hide, keep, unseen};
 pub(super) use goal::{casts_there, go_through, goes_on, make_for, stays_out, story_cast};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE, SLIPS_OFF};
 pub(super) use refuge::{given_back, step_off};
-pub(super) use sight::{into_cover, into_sight, landed, shut_off, Walls};
+pub(super) use sight::{gloom, into_cover, into_sight, landed, out_of_the_dark, shut_off, Walls};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +384,9 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     // (One who casts with words does not walk to where none is heard.)
     if tactics::caster(who) && !t.silenced && !heard(&spheres(player)?, at) {
         return Ok(Some("it would be silenced there"));
+    }
+    if sight::dark_again(player, t, at) {
+        return Ok(Some("back into the darkness"));
     }
     // (The fight's leader is worth it to one who is hale: Tav stood ten metres off the stunned Farslayer for a turn, with nobody near to
     // have its back, 2026-12-16.)
@@ -898,6 +901,8 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
         Bonus::Spell(spell, target, cost) => {
             log_info!(LOG, "{who} uses {spell} on {target}");
             cast(player, who, t, spell, &cost, &target)?;
+            // (A Thief's second bonus action went on hiding once more, 2026-12-31.)
+            t.used.extend((spell == super::moves::rogue::HIDE.0).then(|| spell.to_string()));
         }
         Bonus::Drink(item) => {
             log_info!(LOG, "{who} drinks a healing potion");

@@ -155,6 +155,8 @@ pub struct Pack {
     relieved: Option<Instant>,
     /// when they were last looked for in a fight (see [`in_battle`])
     fought: Option<Instant>,
+    /// what the party was last found to have had everything out of the packs for (an objective's name), and when (see [`readied`])
+    readied: Option<(&'static str, Instant)>,
     /// what is on its way to the camp's chest, the party's panel opened for it (see [`ditch`])
     ditch: Option<Ditch>,
     /// what was taken out of the camp's chest to be sold, by GUID (see [`market::to_market`])
@@ -698,7 +700,18 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
         return Ok(Some(Step::Acted("used a potion or a scroll of the packs".into())));
     }
+    player.pack.readied = player.story.current().map(|o| (o.name, Instant::now()));
     shed(player, &members)
+}
+
+/// Whether the packs have nothing more to give the party for the objective `what`: looked at for it since the last rest (`rested`).
+pub(crate) fn readied(player: &Player, what: &str, rested: Option<Instant>) -> bool {
+    player.pack.readied.is_some_and(|(name, looked)| name == what && rested.is_none_or(|rested| rested < looked))
+}
+
+/// Has the packs looked at at once.
+pub(crate) fn look_now(player: &mut Player) {
+    player.pack.looked = None;
 }
 
 /// Lightens the laden at once, ahead of the looting and of the checks that wait on it: the loot of a battle (three ring mails of 17 kg each off the skeletons

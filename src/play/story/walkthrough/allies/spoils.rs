@@ -7,8 +7,8 @@ use super::super::*;
 use super::LORROAKAN_DEAD;
 use crate::play::story::chart::TOWER_ABOVE;
 
-/// The scroll of the spell that sees the unseen, in Lady Jannath's estate.
-const SCROLL: &str = "S_LOW_OskarsBeloved_Scroll_SeeInvisibility_001_24d6b908-de71-41bb-935a-d1b7896bb09f";
+/// The scroll of the spell that sees the unseen, in Lady Jannath's estate: taken along with the painter's quest there (`undone::artist`), and never gone back for from the tower.
+pub(in crate::play::story::walkthrough) const SCROLL: &str = "S_LOW_OskarsBeloved_Scroll_SeeInvisibility_001_24d6b908-de71-41bb-935a-d1b7896bb09f";
 /// The spell's status, on whoever reads it.
 const SEES: &str = "SEE_INVISIBILITY";
 /// The staff and the robe.
@@ -29,14 +29,8 @@ const SEEING: Done =
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
-        unwatched: true,
-        needs: Some(&Done::Flag(LORROAKAN_DEAD)),
-        ..plain("take the scroll that shows the unseen from the Jannath estate", "CTY_Main_A", Goal::Take(SCROLL), Done::Either(&Done::Held(SCROLL), &Done::Held(TREASURES[0])))
-    },
-    Objective {
-        optional: true,
+        // (With whoever has fought the wizard: Gale fetched for the levers was a way to camp, to the shop and up again.)
         needs: Some(&Done::Both(&Done::Flag(LORROAKAN_DEAD), &Done::Held(SCROLL))),
-        with: &[GALE],
         ..plain("go down to the lowest floor of Ramazith's Tower", "CTY_Main_A", Goal::Reach(TOWER_ABOVE, 8.0), Done::Either(&BELOW, &Done::Held(TREASURES[0])))
     },
     Objective { optional: true, needs: Some(&Done::Both(&BELOW, &Done::Held(SCROLL))), ..plain("read the scroll that shows the unseen", "CTY_Main_A", Goal::Use(SCROLL), Done::Lacks(SCROLL)) },

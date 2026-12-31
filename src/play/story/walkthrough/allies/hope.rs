@@ -239,7 +239,8 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         once: true,
         // (Karlach was asked for too: she stood in the sewers in the sixth run, sent home and never got there, and the house would have been given up for her.)
         with: &[GALE, LAEZEL, SHADOWHEART],
-        needs: Some(&GATE_OPEN),
+        // (Nor while Gale waits at Mystra's shrine: asked along as he walked out of the camp to it, he answered nobody, and the house was given up for want of him, 2026-12-31.)
+        needs: Some(&Done::Both(&GATE_OPEN, &super::gale::GALE_AT_HAND)),
         undo: &[ALARM],
         ..plain("break into the House of Hope", "CTY_Main_A", Goal::Use(GATE), Done::Either(&INSIDE, &FELL))
     },

@@ -688,9 +688,11 @@ fn held_by_a_trap(player: &mut Player, host: &str) -> Result<bool, BridgeError> 
 }
 
 /// Whether whom the step `o` is to fight stands alive within [`WARY`] of `host`, an enemy yet or not. (Kressa of the colony's barracks speaks first, and is nobody's enemy till then: the host ran
-/// on while Shadowheart still laid a ward on Lae'zel, and began her fight nineteen metres ahead of them, 2026-12-31.)
+/// on while Shadowheart still laid a ward on Lae'zel, and began her fight nineteen metres ahead of them, 2026-12-31. Nor is Viconia, who is walked up to and has her say first: the others stood twenty
+/// metres behind on the gallery, her twenty between them and the host, as the first round began, twice the same day.)
 fn prey_near(player: &Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
-    let Goal::Attack(prey) = o.goal else { return Ok(false) };
+    let leader = if o.rested { super::super::target(&o.goal) } else { None };
+    let Some(prey) = (if let Goal::Attack(prey) = o.goal { Some(prey) } else { leader }) else { return Ok(false) };
     if player.state.in_combat() || player.state.in_dialog() || player.bridge.distance(host, prey)?.is_none_or(|d| d > WARY.0) {
         return Ok(false);
     }
@@ -746,6 +748,9 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         if let Some(step) = loot::traps::disarm(player, host, loot::traps::waited_at(player.story.lead))? {
             return Ok(Some(step));
         }
+    }
+    if let Some(step) = crate::play::story::upkeep::day::readying(player, host, o)? {
+        return Ok(Some(step));
     }
     if foes_near(player, host)? || prey_near(player, host, o)? {
         if let Some(step) = super::cut_off::muster_within(player, host, o.name, WARY.1)? {

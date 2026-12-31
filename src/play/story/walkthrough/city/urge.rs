@@ -15,7 +15,7 @@ use super::super::act1::{LEADERS_DEAD, ZEVLOR};
 use super::super::act2;
 use super::super::curse;
 use super::super::interlude::INTERLUDE;
-use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL, GUESTS};
+use super::super::progress::{done, guest, open, party_at_least, ACT_TWO_LEVEL};
 use super::super::quests::HEART_TWO;
 use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
 use super::{questing, road};
@@ -160,9 +160,11 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     let quests = !urge && player.questing.on;
     let mut level = 0;
     if urge || quests {
-        // (Not of what they have summoned, which the game counts among the player's characters.)
+        // (Not of what they have summoned, which the game counts among the player's characters. Nor of whoever of the story's own follows the party a while: with Toobin along, of the tenth level,
+        // that of the twelfth was held to be of the tenth, and left the Foundry one word short of its end to explore the city, 600 m there and back: "a lot of walking back forth fix it", the
+        // user, 2026-12-31.)
         for member in player.story.host().map(str::to_string).into_iter().chain(player.story.companions()) {
-            if GUESTS.iter().any(|guest| member.contains(guest)) || crate::play::story::roster::fetched_for_a_step(player, &member) || !player.bridge.in_party(&member)? {
+            if guest(&member) || crate::play::story::roster::fetched_for_a_step(player, &member) || !player.bridge.in_party(&member)? {
                 continue;
             }
             let of = player.bridge.level(&member)?.unwrap_or(0);

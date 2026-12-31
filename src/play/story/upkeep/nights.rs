@@ -10,7 +10,8 @@ use serde_json::Value;
 use super::LOG;
 use crate::bridge::BridgeError;
 use crate::play::story::explore::areas::gate;
-use crate::play::story::walkthrough::progress::{done, flag_set};
+use crate::play::story::walkthrough::act1::nearest;
+use crate::play::story::walkthrough::progress::{done, flag_set, objective_now};
 use crate::play::story::walkthrough::Objective;
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
@@ -21,6 +22,13 @@ const CALM: Duration = Duration::from_secs(8);
 const WAKES_WITHIN: Duration = Duration::from_secs(4);
 /// The status the game puts on whoever sleeps the night.
 const ASLEEP: &str = "LONG_REST";
+
+/// The share of its own spell slots under which one caster alone has the party sleep before a hard fight, where it is in camp already.
+const ONE_LOW: f64 = 0.5;
+
+/// From how many nights' food on a party of the last level sleeps for less, and the share of their spell slots its casters then go into a hard fight with: what is left of the run is its
+/// hardest fights. (It lay down in camp between Orin and Viconia with 20 of its 33 slots and food for four nights, and got up with the same 20, 2026-12-31.)
+const GROWN: (i64, f64) = (3, 0.7);
 
 /// How long the day's end, asked for, is given to begin before somebody is talked to first, and how long before the game is asked whether it lets the party rest at all.
 const BEGINS: (Duration, Duration) = (Duration::from_secs(14), Duration::from_secs(5));
@@ -109,6 +117,85 @@ pub(super) fn sleep_for(player: &mut Player, host: &str) -> Result<bool, BridgeE
     }
     log_info!(LOG, "{}: the story owes a camp night: long rest", night.name);
     *player.story.upkeep.nights.entry(night.name).or_insert(0) += 1;
+    Ok(true)
+}
+
+/// The share of the casters' spell slots under which a night is worth its food: `share`, or more for a party of the last level with food for several nights (see [`GROWN`]).
+pub(super) fn fresh(player: &mut Player, share: f64) -> Result<f64, BridgeError> {
+    Ok(if player.story.lead.grown_up() && crate::play::trade::supplies(player)? >= GROWN.0 * crate::play::trade::NIGHT { share.max(GROWN.1) } else { share })
+}
+
+/// Whether a party with `left` of its casters' `full` spell slots is worn for a fight known to be hard: under the `share` that is worth a night (see [`fresh`]), or, grown up, with one caster
+/// alone under [`ONE_LOW`]. (Out of the Iron Throne Shadowheart, who heals, had five of sixteen; with Gale's all but whole that passed for enough, and she went into the Foundry's laboratory
+/// with one, 2026-12-31.)
+pub(super) fn worn(player: &mut Player, left: f64, full: f64, share: f64) -> Result<bool, BridgeError> {
+    Ok(full > 0.0 && (left < fresh(player, share)? * full || player.story.lead.grown_up() && one_low(player)?.is_some()))
+}
+
+/// The first caster of the party with less than [`ONE_LOW`] of its own spell slots left, as the log tells of it.
+fn one_low(player: &mut Player) -> Result<Option<String>, BridgeError> {
+    for member in crate::play::story::party(player)? {
+        if !super::casts(&member) {
+            continue;
+        }
+        let (has, full) = crate::play::combat::budget::slots(player, &member)?;
+        if has < ONE_LOW * full {
+            return Ok(Some(format!("{member} has {has:.0} of its {full:.0} spell slots left")));
+        }
+    }
+    Ok(None)
+}
+
+/// How many steps after the one under way are looked over, in camp, for a fight known to be hard.
+const SOON: usize = 6;
+
+/// The fight known to be hard that is under way or among the next few steps of the walkthrough's line. (Only the step under way was looked at: the party stood in camp for a talk with Ravengard,
+/// two locks before the Foundry's workroom, and left it unslept, 2026-12-31.)
+fn hard_ahead(player: &mut Player, host: &str) -> Result<Option<&'static str>, BridgeError> {
+    // (None is under way yet where the bot was started in camp.)
+    let now = match player.story.current() {
+        Some(o) => Some(o),
+        None => objective_now(player)?.map(|(o, _)| o),
+    };
+    let Some(o) = now else { return Ok(None) };
+    if o.rested {
+        return Ok((!o.sleepless).then_some(o.name));
+    }
+    let next: Vec<&'static Objective> = nearest::upcoming(player, o).into_iter().take(SOON).collect();
+    for step in next.into_iter().filter(|step| step.rested && !step.sleepless) {
+        if !player.story.given_up.contains_key(step.name) && !done(player, host, o.level, step)? {
+            return Ok(Some(step.name));
+        }
+    }
+    Ok(None)
+}
+
+/// What the casters of the party lack of what a hard fight is gone into with ([`worn`]), all of them together or one of them alone, as the log tells of it.
+fn lacking(player: &mut Player) -> Result<Option<String>, BridgeError> {
+    if let Some(low) = one_low(player)? {
+        return Ok(Some(low));
+    }
+    let (mut left, mut full) = (0.0, 0.0);
+    for member in crate::play::story::party(player)? {
+        if super::casts(&member) {
+            let (has, whole) = crate::play::combat::budget::slots(player, &member)?;
+            (left, full) = (left + has, full + whole);
+        }
+    }
+    let share = player.campaign.difficulty.share(super::FRESH_SLOTS);
+    Ok(worn(player, left, full, share)?.then(|| format!("the casters have {left:.0} of their {full:.0} spell slots left")))
+}
+
+/// Whether the party, in camp for a companion, sleeps there as well: a fight known to be hard comes next, and its casters are low, or one of them alone, however much the others bring. (Gale was
+/// fetched for the hag with all of his slots; Shadowheart, who heals, went down to her with five of seventeen and had none left in the fifth round, 2026-12-31. Later that day the party left the
+/// camp for Lorroakan's tower with 19 of 33, and was back in it for the night seven seconds after.)
+pub(super) fn low_in_camp(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if !player.state.in_camp(host) || crate::play::trade::supplies(player)? < crate::play::trade::NIGHT {
+        return Ok(false);
+    }
+    let Some(low) = lacking(player)? else { return Ok(false) };
+    let Some(name) = hard_ahead(player, host)? else { return Ok(false) };
+    log_info!(LOG, "{name}: a hard fight comes next and {low}: the night is slept while the party is in camp");
     Ok(true)
 }
 

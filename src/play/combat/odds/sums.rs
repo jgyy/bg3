@@ -94,6 +94,16 @@ impl Sheet {
         let Some(told) = DATA.get().and_then(|data| data.field(&self.entry, &format!("{kind}Resistance"))) else { return 1.0 };
         share(told, magical)
     }
+
+    /// Whether the `status`, one of these `groups` of the game's (`SG_Frightened;SG_Condition`), never takes hold of it.
+    pub(in crate::play::combat) fn shrugs_off(&self, status: &str, groups: &str) -> bool {
+        DATA.get().and_then(|data| data.field(&self.entry, "PersonalStatusImmunities")).is_some_and(|told| immune(told, status, groups))
+    }
+}
+
+/// Whether one the data tell to be immune to what is `told` (`SLEEP;SG_Frightened`) is so to the `status` of these `groups`.
+fn immune(told: &str, status: &str, groups: &str) -> bool {
+    told.split(';').map(str::trim).filter(|t| !t.is_empty()).any(|t| t == status || groups.split(';').any(|group| group.trim() == t))
 }
 
 /// How a skill is told to land on the one it is aimed at.
@@ -409,6 +419,13 @@ mod tests {
         assert!((hits(5, 30) - 0.05).abs() < 1e-9 && (hits(15, 10) - 0.95).abs() < 1e-9, "a twenty always hits, a one never");
         assert!((fails(13, 4) - 0.4).abs() < 1e-9, "eight or less");
         assert_eq!((proficiency(1), proficiency(4), proficiency(5), proficiency(12)), (2, 2, 3, 4));
+    }
+
+    #[test]
+    fn a_status_is_shrugged_off_by_its_name_or_by_one_of_its_groups() {
+        let machine = "SLEEPING;SG_Frightened;SG_Charmed";
+        assert!(immune(machine, "SLEEPING", "") && immune(machine, "PHANTASMAL_KILLER", "SG_Condition;SG_Frightened"));
+        assert!(!immune(machine, "HOLD_MONSTER", "SG_Paralyzed") && !immune("", "HOLD_MONSTER", ""));
     }
 
     #[test]

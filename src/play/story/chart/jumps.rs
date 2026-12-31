@@ -405,9 +405,10 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     if !refused && jump.under_way(jump_time(player)) {
         return true;
     }
-    // (Moved elsewhere meanwhile, by the map or a scene: nothing against the spot.)
-    if super::apart(at, jump.landing) > MOVED_ELSEWHERE && super::apart(at, jump.from) > MOVED_ELSEWHERE {
-        player.travel.chart.jumping = None;
+    // (Moved elsewhere meanwhile, by the map or a scene, or cut short by the first order of an objective just taken up (the hop to the dock warehouse's hatch): nothing against the spot.)
+    let anew = !refused && player.story.current_since().is_some_and(|taken_up| taken_up > jump.since);
+    if anew || super::apart(at, jump.landing).min(super::apart(at, jump.from)) > MOVED_ELSEWHERE {
+        (player.travel.chart.jumping, player.travel.chart.way) = (None, None);
         return false;
     }
     // (Of a walker at rest not one of 35 was made, ordered again to the same spot; told no, it is ordered to another beside it: made 1 m on.)
@@ -417,7 +418,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         return false;
     }
     log_info!(LOG, "{name}: the jump to {:?} did not land: going another way", jump.landing);
-    player.travel.chart.jumping = None;
+    (player.travel.chart.jumping, player.travel.chart.way) = (None, None);
     for spot in [jump.landing, jump.from] {
         let key = format!("jump {:.1} {:.1} {:.1}", spot[0], spot[1], spot[2]);
         *player.travel.chart.missed.entry(key.clone()).or_default() += 1;
@@ -430,7 +431,6 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.missed_jump(&[jump.landing, jump.from], false);
         player.travel.chart.give_up_jump(&super::climbing::along_the_wall(jump.from, jump.landing));
     }
-    player.travel.chart.way = None;
     false
 }
 

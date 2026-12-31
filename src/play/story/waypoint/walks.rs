@@ -140,6 +140,26 @@ pub(super) fn ways_out(player: &mut Player, host: &str) -> Result<Vec<(String, P
     farther_than(player, host, UNDER_FOOT)
 }
 
+/// What the place where a camp was to be had last is called on the way there.
+const LIT: &str = "where a camp was to be had last";
+
+/// Puts `places` in the order they are walked to from `from` for a night: first where a camp was to be had last on this land ([`crate::play::story::shrines::learn`]), then the nearest
+/// waypoint. (All of Wyrm's Rock, its waypoint too, is a place of danger while Gortash lives: the party walked to that waypoint, had no camp there, and went up to him spent, 2026-12-31.)
+pub(super) fn lit_first(player: &Player, places: &mut Vec<(String, Pos)>, from: Pos) {
+    places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    let lit = player.story.shrines.lit.as_ref().filter(|(level, _)| player.state.level.as_ref() == Some(level)).map(|(_, at)| *at);
+    if let Some(at) = lit.filter(|at| flat_distance(*at, from) > UNDER_FOOT && !player.story.waypoints.no_walk_out.contains(LIT)) {
+        places.insert(0, (LIT.to_string(), at));
+    }
+}
+
+impl super::Waypoints {
+    /// Notes that the waypoint `place` is found: the map shows it from now on.
+    pub(crate) fn found(&mut self, place: &str) {
+        self.missing.remove(place);
+    }
+}
+
 /// The waypoints known and shown farther than `least` metres from `host`, those of the land it stands in alone where its shrines are known.
 fn farther_than(player: &mut Player, host: &str, least: f64) -> Result<Vec<(String, Pos)>, BridgeError> {
     let here = player.bridge.position(host)?;

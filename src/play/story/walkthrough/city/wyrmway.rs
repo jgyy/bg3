@@ -1,6 +1,8 @@
 //! The Wyrmway under Wyrm's Rock and the dragon Ansur, with Wyll (Act3_WYR_Wyrmway.txt), and what Wyll will be after it. The duke sends him
 //! there once he was heard in camp.
 
+use super::super::act3::GORTASH_DEAD;
+use super::super::allies::gale::GALE_AT_HAND;
 use super::super::allies::{ANSUR_DOWN, DUKE_IN_CAMP, WYRM_TOLD};
 use super::super::{plain, Done, Game, Goal, Move, Objective, Struck, GALE, WYLL};
 use crate::play::story::gear::Laid;
@@ -134,7 +136,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // (bg3.wiki, Wyrmway: at the west end of the prison's corridor two dragons' heads flank a wall; lightning on both, and the wall is gone.)
     Objective {
         optional: true,
-        needs: Some(&Done::Flag(WYRM_TOLD)),
+        needs: Some(&Done::Both(&Done::Both(&Done::Flag(WYRM_TOLD), &GALE_AT_HAND), &GORTASH_DEAD)),
         with: &[WYLL, GALE],
         rested: true,
         ..plain("light the Wyrmway's torches", "BGO_Main_A", Goal::Shock(&WYRMWAY_TORCHES), THROUGH_THE_WALL)

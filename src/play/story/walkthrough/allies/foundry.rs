@@ -22,6 +22,8 @@ const WORKROOM_FREE: Done = Done::Either(&Done::Flag("LOW_SteelWatchFoundry_Stat
 const TOOBIN_TOLD: &str = "LOW_SteelWatchFoundry_State_ReportedToToobin_f23820a0-e614-475a-9fd4-4ff8920b6ffc";
 /// Set while Toobin follows the party.
 const TOOBIN_FOLLOWS: &str = "LOW_SteelWatchFoundry_State_FundangoFollower_a3021d6d-9cc1-3545-54f3-53a35d44d89b";
+/// Set while he waits before the control centre, brought along before its Titan is beaten.
+const TOOBIN_WAITS: Done = Done::Flag("LOW_SteelWatchFoundry_State_FundangoWaitingInBrainRoom_4db9b98c-8867-4cc3-8371-47dc227ab044");
 /// Set when he stands at the switchboard.
 const TOOBIN_READY: Done = Done::Flag("LOW_SteelWatchFoundry_State_FundangoBySwitchBoard_d4ba6a0d-8233-4fdc-999b-8c75d598a375");
 /// The gate in the fence about the Foundry's yard, locked till the workers walk out (a hard lock, 20).
@@ -86,7 +88,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // (From the office a plain door at (-327, -149) leads down to the laboratory. It has no name in the story: where no walk is found, the
     // lift does it, called by `S_LOW_ElevatorLever_9bffd091-34f5-4f86-9530-3c3eff20a13a` in the office's gallery and worked by
     // `S_LOW_WorkRoomElevator_Lever_ed121edc-6bad-4be9-8fd6-badce076f1e3`: Goal::Ride(that, &[the call]).)
+    // (Gone into rested: thirteen Banites, the fight of the Foundry lost most often, and the workroom's before it leaves the healer without a spell, 2026-12-31.)
     Objective {
+        rested: true,
         focus: PRIESTS,
         undo: FOUNDRY_LOST,
         ..plain("take the control centre's key from the Banites' leader", "CTY_Main_A", Goal::Attack(CENTRE_KEEPER), Done::Either(&Done::Dead(CENTRE_KEEPER), &TITAN_DOWN))
@@ -99,15 +103,23 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         undo: FOUNDRY_LOST,
         ..plain("unlock the Foundry's control centre", "CTY_Main_A", Goal::Use(CENTRE_DOOR), Done::Either(&Done::Opened(CENTRE_DOOR), &TITAN_DOWN))
     },
-    // (Watchers near their end blow themselves up: the party stands apart. Lightning and bludgeoning hurt them most.)
-    Objective { rested: true, focus: &["S_LOW_SteelWatcher_Prototype"], undo: FOUNDRY_LOST, ..plain("beat the Steel Watcher Titan", "CTY_Main_A", Goal::Reach(SWITCHBOARD, 25.0), TITAN_DOWN) },
+    // (Asked along on the way in from the night's rest, past the workroom he waits in: before the centre he stops by himself, and once the Titan is down he walks to the board unasked. Fetched
+    // after that fight, he cost a walk of 165 m back and as much again to the board, 2026-12-31: "a lot of walking back forth fix it", the user.)
     Objective {
         stays: true,
+        rested: true,
         prefer: &["let's finish this", "let's go", "she is - don't worry", "your daughter wasn't one of them", "got everyone out", "not leaving you behind"],
         avoid: &["not yet", "i don't need you", "didn't make it", "safe and sound"],
         undo: FOUNDRY_LOST,
-        ..plain("fetch Toobin to the switchboard", "CTY_Main_A", Goal::Talk(TOOBIN), Done::Either(&Done::Either(&Done::Flag(TOOBIN_FOLLOWS), &TOOBIN_READY), &FOUNDRY_GONE))
+        ..plain(
+            "fetch Toobin to the switchboard",
+            "CTY_Main_A",
+            Goal::Talk(TOOBIN),
+            Done::Either(&Done::Either(&Done::Flag(TOOBIN_FOLLOWS), &TOOBIN_WAITS), &Done::Either(&TOOBIN_READY, &FOUNDRY_GONE)),
+        )
     },
+    // (Watchers near their end blow themselves up: the party stands apart. Lightning and bludgeoning hurt them most.)
+    Objective { rested: true, focus: &["S_LOW_SteelWatcher_Prototype"], undo: FOUNDRY_LOST, ..plain("beat the Steel Watcher Titan", "CTY_Main_A", Goal::Reach(SWITCHBOARD, 25.0), TITAN_DOWN) },
     // (No map till he is there: a journey by it sends him back. Come with him into the centre, he walks to the board by himself.)
     Objective {
         stays: true,

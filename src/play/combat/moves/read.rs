@@ -47,6 +47,8 @@ pub(super) enum Ask {
     With(String),
     /// it is of this sort (a tag of the game's), or it is not
     Sort(String, bool),
+    /// it is of one of these sorts
+    OneOf(Vec<String>),
     /// it has no more hit points than this
     AtMost(i64),
 }
@@ -68,6 +70,8 @@ pub(super) struct Move {
     pub(super) own: f64,
     /// the first status it lays, for not laying it twice
     pub(super) status: Option<String>,
+    /// the game's groups that status is of (`SG_Frightened;SG_Condition`)
+    pub(super) groups: String,
     /// what tells whether it lands
     pub(super) roll: Roll,
     /// the kind of its hurt (`Fire`)
@@ -220,8 +224,13 @@ fn weapon_in(sum: &str) -> f64 {
 /// What `conditions` (a `TargetConditions`) ask that the bot can tell, and whether they ask for what it cannot give (somebody of a kind no enemy is).
 fn asked(conditions: &str) -> Vec<Ask> {
     let mut out = Vec::new();
-    // (Only what stands at the top is asked for: what one of several may be, `(A or B)`, is not.)
-    for part in cut(&conditions.replace(" and ", "\u{1}"), '\u{1}').into_iter().filter(|p| !p.contains(" or ")) {
+    // (Only what stands at the top is asked for: of what one of several may be, `(A or B)`, the sorts alone. Left out as well, they had Gale bind a priest of Bane to a plane he is of
+    // himself: a spell for fiends, fey, elementals and celestials, and the turn was gone, 2026-12-31.)
+    for part in cut(&conditions.replace(" and ", "\u{1}"), '\u{1}') {
+        if part.contains(" or ") {
+            out.extend(sorts(part).map(Ask::OneOf));
+            continue;
+        }
         let (part, wanted) = part.strip_prefix("not ").map_or((part, true), |rest| (rest.trim(), false));
         if part.starts_with('(') {
             continue;
@@ -237,6 +246,12 @@ fn asked(conditions: &str) -> Vec<Ask> {
         }
     }
     out
+}
+
+/// The sorts of a group that names nothing else, `(Tagged('FEY') or Tagged('FIEND'))`.
+fn sorts(group: &str) -> Option<Vec<String>> {
+    let named = |one: &str| one.trim().strip_prefix("Tagged('").and_then(|rest| rest.strip_suffix("')")).map(str::to_string);
+    group.strip_prefix('(')?.strip_suffix(')')?.split(" or ").map(named).collect()
 }
 
 /// What tells whether a skill lands, by its `SpellRoll`.
@@ -360,6 +375,7 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
         weapon,
         laid: laid.harm,
         own: own.good - own.harm,
+        groups: status.as_deref().and_then(|status| statuses.field(status, "StatusGroups")).unwrap_or("").to_string(),
         status,
         roll: rolled(roll),
         sort: sort.to_string(),
@@ -448,6 +464,7 @@ mod tests {
     #[test]
     fn what_is_asked_of_the_one_aimed_at_is_read() {
         let asks = asked("Character() and not Self() and not HasStatus('SG_Prone') and Tagged('UNDEAD') and not HasHPMoreThan(24) and (Tagged('BEAST') or Tagged('PLANT')) and not (not Player(context.Source) and HasStatus('DAZED'))");
-        assert_eq!(asks, [Ask::Without("SG_Prone".into()), Ask::Sort("UNDEAD".into(), true), Ask::AtMost(24)]);
+        assert_eq!(asks, [Ask::Without("SG_Prone".into()), Ask::Sort("UNDEAD".into(), true), Ask::AtMost(24), Ask::OneOf(vec!["BEAST".into(), "PLANT".into()])]);
+        assert_eq!(asked("not Ally() and (Tagged('FEY') or HasStatus('DAZED'))"), [], "a group of other things is not read");
     }
 }

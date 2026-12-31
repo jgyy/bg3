@@ -208,6 +208,7 @@ pub(in crate::play::story::walkthrough) const CITY: &[Objective] = &[
     Objective {
         optional: true,
         alone: true,
+        rested: true,
         needs: Some(&Done::PartyLevel(12)),
         ..plain("take Dribbles' head from the hanged by the ruins", "CTY_Main_A", Goal::Take(CLOWN_HEAD), Done::Either(&Done::Held(CLOWN_HEAD), &CLOWN_PAID))
     },

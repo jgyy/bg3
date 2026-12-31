@@ -14,6 +14,7 @@
 
 use super::super::blasts::Packed;
 use super::super::budget::{Cooldown, Cost};
+use super::super::moves;
 use super::super::tactics::{self, Foe};
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
@@ -200,7 +201,11 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
         let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
         // (One that leaps is read at nobody near enough to whom the party spares for it to leap to them.)
         let clear = |e: &Foe| scroll.spell != LEAPING.0 || !player.combat.spared.iter().any(|(at, _)| flat_distance(*at, e.at) <= LEAPING.1);
-        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && clear(e) && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
+        let fit: Vec<Foe> = foes
+            .iter()
+            .filter(|e| !e.asleep && clear(e) && fits(scroll, &e.name) && !moves::lost_on(player, scroll.spell, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes))
+            .cloned()
+            .collect();
         let enemy = match scroll.shape {
             Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, free.then_some(1))?,
             Shape::One => single(scroll, &fit, focus, &[], free),
@@ -238,7 +243,7 @@ pub(super) fn bursts(player: &Player, who: &str, foes: &[Foe]) -> Result<Vec<Pac
             spell: scroll.spell,
             cost: Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() },
             crowd: 2,
-            fit: foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name)).cloned().collect(),
+            fit: foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name) && !moves::lost_on(player, scroll.spell, &e.name)).cloned().collect(),
         })
         .collect())
 }

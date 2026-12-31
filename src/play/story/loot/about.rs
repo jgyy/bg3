@@ -46,7 +46,7 @@ pub(super) fn sealed(player: &Player, what: &str) -> bool {
 
 /// How far above or below the host what it opens from where it stands may be, in metres, and how long it has come no nearer to what is farther up or down when it is opened from there
 /// all the same (nothing to stand on lies beside it).
-const ON_THIS_FLOOR: (f64, Duration) = (2.0, Duration::from_millis(1000));
+const ON_THIS_FLOOR: (f64, Duration) = (2.5, Duration::from_millis(1000));
 
 /// What a hoard heaped up on the floor is called, and from how far it is opened, in metres: its middle lies that far from the last ground beside it.
 const HEAPED: (&str, f64) = ("TreasurePile", 7.5);
@@ -249,7 +249,9 @@ pub(super) fn near_enough(player: &mut Player, host: &str, thing: &str, supplies
     }
     // (Jumped for, and the way back as short: a bottle of wine down a ledge left the party 212 m from the axe it had stood 3 m from, 2026-12-25.)
     let back = story::chart::walk_length(player, host, to, from)?;
-    Ok((food || !in_stride) && back.is_some_and(|back| back <= times * flat_distance(from, to) + more.min(DETOUR)))
+    // (A party of the last level climbs and jumps for a chest, and for nothing else.)
+    let stoops = if player.story.lead.grown_up() { treasured(thing) } else { food || !in_stride };
+    Ok(stoops && back.is_some_and(|back| back <= times * flat_distance(from, to) + more.min(DETOUR)))
 }
 
 /// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
@@ -457,6 +459,13 @@ fn held_by(player: &mut Player, id: i64) -> Option<String> {
 /// The gold `item` is worth, 0 when that cannot be told.
 fn worth_of(player: &Player, item: &str) -> Result<i64, BridgeError> {
     Ok(player.bridge.query("ItemGetGoldValue", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
+}
+
+/// Whether the story lets nobody lay a hand on `item` now (`SetCanInteract` on it): under a globe no hand reaches through, say. An order of the bot's own to pick it up is obeyed all the same, a
+/// player's is not. (The staff Markoheshkir was taken out from under its globe in Ramazith's Tower with the globe still standing and its lever never pulled, 2026-12-30 and 2026-12-31.)
+pub(crate) fn barred(player: &Player, item: &str) -> Result<bool, BridgeError> {
+    let answer = player.bridge.query("GetCanInteract", &[json!(item), Value::Null])?;
+    Ok(answer.and_then(|a| a.get(1).and_then(Value::as_i64)) == Some(0))
 }
 
 #[cfg(test)]

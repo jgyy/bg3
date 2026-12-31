@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use day::{day_spells, DayCast};
+use day::{day_spells, DayCasts};
 use raising::{help_up, revive, Reviving};
 pub(crate) use raising::{unraisable, RAISES_DEAD, REVIVIFY_SCROLL};
 
@@ -147,7 +147,9 @@ pub struct Upkeep {
     /// the host's level when the enemies the party fell to were last given another try
     retried: Option<i64>,
     /// when a rest was last asked for
-    last_rest: Option<Instant>,
+    pub(crate) last_rest: Option<Instant>,
+    /// when a night was asked for with the way to camp greyed out (see [`camp::shut`])
+    asked_unlit: Option<Instant>,
     /// how many rests asked for in a row the game has not heard
     unheard: u32,
     /// when a companion waiting in camp was last asked along
@@ -207,7 +209,7 @@ pub struct Upkeep {
     /// when somebody last drew breath before a rest
     breathed: Option<Instant>,
     /// the day's spell just cast, until it is seen to have taken hold
-    day_cast: Option<DayCast>,
+    day_cast: DayCasts,
     /// the day's spells that did not take hold (who, which): not cast again in this run
     day_refused: std::collections::BTreeSet<(String, &'static str)>,
     /// the scroll of revivify being read
@@ -389,7 +391,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // objective: what a rest does not mend, another will not either), when the party is not near its best.
     let rested = player.story.current().filter(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
     if let Some(name) = rested.filter(|o| nights::ahead(player, host, o).unwrap_or(true)).map(|o| o.name) {
-        let mut worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full;
+        let mut worn = nights::worn(player, left, full, rules.share(FRESH_SLOTS))?;
         // (Hit points are a short rest's to mend, which costs the camp nothing; a night is slept for them only where none is left and
         // somebody is hurt, see above.)
         let mut tired = false;
@@ -768,12 +770,18 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
     // (Nor before what the last one gave back is told: both short rests of the day went within 0.2 s, 2026-12-29.)
     let asked = u.last_rest.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-    let needed = if asked || soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
+    let low = !asked && !soon && nights::low_in_camp(player, host)?;
+    let needed = if low {
+        Some(Rest::Long)
+    } else if asked || soon && !ahead && !next_night {
+        None
+    } else {
+        rest_needed(player, host, screen)?
+    };
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
-    // (A visit to camp for a companion is no night: the party slept through each one, supplies and Florrick and all.)
-    // (But the one it needed as it set out: with 4 of 16 spell slots left it fetched Karlach, left the camp, and was back in it for the night four seconds later, 2026-12-28.)
-    let due = player.story.upkeep.night_due.is_some_and(|t| t.elapsed() < NIGHT_DUE);
+    // (A visit to camp for a companion is no night: the party slept through each one. But the one it needed as it set out: with 4 of 16 spell slots left it fetched Karlach, left the camp, and was back in it for the night four seconds later, 2026-12-28.)
+    let due = low || player.story.upkeep.night_due.is_some_and(|t| t.elapsed() < NIGHT_DUE);
     let rest = if in_camp && player.story.roster_of.filling() && !due || rest == Some(Rest::Long) && camp::holds_the_night(player, host)? { None } else { rest };
     // (Cazador lies beaten in his coffin: after a night he would be whole again. Nor where what the objective is after is lost once the party
     // leaves: the night in camp let the burning inn burn down with the counsellor in it, twice, 2026-12-17.)
@@ -797,13 +805,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
     }
-    // (A body's window comes up over the game's question whether the day is to end, and nobody answers it: the rest asked for as one was
-    // being opened on the dock began a minute later, the party standing there, 2026-12-16.)
+    // (A body's window comes up over the game's question whether the day is to end: the rest asked for as one was being opened began a minute later, 2026-12-16.)
     if rest == Some(Rest::Long) && !in_camp && player.story.loot.opening() {
         return Ok(Some(Step::Waited("a body is being looted first".into())));
     }
-    // (A restoration station about restores all a long rest does, and costs no night: the party climbed the brain stem to the last
-    // battle worn, ten metres from one, 2026-12-17.)
+    // (A restoration station about restores all a long rest does, and costs no night.)
     // (And before what is to be gone at rested, however little is missing: up the stem to the brain it went at three quarters of its life, past the pod ten metres off, three times, 2026-12-24.)
     // (Nor is a night to be had aboard the ship, and one at hand is used all the same: Shadowheart went into the helm with neither of her two slots, past one ten metres from its door, 2026-12-28.)
     let far = rest.is_some() || player.story.current().is_some_and(|o| o.rested && o.level == "END_Main");
@@ -824,8 +830,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if let Some(step) = crate::play::trade::errand(player, host, true)? {
             return Ok(Some(step));
         }
-        // (A night for what the story brings in it is slept hungry then: it takes nothing of the larder, and the scene comes all the same.
-        // Left for later instead, it was taken up and left forty times in two minutes, the party standing there, 2026-12-17.)
+        // (A night for what the story brings in it is slept hungry then: it takes nothing of the larder, and the scene comes all the same.)
     }
     if let Some(step) = if rest.is_some() && !in_camp { day::before_a_rest(player, rest == Some(Rest::Long))? } else { None } {
         return Ok(Some(step));
@@ -839,7 +844,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             return raising::patch_up(player, false);
         }
         // (Lit for the host, who stands clear of it, with others of the party in a place the game lets nobody leave: the night asked for does not begin.)
-        let shut = screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false));
+        let shut = camp::shut(player, screen);
         let kept = rest == Rest::Long && !in_camp && !shut && super::waypoint::kept_behind(player, host)?.is_some();
         if let Some(step) = if kept { super::waypoint::call_out(player, host)? } else { None } {
             return Ok(Some(step));
@@ -849,19 +854,17 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             if let Some(step) = super::waypoint::out_to_rest(player, host)? {
                 return Ok(Some(step));
             }
-            // (Greyed out for a conversation just over, it is lit again in a moment: taken for no way to camp, no rest was asked for in a minute and a half, and the
-            // party left the camp it came to meanwhile for the goblins at the gate, its cleric without a spell slot, 2026-12-23.)
+            // (Greyed out for a conversation just over, it is lit again in a moment: taken for no way to camp, the party went to the goblins at the gate, its cleric without a spell slot, 2026-12-23.)
             if player.story.dialog_seen.is_some_and(|t| t.elapsed() < SETTLED) {
                 return Ok(None);
             }
-            // (Where the game lets nobody leave for camp, a trial under way, none is asked for: the party goes on as it is.)
             log_info!(LOG, "no way to camp from here: no long rest for now");
-            // (Asked for again in a moment, not in a minute and a half: out of the Shadowfell the party stood before Moonrise's gate with one of it at eight hit points, and did not
-            // rest for having found no camp down there, 2026-12-24.)
+            // (Asked for again in a moment, not in a minute and a half: the party stood before Moonrise's gate with one of it at eight hit points and did not rest, 2026-12-24.)
             player.story.upkeep.last_rest = Instant::now().checked_sub(REST_EVERY.saturating_sub(NO_CAMP_FOR));
             player.story.upkeep.long = false;
             player.story.upkeep.breather = false;
-            return raising::patch_up(player, false);
+            // (The day's spells are looked to all the same: never come to, the party stood 35 s before Gortash's door, waiting to be ready, 2026-12-31.)
+            return raising::patch_up(player, false)?.map_or_else(|| day_spells(player), |step| Ok(Some(step)));
         }
         player.story.upkeep.last_rest = Some(Instant::now());
         player.story.upkeep.long = rest == Rest::Long;
@@ -872,14 +875,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             Rest::Short => "ShortRestItem",
             Rest::Long => "LongRestItem",
         };
-        // (A click the game refuses, the HUD gone for a conversation just begun, asks for nothing: not taken as asked, or
-        // the party waits five minutes in camp for a night that never comes.)
+        // (A click the game refuses, the HUD gone for a conversation just begun, asks for nothing: not taken as asked, or the party waits in camp for a night that never comes.)
         let clicked = click(player, screen, item).inspect_err(|_| player.story.upkeep.last_rest = None)?;
         if clicked {
             // (The rest stops whoever walks: no stall of the walk's way.)
             player.travel.walk = None;
-            // (Asked before the call for it is let go: Lae'zel's step through the mists, which only a whole night brings back, was slept for in part,
-            // and the party stood by the lava for a second night, 2026-12-22.)
+            camp::asked_for_a_night(player, screen, rest == Rest::Long);
+            // (Asked before the call for it is let go: what only a whole night brings back was slept for in part, 2026-12-22.)
             player.story.upkeep.whole = rest == Rest::Long && player.story.upkeep.resting_for.is_some();
             player.story.upkeep.sparing = rest == Rest::Long && !camp::needs_mending(player)?;
             if rest == Rest::Long {
@@ -890,7 +892,6 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             log_info!(LOG, "asking for a {} rest", if rest == Rest::Short { "short" } else { "long" });
             return Ok(Some(Step::Acted(format!("asked for a {} rest", if rest == Rest::Short { "short" } else { "long" }))));
         }
-        // (The HUD's item was not there to click: asked again at the next look.)
         player.story.upkeep.last_rest = None;
         return Ok(None);
     }
@@ -921,8 +922,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         player.save()?;
         player.saved_at = Some(Instant::now());
     }
-    // (Between the nights an objective rests none is cast: gone by the next morning, they only kept the party between two camps.)
-    if !in_camp && !nights {
+    // (Between the nights an objective rests none is cast: gone by the next morning, they only kept the party between two camps. Nor while the dice of a lock or a trap roll: it calls them off.)
+    if !in_camp && !nights && !super::loot::rolls_under_way(player) {
         if let Some(step) = day_spells(player)? {
             return Ok(Some(step));
         }
@@ -958,8 +959,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if player.story.errand == Some(super::walkthrough::RECRUIT) {
             player.story.errand = None;
         }
-        // (Whoever in camp has something to say is heard before the camp is left, and the camp's other people and animals
-        // are spoken to once.)
+        // (Whoever in camp has something to say is heard before the camp is left, its other people and animals are spoken to once.)
         if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::talk::in_camp(player, host), |s| Ok(Some(s)))? {
             return Ok(Some(step));
         }

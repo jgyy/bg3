@@ -93,6 +93,11 @@ pub(in crate::play::story::walkthrough) fn ordered(player: &Player, level: &str)
     moved_up(line.filter(|(_, o)| ripe(player.story.lead.level, o)).collect())
 }
 
+/// The steps after `o` in its land, in the order they are taken up.
+pub(in crate::play::story) fn upcoming(player: &Player, o: &Objective) -> Vec<&'static Objective> {
+    ordered(player, o.level).into_iter().map(|(_, step)| step).skip_while(|step| step.name != o.name).skip(1).collect()
+}
+
 /// The land's `line` with the steps of [`AHEAD`] that have a place of their own moved up before the goblins' camp.
 fn moved_up(line: Vec<(usize, &'static Objective)>) -> Vec<(usize, &'static Objective)> {
     let named = |name: &str| AHEAD.iter().any(|part| part.iter().any(|m| m.name == name));

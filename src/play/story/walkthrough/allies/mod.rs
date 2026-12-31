@@ -100,7 +100,7 @@ pub(crate) const AYLIN_KNOWS: &str = "LOW_Nightsong_Knows_LorroakansPlan_00d4715
 /// Set when she flies to the tower for him.
 const AYLIN_AT_TOWER: &str = "LOW_Nightsong_Event_GoToRamazithTower_59fab159-060f-424c-9fd9-43cc00a88db9";
 /// Set when Lorroakan is dead.
-const LORROAKAN_DEAD: &str = "LOW_Lorroakan_State_IsPermadefeated_2c446081-2f24-49c4-84d9-b8f64a3d3098";
+pub(super) const LORROAKAN_DEAD: &str = "LOW_Lorroakan_State_IsPermadefeated_2c446081-2f24-49c4-84d9-b8f64a3d3098";
 /// Set when the party was on his side.
 const AYLIN_SOLD: &str = "LOW_SorcerousSundries_State_PlayersSideWithLorroakan_24c45d86-9027-48cc-afdd-3e6bac7d5425";
 /// Set when she lies in his cage.
